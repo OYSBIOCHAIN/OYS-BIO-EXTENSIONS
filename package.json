@@ -1,0 +1,34 @@
+{
+  "name": "oysbio-wallet",
+  "version": "0.3.4",
+  "private": true,
+  "description": "OysBio Wallet: browser extension wallet for OysBio Chain",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-Extension.git"
+  },
+  "homepage": "https://wallet.oys.bio",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/core.test.mjs test/assets.test.mjs",
+    "build:store": "node build.mjs --store",
+    "release": "node build.mjs --store && node pack.mjs store && node build.mjs && node pack.mjs site"
+  },
+  "dependencies": {
+    "@noble/ciphers": "1.3.0",
+    "@noble/hashes": "1.8.0",
+    "qrcode-generator": "2.0.4",
+    "viem": "2.57.16"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "bugs": {
+    "url": "https://github.com/OYSBIOCHAIN/OYS-BIO-Extension/issues"
+  }
+}

@@ -1,0 +1,835 @@
+import qrcode from 'qrcode-generator';
+
+const app = document.getElementById('app');
+const approveMode = new URLSearchParams(location.search).has('approve');
+const SOON = typeof __OYS_SOON__ === 'undefined' ? true : __OYS_SOON__;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
+const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+const trim = (v, d = 6) => {
+  const [i, f = ''] = String(v).split('.');
+  const frac = f.slice(0, d).replace(/0+$/, '');
+  return Number(i).toLocaleString('en-US') + (frac ? '.' + frac : '');
+};
+const units = (raw, decimals = 18, d = 6) => {
+  const neg = String(raw).startsWith('-');
+  const s = String(raw).replace('-', '').padStart(decimals + 1, '0');
+  const whole = decimals ? s.slice(0, -decimals) : s;
+  const frac = decimals ? s.slice(-decimals) : '';
+  const out = trim(`${whole}.${frac}`, d);
+  return (neg ? '-' : '') + (out === '0' && BigInt(raw) !== 0n ? `<${'0.'.padEnd(d + 1, '0')}1` : out);
+};
+const feeText = (v) => (Number(v) > 0 && trim(v, 9) === '0' ? 'less than 0.000000001' : trim(v, 9));
+const ago = (ms) => {
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const tone = (text) => {
+  let h = 0;
+  for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 6;
+  return h;
+};
+
+const PATHS = {
+  send: 'M7 17 17 7M9 7h8v8',
+  receive: 'M17 7 7 17M15 17H7V9',
+  plus: 'M12 5v14M5 12h14',
+  copy: 'M9 9h10v10H9zM5 15V5h10',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z',
+  bolt: 'M13 3 5 14h6l-1 7 8-11h-6z',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  down: 'M6 9l6 6 6-6',
+  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  image: 'M4 5h16v14H4zM4 16l4-4 4 4 3-3 5 5M15.5 9.5h.01',
+  clock: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',
+  coins: 'M9 14a5 5 0 1 0 0-10 5 5 0 0 0 0 10M14.5 10.2A5 5 0 1 1 10 19',
+  code: 'M9 8l-4 4 4 4M15 8l4 4-4 4',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5',
+  back: 'M15 6l-6 6 6 6',
+  next: 'M9 6l6 6-6 6',
+  swap: 'M7 7h11l-3-3M17 17H6l3 3',
+  bridge: 'M3 17V9M21 17V9M3 11c3 4 6 4 9 0 3 4 6 4 9 0M3 17h18',
+  lock: 'M7.5 11V8a4.5 4.5 0 0 1 9 0v3M5.5 11h13v9.5h-13z',
+  key: 'M8 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12h9M18 12v3M21 12v2',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6',
+  words: 'M4 6h16M4 12h16M4 18h10',
+  wallet: 'M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4zM4 7l11-3v3M16 13.5h.01',
+};
+const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
+function qrSvg(text) {
+  const q = qrcode(0, 'M');
+  q.addData(text);
+  q.make();
+  const n = q.getModuleCount();
+  const pad = 4;
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + pad} ${r + pad}h1v1h-1z`;
+  return `<svg class="qr" viewBox="0 0 ${n + pad * 2} ${n + pad * 2}" role="img" aria-label="QR code of your address" shape-rendering="crispEdges"><rect width="${n + pad * 2}" height="${n + pad * 2}" fill="#ffffff"/><path d="${d}" fill="#0b2b26"/></svg>`;
+}
+const media = new Map();
+const mediaKey = (x) => `${st ? st.network.key : ''}:${x.token.toLowerCase()}:${x.tokenId}`;
+const nftArt = (x, cls = 'nft-art') => {
+  const m = media.get(mediaKey(x));
+  return m && m.image ? `<span class="${cls} has-img"><img src="${esc(m.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : `<span class="${cls}">${esc((x.symbol || x.name).slice(0, 4).toUpperCase())}</span>`;
+};
+function loadMedia(list) {
+  for (const x of list.slice(0, 24)) {
+    const k = mediaKey(x);
+    if (media.has(k)) continue;
+    media.set(k, null);
+    call('nftMedia', { token: x.token, tokenId: x.tokenId, kind: x.kind }).then((m) => {
+      media.set(k, m);
+      if (m && (m.image || m.name)) {
+        if (view.name === 'home' && tab === 'nfts') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
+        else if (view.name === 'nft' && view.nft && mediaKey(view.nft) === k && !busy) render();
+      }
+    }).catch(() => {});
+  }
+}
+
+async function call(action, args) {
+  const r = await chrome.runtime.sendMessage({ type: 'oys-ui', action, args });
+  if (!r || r.error) throw new Error(r ? r.error : 'The wallet did not answer.');
+  return r;
+}
+
+let st = null;
+// popup.html?view=importJson (or startJson before a wallet exists) opens the keystore import in a browser tab, because
+// a file window can close the popup
+const tabView = new URLSearchParams(location.search).get('view');
+const inTab = ['importJson', 'startJson'].includes(tabView);
+if (inTab) document.documentElement.classList.add('in-tab');
+let view = { name: inTab ? tabView : 'home' };
+let tab = 'tokens';
+let note = null;
+let busy = false;
+let pf = null;
+let feed = null;
+let pfKey = '';
+
+// The OYS BIO CHAIN logo (horizontal, on-dark) heads every screen; screens without the network controls also name
+// the product. Welcome and unlock show the stacked logo instead (hero below).
+const top = (withControls) => `
+  <header class="top">
+    <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : '<span class="product">Wallet</span>'}</div>
+    ${withControls ? `
+      <label class="net"><span class="dot" aria-hidden="true"></span><select data-change="network" aria-label="Network">${st.networks.map((n) => `<option value="${n.key}"${n.key === st.network.key ? ' selected' : ''}>${n.testnet ? 'Testnet' : 'Mainnet'}</option>`).join('')}</select></label>
+      <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
+  </header>`;
+const hero = (title, rest) => `<div class="hero on-band"><img class="stacked" src="icons/logo-stacked.svg" alt="OYS BIO CHAIN"><p class="kicker">Wallet</p><h1>${title} <span>${rest}</span></h1></div>`;
+const noteHtml = () => (note ? `<div class="note ${note.kind}" role="${note.kind === 'bad' ? 'alert' : 'status'}">${esc(note.text)}</div>` : '');
+const backBtn = (label = 'Back') => `<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
+const head = (title, sub = '', back = 'home') => `<div class="on-band head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
+const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.id === (a.wallet || 0)) || { name: 'Wallet 1' }).name : 'Imported');
+const words = (m) => `<ol class="words">${m.split(' ').map((w) => `<li>${esc(w)}</li>`).join('')}</ol>`;
+const avatar = (text, extra = '') => `<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
+const empty = (icon, text) => `<div class="empty"><div class="fi">${ic(icon)}</div>${text}</div>`;
+const newPasswordFields = (label = 'New password (at least 8 characters)') => `<div><label for="pw">${label}</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>`;
+// keystore file: a file picker (read in the change handler "keyfile") or the file's text pasted
+const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
+      <div class="file-alt"><details class="paste"><summary class="small">Or paste the text of the file</summary><textarea id="kt" name="json" autocomplete="off" spellcheck="false" placeholder="{&quot;version&quot;:3,&quot;crypto&quot;:…}"></textarea></details>${inTab ? '' : `<a class="small" href="popup.html?view=${tabView}" target="_blank" rel="noopener" title="Use this if the popup closes when you pick the file">Open in a tab</a>`}</div>`;
+
+function tokensHtml() {
+  if (!pf) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  const native = `<button class="item as-btn" data-act="send-asset" data-asset="" type="button"><img class="av coin" src="icons/coin.svg" alt=""><span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}</span></button>`;
+  // A token's own picture (on-chain contractURI, as the explorer reports it) when it has one, else its letters.
+  const rows = pf.tokens.map((t) => `<button class="item as-btn" data-act="send-asset" data-asset="${esc(t.address)}" type="button">${t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span><span class="amount">${esc(units(t.balance, t.decimals))}</span></button>`).join('');
+  return `${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : '<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>'}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button></div>`;
+}
+function nftsHtml() {
+  if (!pf) return '<div class="skeleton tall"></div>';
+  if (!pf.nfts.length) return empty('image', 'NFTs you receive on this network appear here.');
+  loadMedia(pf.nfts);
+  return `<div class="grid">${pf.nfts.map((x, i) => `<button class="nft c${tone(x.token)}" data-act="nft" data-index="${i}" type="button">${nftArt(x)}<span class="nft-meta"><b>${esc((media.get(mediaKey(x)) || {}).name || x.name)}</b><span>#${esc(x.tokenId.length > 10 ? x.tokenId.slice(0, 8) + '…' : x.tokenId)}${x.kind === 'ERC-1155' && x.amount !== '1' ? ` · ×${esc(x.amount)}` : ''}</span></span></button>`).join('')}</div>`;
+}
+function activityHtml() {
+  const me = st.accounts[st.selected].address;
+  if (feed === null) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  const rows = feed.rows;
+  if (!rows) {
+    if (!st.activity.length) return empty('clock', 'The explorer is not reachable right now.');
+    return st.activity.map((t) => `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount">-${esc(units(t.value))}</span></a>`).join('');
+  }
+  if (!rows.length) return empty('clock', 'Your transactions appear here.');
+  return rows.map((t) => {
+    const out = same(t.from, me);
+    const other = out ? t.to : t.from;
+    let title, amount;
+    if (t.kind === 'token') {
+      title = t.nft ? `${out ? 'Sent' : 'Received'} NFT` : out ? `Sent ${esc(t.symbol)}` : `Received ${esc(t.symbol)}`;
+      amount = t.nft ? `#${esc(String(t.tokenId).slice(0, 8))}` : `${out ? '-' : '+'}${esc(units(t.value, t.decimals))} ${esc(t.symbol)}`;
+    } else {
+      title = t.created ? 'Contract created' : t.method ? esc(t.method) : out ? 'Sent' : 'Received';
+      amount = BigInt(t.value) === 0n ? '' : `${out ? '-' : '+'}${esc(units(t.value))} ${esc(st.network.symbol)}`;
+    }
+    return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
+  }).join('');
+}
+const listHtml = () => (tab === 'nfts' ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+
+function assetOptions(selected) {
+  const opts = [`<option value=""${!selected ? ' selected' : ''}>${esc(st.network.symbol)}${pf ? ` · ${esc(units(pf.balance))}` : ''}</option>`];
+  for (const t of (pf && pf.tokens) || []) opts.push(`<option value="${esc(t.address)}"${same(selected, t.address) ? ' selected' : ''}>${esc(t.symbol)} · ${esc(units(t.balance, t.decimals))}</option>`);
+  return opts.join('');
+}
+
+const screens = {
+  welcome: () => `<div class="pad">
+    ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
+    <ul class="facts">
+      <li>${ic('shield')}<div><b>Only you hold the keys</b><span>Encrypted with your password, stored in this browser only.</span></div></li>
+      <li>${ic('bolt')}<div><b>Final in seconds</b><span>A new block every 3 seconds.</span></div></li>
+      <li>${ic('link')}<div><b>Connect to apps</b><span>Nothing moves without your approval.</span></div></li>
+    </ul>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <button class="btn" data-act="go" data-view="create" type="button">Create a new wallet</button>
+    <button class="btn ghost" data-act="go" data-view="restore" type="button">I already have a wallet</button>
+    <p class="small muted center consent">To show balances and history, the wallet sends your public addresses to the OysBio Chain RPC and explorer servers. Keys and passwords never leave this browser. <a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p>
+  </div>`,
+
+  create: () => `${top(false)}<form class="pad" data-form="create">
+    <div class="on-band head"><div><h1>Set a password</h1><p class="muted">It unlocks the wallet on this computer.</p></div></div>
+    <div class="card field-group">
+      <div><label for="pw">Password (at least 8 characters)</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>
+      <p class="small muted">The password cannot be recovered. If you forget it, you restore the wallet with your recovery phrase.</p>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="welcome" type="button">Back</button><button class="btn" type="submit">Create wallet</button></div>
+  </form>`,
+
+  // first run with a wallet the user already has: recovery phrase, private key or keystore file
+  restore: () => `${top(false)}<div class="pad">
+    ${head('Use a wallet you have', 'Choose what you have. More can be added later.', 'welcome')}
+    <button class="card nav-row" data-act="go" data-view="import" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Recovery phrase</b><span class="small muted">12 or 24 words</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="startKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="startJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    <p class="small muted">With a private key or a keystore file you get that one account. Keep your own copy of it: no recovery phrase covers it.</p>
+    ${noteHtml()}
+    <div class="spacer"></div>
+  </div>`,
+
+  import: () => `${top(false)}<form class="pad" data-form="import">
+    ${head('Restore with a recovery phrase', 'Enter your 12 or 24 words, separated by spaces.', 'restore')}
+    <div class="card field-group">
+      <div><label for="ph">Recovery phrase</label><textarea id="ph" name="mnemonic" autocomplete="off" spellcheck="false" required></textarea></div>
+      ${newPasswordFields()}
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Restore wallet</button></div>
+  </form>`,
+
+  startKey: () => `${top(false)}<form class="pad" data-form="start-key">
+    ${head('Start with a private key', 'One account, with a password you set now.', 'restore')}
+    <div class="card field-group">
+      <div><label for="sk">Private key</label><input id="sk" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters" required></div>
+      ${newPasswordFields()}
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Open wallet</button></div>
+  </form>`,
+
+  startJson: () => `${top(false)}<form class="pad" data-form="start-json">
+    ${head('Start with a keystore file', 'One account, with a password you set now.', 'restore')}
+    <div class="card field-group">
+      ${keyfileField('startJson')}
+      <div><label for="kp">Password of the file</label><input id="kp" name="filePassword" type="password" autocomplete="off" required></div>
+      ${newPasswordFields('New password for this wallet (at least 8 characters)')}
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Open wallet</button></div>
+  </form>`,
+
+  backup: () => `${top(false)}<div class="pad">
+    <div class="on-band head"><div><h1>Write down these 12 words</h1><p class="muted">They are the only way to restore ${view.wallet ? esc(view.wallet) : 'your wallet'}.</p></div></div>
+    <div class="card">${words(view.mnemonic)}</div>
+    <div class="note warn">Anyone who has these words can take your coins. Write them on paper. Do not photograph them or store them online. OysBio will never ask for them.</div>
+    <div class="spacer"></div>
+    <button class="btn" data-act="backup-done" type="button">I wrote the words down</button>
+  </div>`,
+
+  unlock: () => `<form class="pad" data-form="unlock">
+    ${hero('Welcome back.', 'Enter your password to unlock.')}
+    <div class="card field-group">
+      <div><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus></div>
+      <button class="btn" type="submit">Unlock</button>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <p class="small muted center">Forgot the password? <button class="link" data-act="go" data-view="reset" type="button">Erase this wallet</button> and restore it with your recovery phrase.</p>
+  </form>`,
+
+  reset: () => `${top(false)}<form class="pad" data-form="reset">
+    <div class="on-band head"><div><h1>Erase this wallet</h1><p class="muted">This cannot be undone.</p></div></div>
+    <div class="note bad">Every account is removed from this browser. Without your recovery phrase (and the private keys of imported accounts) the coins are lost for good.</div>
+    <div class="card"><label for="cf">Type RESET to confirm</label><input id="cf" name="confirm" autocomplete="off" required></div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="home" type="button">Cancel</button><button class="btn danger" type="submit">Erase wallet</button></div>
+  </form>`,
+
+  home: () => {
+    const a = st.accounts[st.selected];
+    return `${top(true)}<div class="pad">
+      <div class="wallet-card"><div class="glass"><img class="rings" src="icons/rings-line.svg" alt="">
+        <button class="acct" data-act="go" data-view="accounts" type="button">${avatar(a.address.slice(2, 5), 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
+        <div class="balance"><span id="bal">${pf ? esc(units(pf.balance, 18, 4)) : '…'}</span><small>${esc(st.network.symbol)}</small></div>
+        <button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>
+        ${st.network.testnet ? '<div><span class="tag band">Testnet coins have no value</span></div>' : ''}
+      </div></div>
+      <div class="actions">
+        <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
+        <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
+        ${SOON ? `<button class="action soon" data-act="soon" data-what="Swap" type="button"><span class="badge">Soon</span><span class="fi">${ic('swap')}</span>Swap</button>
+        <button class="action soon" data-act="soon" data-what="Bridge" type="button"><span class="badge">Soon</span><span class="fi">${ic('bridge')}</span>Bridge</button>` : `<button class="action" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('plus')}</span>Add token</button>
+        <button class="action" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span>Permissions</button>`}
+      </div>
+      ${noteHtml()}
+      <div class="tabs" role="tablist">
+        ${[['tokens', 'Tokens'], ['nfts', 'NFTs'], ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : ''}</button>`).join('')}
+      </div>
+      <div class="card list" id="list">${listHtml()}</div>
+      <div class="spacer"></div>
+      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button><a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a></div>
+    </div>`;
+  },
+
+  receive: () => {
+    const a = st.accounts[st.selected];
+    return `${top(true)}<div class="pad">
+      ${head('Receive', `Your address on ${esc(st.network.name)}`)}
+      <div class="card center qr-card">${qrSvg(a.address)}<div class="mono big">${esc(a.address)}</div><p class="small muted">Scan to send to this address on ${esc(st.network.name)}.</p></div>
+      <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>
+      <div class="note ok">Use this address for ${esc(st.network.symbol)}, tokens and NFTs on OysBio Chain only. The same address works on Mainnet and Testnet, but assets sent on one network do not appear on the other.</div>
+      ${noteHtml()}
+      <div class="spacer"></div>${backBtn()}
+    </div>`;
+  },
+
+  send: () => `${top(true)}<form class="pad" data-form="send">
+    ${head('Send', esc(st.network.name))}
+    <div class="card field-group">
+      <div><label for="as">Asset</label><select id="as" name="asset" data-change="asset">${assetOptions(view.asset)}</select></div>
+      <div><label for="to">To (0x address)</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"></div>
+      <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}">
+        <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
+        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p></div>
+    </div>
+    ${view.quote ? `<dl class="card kv"><dt>Fee, at most</dt><dd>${esc(feeText(view.quote.maxFee))} ${esc(st.network.symbol)}</dd><dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(view.quote.balance))}</dd></dl>${view.quote.enough ? '' : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}` : ''}
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>${view.quote ? 'Send now' : 'Review'}</button></div>
+  </form>`,
+
+  addToken: () => `${top(true)}<form class="pad" data-form="add-token">
+    ${head('Add a token', 'Tokens you hold are found automatically. Add one by hand if it is missing.')}
+    <div class="card field-group">
+      <div><label for="ta">Token contract address</label><input id="ta" name="address" autocomplete="off" spellcheck="false" placeholder="0x…" required></div>
+      <p class="small muted">Anyone can create a token with any name. Check the address on the explorer before you trust it.</p>
+    </div>
+    ${pf && pf.tokens.some((t) => t.custom) ? `<div class="card list"><h2>Added by you</h2>${pf.tokens.filter((t) => t.custom).map((t) => `<div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted mono">${esc(short(t.address))}</span></span><button class="link" data-act="remove-token" data-address="${esc(t.address)}" type="button">Remove</button></div>`).join('')}</div>` : ''}
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row">${backBtn('Cancel')}<button class="btn" type="submit">Add token</button></div>
+  </form>`,
+
+  nft: () => {
+    const x = view.nft;
+    const m = media.get(mediaKey(x)) || {};
+    const multi = x.kind === 'ERC-1155';
+    const link = m.imageUrl || m.metadataUrl;
+    return `${top(true)}<form class="pad" data-form="send-nft">
+      ${head(esc(m.name || x.name), `#${esc(x.tokenId.length > 24 ? x.tokenId.slice(0, 20) + '…' : x.tokenId)}`)}
+      <div class="card nft-big c${tone(x.token)}">${nftArt(x, 'nft-big-art')}</div>
+      ${m.description ? `<p class="small muted nft-desc">${esc(m.description)}</p>` : ''}
+      <dl class="card kv"><dt>Collection</dt><dd>${esc(x.name)}</dd><dt>Token ID</dt><dd class="mono">${esc(x.tokenId)}</dd><dt>Standard</dt><dd>${esc(x.kind)}${multi ? ` · you hold ${esc(x.amount)}` : ''}</dd><dt>Contract</dt><dd><a href="${esc(st.network.explorer)}/address/${esc(x.token)}" target="_blank" rel="noreferrer" class="mono">${esc(short(x.token))}</a></dd>${link ? `<dt>Media</dt><dd><a href="${esc(link)}" target="_blank" rel="noreferrer">Open in a new tab</a></dd>` : ''}</dl>
+      <div class="card field-group">
+        <div><label for="to">Send to (0x address)</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"></div>
+        ${multi ? `<div><label for="am">How many (you hold ${esc(x.amount)})</label><div class="with-chip"><input id="am" name="amount" inputmode="numeric" autocomplete="off" required value="${esc(view.amount || '1')}"><button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div></div>` : ''}
+        ${view.quote ? `<p class="small muted">Fee, at most ${esc(feeText(view.quote.maxFee))} ${esc(st.network.symbol)}</p>` : ''}
+      </div>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${backBtn()}<button class="btn" type="submit"${busy ? ' disabled' : ''}>${view.quote ? (multi ? 'Send items' : 'Send NFT') : 'Review'}</button></div>
+    </form>`;
+  },
+
+  // every wallet (recovery phrase) with its accounts, then the imported keys
+  accounts: () => {
+    const row = ([a, i]) => `<div class="item">${avatar(a.address.slice(2, 5))}<span class="grow"><span>${esc(a.name)}</span><span class="small muted mono">${esc(short(a.address))}</span></span>${i === st.selected ? '<span class="tag lime">Active</span>' : `<button class="link" data-act="select" data-index="${i}" type="button">Use</button>`}</div>`;
+    const group = (title, sub, rows, add = '') => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b><span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
+    const all = st.accounts.map((a, i) => [a, i]);
+    const keys = all.filter(([a]) => a.type === 'key');
+    const n = st.wallets.length;
+    return `${top(true)}<div class="pad">
+      ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported account${keys.length === 1 ? '' : 's'}` : '', 'one password'].filter(Boolean).join(', '))}
+      ${noteHtml()}
+      ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`)).join('')}
+      ${keys.length ? group('Imported', 'Private key or keystore file', keys.map(row).join('')) : ''}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn" data-act="go" data-view="addWallet" type="button">Add a wallet or import</button></div>
+    </div>`;
+  },
+
+  addWallet: () => `${top(true)}<div class="pad">
+    ${head('Add a wallet', 'A new wallet, or one you already have elsewhere.', 'accounts')}
+    <button class="card nav-row" data-act="new-wallet" type="button"><span class="fi">${ic('wallet')}</span><span class="grow"><b>Create a new wallet</b><span class="small muted">A new recovery phrase with its own accounts</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="importPhrase" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Import a recovery phrase</b><span class="small muted">12 or 24 words of another wallet</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="importKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Import a private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="importJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Import a keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    <p class="small muted">An imported private key or keystore file is not covered by any recovery phrase: keep your own copy.</p>
+    ${noteHtml()}
+    <div class="spacer"></div>
+  </div>`,
+
+  importPhrase: () => `${top(true)}<form class="pad" data-form="import-phrase">
+    ${head('Import a recovery phrase', 'It becomes a separate wallet here, with its own accounts.', 'addWallet')}
+    <div class="card field-group">
+      <div><label for="ph">Recovery phrase (12 or 24 words)</label><textarea id="ph" name="mnemonic" autocomplete="off" spellcheck="false" required></textarea></div>
+      <p class="small muted">Type the words in order, separated by spaces. They are stored only in this browser, encrypted with your password.</p>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import wallet</button></div>
+  </form>`,
+
+  importKey: () => `${top(true)}<form class="pad" data-form="import-key">
+    ${head('Import a private key', 'The account is added under Imported.', 'addWallet')}
+    <div class="card field-group">
+      <div><label for="pk">Private key</label><input id="pk" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters" required></div>
+      <p class="small muted">Imported accounts are not covered by a recovery phrase: keep the private key yourself.</p>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import</button></div>
+  </form>`,
+
+  importJson: () => `${top(true)}<form class="pad" data-form="import-json">
+    ${head('Import a keystore file', 'The encrypted JSON file of one account.', 'addWallet')}
+    <div class="card field-group">
+      ${keyfileField('importJson')}
+      <div><label for="kp">Password of the file</label><input id="kp" name="password" type="password" autocomplete="off" required></div>
+      <p class="small muted">Not the password of this wallet. The file and its password are not kept.</p>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import</button></div>
+  </form>`,
+
+  approvals: () => `${top(true)}<div class="pad">
+    ${head('Permissions', 'Contracts allowed to move your tokens. Remove the ones you no longer use.')}
+    <div class="card list" id="approvals">${view.approvals ? (view.approvals.list.length ? view.approvals.list.map((p, i) => `<div class="item">${avatar(p.symbol || p.name)}<span class="grow"><span>${p.kind === 'all' ? 'All NFTs in ' + esc(p.name) : (p.unlimited ? 'Unlimited ' : esc(units(p.allowance, p.decimals)) + ' ') + esc(p.symbol)}</span><span class="small muted mono">spender ${esc(short(p.spender))}</span></span><button class="link danger" data-act="revoke" data-index="${i}" type="button">Revoke</button></div>`).join('') : empty('shield', 'No contract can move your tokens on this network.')) : '<div class="skeleton"></div><div class="skeleton"></div>'}</div>
+    ${view.approvals && !view.approvals.scanned ? '<p class="small muted">The chain could not be searched fully: this list shows permissions given through this wallet.</p>' : ''}
+    <p class="small muted">Revoking sends a transaction and costs a small fee.</p>
+    ${noteHtml()}
+    <div class="spacer"></div>
+  </div>`,
+
+  settings: () => `${top(true)}<div class="pad">
+    ${head('Settings')}
+    <div class="card field-group">
+      <div><label for="al">Lock automatically after</label><select id="al" class="field" data-change="autolock">${st.autoLockChoices.map((m) => `<option value="${m}"${m === st.autoLock ? ' selected' : ''}>${m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : m / 60 + (m === 60 ? ' hour' : ' hours')}</option>`).join('')}</select></div>
+      <p class="small muted" id="locktimer">The wallet also locks when the browser closes.</p>
+    </div>
+    <button class="card nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Add an account or import a private key</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
+    <div class="card list"><h2>Connected sites</h2>${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
+    ${view.revealed ? `${[...(view.mnemonic ? [{ name: 'Wallet 1', mnemonic: view.mnemonic }] : []), ...(view.phrases || [])].map((p) => `<div class="card"><h2>${esc(p.name)} · recovery phrase</h2>${words(p.mnemonic)}</div>`).join('')}<div class="note warn">Anyone who sees these words can take your coins.</div><button class="btn ghost" data-act="hide-phrase" type="button">Hide</button>` : !(st.wallets || []).length ? '' : `
+    <form class="card field-group" data-form="reveal">
+      <h2>Show the recovery phrase${(st.wallets || []).length > 1 ? 's' : ''}</h2>
+      <div><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn ghost" type="submit">Show</button>
+    </form>`}
+    <form class="card field-group" data-form="change-password">
+      <h2>Change the password</h2>
+      <div><label for="cp1">Current password</label><input id="cp1" name="current" type="password" autocomplete="current-password" required></div>
+      <div><label for="cp2">New password (at least 8 characters)</label><input id="cp2" name="next" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div><label for="cp3">Repeat the new password</label><input id="cp3" name="again" type="password" autocomplete="new-password" required></div>
+      <button class="btn ghost" type="submit">Change password</button>
+    </form>
+    <div class="card"><h2>About</h2><p class="muted small">OysBio Wallet ${esc(st.version)} · <a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p><button class="link danger" data-act="go" data-view="reset" type="button">Erase this wallet…</button></div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+  </div>`,
+
+  approve: () => {
+    const p = st.pending[0];
+    const a = st.accounts[st.selected];
+    const more = st.pending.length > 1 ? `<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
+    let title, body, yes = 'Approve';
+    if (p.kind === 'connect') {
+      title = 'Connect to this site?';
+      body = `<div class="card"><p>The site will see the address of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) and can ask you to sign.</p><p class="small muted">It cannot move anything without your approval.</p></div>`;
+      yes = 'Connect';
+    } else if (p.kind === 'watch') {
+      const t = p.payload.token;
+      title = 'Add this token?';
+      body = `<div class="card list"><div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span></div></div><dl class="card kv"><dt>Contract</dt><dd class="mono">${esc(t.address)}</dd><dt>Decimals</dt><dd>${esc(t.decimals)}</dd></dl><div class="note warn">Anyone can create a token with any name. Add it only if you trust this site.</div>`;
+      yes = 'Add token';
+    } else if (p.kind === 'sign') {
+      title = 'Sign this message?';
+      body = `<pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre><p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
+      yes = 'Sign';
+    } else if (p.kind === 'typed') {
+      const t = p.payload.typed;
+      title = 'Sign this data?';
+      body = `<dl class="card kv"><dt>Type</dt><dd>${esc(t.primaryType)}</dd><dt>App</dt><dd>${esc((t.domain && t.domain.name) || '—')}</dd>${t.domain && t.domain.verifyingContract ? `<dt>Contract</dt><dd class="mono">${esc(t.domain.verifyingContract)}</dd>` : ''}</dl><pre class="msg">${esc(JSON.stringify(t.message, null, 2))}</pre><div class="note warn">A signature like this can authorise a contract to act for you. Sign only if you trust this site.</div>`;
+      yes = 'Sign';
+    } else {
+      const t = p.payload.tx || {};
+      const value = t.value ? units(BigInt(t.value).toString()) : '0';
+      const hasData = (t.data || t.input || '0x') !== '0x';
+      title = hasData ? 'Approve this contract call?' : 'Send this payment?';
+      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(st.network.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(st.network.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
+      yes = 'Confirm';
+    }
+    return `${top(false)}<div class="pad">
+      <div class="on-band head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(p.origin.replace(/^https?:\/\//, ''))}</div></div></div>
+      <h1 class="ask">${title}</h1>${body}${noteHtml()}${more}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>Reject</button><button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" type="button"${busy ? ' disabled' : ''}>${yes}</button></div>
+    </div>`;
+  },
+};
+
+function describeHtml(d) {
+  if (!d) return '';
+  if (d.action === 'transfer') return `<div class="card list"><div class="item">${avatar(d.token.symbol)}<span class="grow"><span>Send ${esc(units(d.amount, d.token.decimals))} ${esc(d.token.symbol)}</span><span class="small muted mono">to ${esc(short(d.to))}</span></span></div></div>`;
+  if (d.action === 'approve') return `<div class="note ${d.unlimited ? 'bad' : 'warn'}">This lets <span class="mono">${esc(short(d.spender))}</span> spend ${d.unlimited ? '<b>an unlimited amount</b>' : `up to <b>${esc(units(d.amount, d.token.decimals))}</b>`} of your <b>${esc(d.token.symbol)}</b> at any time, until you remove the permission.</div>`;
+  if (d.action === 'approveAll') return d.approved ? `<div class="note bad">This lets <span class="mono">${esc(short(d.operator))}</span> move <b>every NFT</b> you hold in this collection.</div>` : `<div class="note ok">This removes the permission of <span class="mono">${esc(short(d.operator))}</span> for this collection.</div>`;
+  return '';
+}
+
+async function loadAssets(force) {
+  const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
+  if (key !== pfKey) { pf = null; feed = null; pfKey = key; } else if (!force && pf && feed) return;
+  const paint = () => {
+    if (key !== pfKey) return;
+    const l = document.getElementById('list');
+    if (l) l.innerHTML = listHtml();
+    const b = document.getElementById('bal');
+    if (b && pf) b.textContent = units(pf.balance, 18, 4);
+    const c = document.querySelector('[data-tab="nfts"]');
+    if (c && pf && pf.nfts.length && !c.querySelector('.count')) c.insertAdjacentHTML('beforeend', ` <span class="count">${pf.nfts.length}</span>`);
+  };
+  call('portfolio').then((r) => { if (key === pfKey) { pf = r; paint(); } }).catch(() => {});
+  call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); });
+}
+
+async function render() {
+  st = await call('state');
+  let name = view.name;
+  if (!st.hasWallet) name = ['create', 'restore', 'import', 'startKey', 'startJson', 'backup'].includes(name) ? name : 'welcome';
+  else if (name === 'backup' && view.mnemonic) name = 'backup';
+  else if (!st.unlocked) name = name === 'reset' ? 'reset' : 'unlock';
+  else if (st.pending.length) name = 'approve';
+  else if (approveMode && !st.pending.length) {
+    if ((await call('closing')).stay) return render();
+    return window.close();
+  }
+  else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name)) name = 'home';
+  app.dataset.screen = name;
+  app.innerHTML = screens[name]();
+  if (st.unlocked && ['home', 'send', 'addToken'].includes(name)) loadAssets(false);
+  if (name === 'approvals' && !view.approvals) call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = r; render(); } }).catch(fail);
+  if (name === 'settings') tick();
+  if (name === 'accounts') { const on = app.querySelector('.tag.lime'); if (on) on.closest('.item').scrollIntoView({ block: 'nearest' }); }
+  if (name === 'nft' && view.nft) loadMedia([view.nft]);
+  if (name === 'approve' && st.pending[0].kind === 'tx') {
+    call('preview', { id: st.pending[0].id }).then((r) => {
+      const el = document.getElementById('fee');
+      if (el) el.textContent = r.quote ? `${feeText(r.quote.maxFee)} ${st.network.symbol}${r.quote.enough ? '' : ' (balance too low)'}` : r.quoteError ? `Cannot estimate: ${r.quoteError}` : '—';
+      const d = document.getElementById('describe');
+      if (d && r.describe) { d.innerHTML = describeHtml(r.describe); const w = document.getElementById('callwarn'); if (w) w.remove(); }
+    }).catch(() => {});
+  }
+}
+function tick() {
+  const el = document.getElementById('locktimer');
+  if (!el || !st.locksAt) return;
+  const left = Math.max(0, st.locksAt - Date.now());
+  const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+  el.textContent = `Locks in ${m}:${String(s).padStart(2, '0')} if you do nothing. It also locks when the browser closes.`;
+  setTimeout(() => { if (view.name === 'settings') tick(); }, 1000);
+}
+const go = (name, extra = {}) => { view = { name, ...extra }; note = null; return render(); };
+const fail = (e) => { note = { kind: 'bad', text: e.message || String(e) }; busy = false; return render(); };
+
+// Amount shortcuts (25%, 50%, 75%, Max): a share of the balance of the chosen asset, written into the amount field.
+// For the coin the fee is kept back, so "Max" is the most that can really be sent. Exact integer arithmetic on the
+// smallest unit; the field gets a plain decimal number (no thousands separators), which is what "Review" accepts.
+const plain = (raw, decimals) => {
+  const s = raw.toString().padStart(decimals + 1, '0');
+  const whole = decimals ? s.slice(0, -decimals) : s;
+  const frac = decimals ? s.slice(-decimals).replace(/0+$/, '') : '';
+  return frac ? `${whole}.${frac}` : whole;
+};
+async function fillAmount(pct) {
+  const input = document.getElementById('am');
+  if (!input) return;
+  const form = input.closest('form');
+  const v = Object.fromEntries(new FormData(form).entries());
+  let amount;
+  let hint = '';
+  if (view.name === 'nft') {
+    amount = String(view.nft.amount);
+  } else {
+    if (!pf) pf = await call('portfolio');
+    const share = (raw) => (pct >= 100 ? raw : (raw * BigInt(pct)) / 100n);
+    if (v.asset) {
+      const t = pf.tokens.find((x) => same(x.address, v.asset));
+      if (!t) throw new Error('This token is not in your list any more. Go back and choose it again.');
+      const raw = BigInt(t.balance);
+      if (raw <= 0n) throw new Error(`You hold no ${t.symbol}.`);
+      amount = plain(share(raw), t.decimals);
+      hint = `${pct >= 100 ? 'All' : pct + '%'} of ${units(t.balance, t.decimals)} ${t.symbol}`;
+    } else {
+      const r = await call('spendable', { to: v.to });
+      const max = BigInt(r.balance) - BigInt(r.reserve);
+      if (max <= 0n) throw new Error(`Not enough ${st.network.symbol} to pay the network fee.`);
+      const want = share(BigInt(r.balance));
+      amount = plain(want > max ? max : want, 18);
+      hint = pct >= 100 || want > max
+        ? `Max keeps ${feeText(plain(BigInt(r.reserve), 18))} ${st.network.symbol} for the fee`
+        : `${pct}% of ${units(r.balance)} ${st.network.symbol}`;
+    }
+  }
+  if (view.quote) {
+    // a reviewed amount changed: back to "Review" with the new amount
+    view = { ...view, to: v.to, asset: v.asset || '', amount, hint, quote: null };
+    note = null;
+    return render();
+  }
+  view.hint = hint;
+  input.value = amount;
+  const h = document.getElementById('am-hint');
+  if (h) h.textContent = hint;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+app.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || busy) return;
+  const act = b.dataset.act;
+  try {
+    if (act === 'go') return go(b.dataset.view);
+    if (act === 'tab') { tab = b.dataset.tab; return render(); }
+    if (act === 'lock') { await call('lock'); pf = null; feed = null; return go('home'); }
+    if (act === 'copy') { await navigator.clipboard.writeText(b.dataset.text); note = { kind: 'ok', text: 'Address copied.' }; return render(); }
+    if (act === 'soon') { note = { kind: 'ok', text: b.dataset.what + ' is coming soon to OysBio Wallet.' }; return render(); }
+    if (act === 'backup-done') return go('home');
+    if (act === 'hide-phrase') return go('settings');
+    if (act === 'send-asset') return go('send', { asset: b.dataset.asset });
+    if (act === 'pct') {
+      // keep what is typed if this fails and the screen is drawn again with the error
+      const f = b.closest('form');
+      if (f && view.name === 'send') {
+        const v = Object.fromEntries(new FormData(f).entries());
+        const changed = view.to !== v.to || view.amount !== v.amount || (view.asset || '') !== (v.asset || '');
+        view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', quote: changed ? null : view.quote };
+      }
+      return await fillAmount(Number(b.dataset.pct));
+    }
+    if (act === 'nft') return go('nft', { nft: pf.nfts[Number(b.dataset.index)] });
+    if (act === 'select') { await call('select', { index: Number(b.dataset.index) }); return go('home'); }
+    if (act === 'add-account') {
+      await call('addAccount', { wallet: Number(b.dataset.wallet || 0) });
+      await go('accounts');
+      note = { kind: 'ok', text: `${st.accounts[st.selected].name} added and in use.` };
+      return render();
+    }
+    if (act === 'new-wallet') {
+      const r = await call('addWallet', {});
+      pf = null; feed = null;
+      return go('backup', { mnemonic: r.mnemonic, wallet: r.wallet });
+    }
+    if (act === 'disconnect') { await call('disconnect', { origin: b.dataset.origin }); return render(); }
+    if (act === 'revoke') {
+      const p = view.approvals.list[Number(b.dataset.index)];
+      busy = true;
+      const r = await call('revoke', { kind: p.kind, token: p.token, spender: p.spender });
+      busy = false;
+      view.approvals.list.splice(Number(b.dataset.index), 1);
+      note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
+      return render();
+    }
+    if (act === 'remove-token') { await call('removeToken', { address: b.dataset.address }); pf = null; await render(); return loadAssets(true); }
+    if (act === 'resolve') {
+      busy = true;
+      await render();
+      const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1' });
+      busy = false;
+      pf = null; feed = null;
+      note = r.error ? { kind: 'bad', text: r.error } : null;
+      return render();
+    }
+  } catch (err) {
+    return fail(err);
+  }
+});
+
+app.addEventListener('change', async (e) => {
+  const what = e.target.dataset.change;
+  try {
+    if (what === 'network') {
+      await call('setNetwork', { key: e.target.value });
+      pf = null; feed = null;
+      view = { name: ['send', 'nft', 'addToken'].includes(view.name) ? 'home' : view.name };
+      await render();
+    } else if (what === 'autolock') {
+      await call('setAutoLock', { minutes: Number(e.target.value) });
+      note = { kind: 'ok', text: 'Lock time saved.' };
+      await render();
+    } else if (what === 'keyfile') {
+      // the keystore file is read here and kept only in this screen until it is imported
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 64 * 1024) throw new Error('This file is too large to be a keystore file.');
+      const text = await file.text();
+      let info;
+      try {
+        const j = JSON.parse(text);
+        const ok = j && (j.crypto || j.Crypto) && Number(j.version) === 3;
+        info = !ok ? 'Not an Ethereum keystore file (version 3)' : j.address ? `Account ${short('0x' + String(j.address).replace(/^0x/i, ''))}` : 'Keystore file, version 3';
+      } catch {
+        info = 'This is not a JSON file';
+      }
+      view.json = text;
+      view.fileName = file.name;
+      view.fileInfo = info;
+      document.getElementById('kf-name').textContent = file.name;
+      document.getElementById('kf-info').textContent = info;
+    } else if (what === 'asset') {
+      view.asset = e.target.value;
+      view.quote = null;
+      view.hint = '';
+      const h = document.getElementById('am-hint');
+      if (h) h.textContent = '';
+    }
+  } catch (err) {
+    fail(err);
+  }
+});
+
+app.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (busy) return;
+  const f = e.target;
+  const v = Object.fromEntries(new FormData(f).entries());
+  try {
+    switch (f.dataset.form) {
+      case 'create':
+      case 'import':
+      case 'start-key':
+      case 'start-json': {
+        if (v.password !== v.again) throw new Error('The two passwords are not the same.');
+        const args = { password: v.password };
+        if (f.dataset.form === 'import') args.mnemonic = v.mnemonic;
+        if (f.dataset.form === 'start-key') args.key = v.key;
+        if (f.dataset.form === 'start-json') {
+          args.json = view.json || v.json;
+          args.filePassword = v.filePassword;
+          if (!args.json || !String(args.json).trim()) throw new Error('Choose a keystore file or paste its text.');
+          // scrypt can take a few seconds: the screen is not drawn again meanwhile, so nothing typed is lost
+          busy = true;
+          const btn = f.querySelector('button[type="submit"]');
+          if (btn) { btn.disabled = true; btn.textContent = 'Decrypting…'; }
+        }
+        const r = await call('create', args);
+        busy = false;
+        return r.mnemonic ? go('backup', { mnemonic: r.mnemonic }) : go('home');
+      }
+      case 'unlock':
+        await call('unlock', { password: v.password });
+        return go('home');
+      case 'reset':
+        await call('reset', { confirm: v.confirm });
+        pf = null; feed = null;
+        return go('welcome');
+      case 'reveal': {
+        const r = await call('reveal', { password: v.password });
+        return go('settings', { revealed: true, mnemonic: r.mnemonic, phrases: r.phrases || [] });
+      }
+      case 'change-password':
+        if (v.next !== v.again) throw new Error('The two new passwords are not the same.');
+        await call('changePassword', { current: v.current, next: v.next });
+        await go('settings');
+        note = { kind: 'ok', text: 'Password changed.' };
+        return render();
+      case 'import-key':
+        await call('importKey', { key: v.key });
+        pf = null; feed = null;
+        await go('accounts');
+        note = { kind: 'ok', text: `${st.accounts[st.selected].name} imported and in use.` };
+        return render();
+      case 'import-phrase': {
+        const r = await call('addWallet', { mnemonic: v.mnemonic });
+        pf = null; feed = null;
+        await go('accounts');
+        note = { kind: 'ok', text: `${r.wallet} added. Its first account is in use.` };
+        return render();
+      }
+      case 'import-json': {
+        const json = view.json || v.json;
+        if (!json || !String(json).trim()) throw new Error('Choose a keystore file or paste its text.');
+        // decrypting can take a few seconds (scrypt); the screen is not drawn again meanwhile, so nothing typed is lost
+        busy = true;
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Decrypting…'; }
+        const r = await call('importKeystore', { json, password: v.password });
+        busy = false;
+        pf = null; feed = null;
+        await go('accounts');
+        note = { kind: 'ok', text: `Account ${short(r.address)} imported and in use.` };
+        return render();
+      }
+      case 'add-token': {
+        const r = await call('addToken', { address: v.address });
+        pf = null;
+        tab = 'tokens';
+        await go('home');
+        note = { kind: 'ok', text: `${r.token.symbol} added.` };
+        return render();
+      }
+      case 'send':
+      case 'send-nft': {
+        const nft = f.dataset.form === 'send-nft';
+        const multi = nft && view.nft.kind === 'ERC-1155';
+        const args = nft ? { to: v.to, nft: view.nft.token, tokenId: view.nft.tokenId, kind: view.nft.kind, amount: multi ? v.amount : undefined } : { to: v.to, amount: v.amount, token: v.asset || undefined };
+        if (!view.quote || view.to !== v.to || ((!nft || multi) && view.amount !== v.amount) || (!nft && (view.asset || '') !== (v.asset || ''))) {
+          const quote = await call('quote', args);
+          view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', quote };
+          note = null;
+          return render();
+        }
+        busy = true;
+        await render();
+        const r = await call('send', args);
+        busy = false;
+        pf = null; feed = null;
+        tab = 'activity';
+        await go('home');
+        note = { kind: 'ok', text: `Sent. Transaction ${short(r.hash)}` };
+        return render();
+      }
+    }
+  } catch (err) {
+    return fail(err);
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes.pending && !busy) render().catch(() => {});
+});
+
+render().catch(fail);

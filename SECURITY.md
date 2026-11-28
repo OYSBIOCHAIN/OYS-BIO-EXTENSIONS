@@ -1,0 +1,22 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report security issues in OysBio Wallet privately, through GitHub's private vulnerability reporting for this
+repository (**Security** tab, **Report a vulnerability**). Do not open a public issue, pull request or discussion
+about it.
+
+Please include the wallet version, the browser and its version, the network (Mainnet 69797 or Testnet 69798), steps to
+reproduce, and what an attacker gains. Test only with Testnet accounts and your own funds.
+
+There is no bug bounty programme at this time.
+
+## Supported versions
+
+Only the latest version (0.3.4) receives fixes. A wallet loaded with "Load unpacked" does not update itself: install
+each new version as described in the [README](README.md#install).
+
+## Security reviews
+
+Every change goes through an internal security review and the tests in this repository. The internal review is not an
+independent audit; the wallet has not yet had an independent security review.
