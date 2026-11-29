@@ -1,6 +1,6 @@
 {
   "name": "oysbio-wallet",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "description": "OysBio Wallet: browser extension wallet for OysBio Chain",
   "license": "MIT",
@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/core.test.mjs test/assets.test.mjs",
+    "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs",
     "build:store": "node build.mjs --store",
     "release": "node build.mjs --store && node pack.mjs store && node build.mjs && node pack.mjs site"
   },

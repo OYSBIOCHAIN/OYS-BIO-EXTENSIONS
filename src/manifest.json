@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "OysBio Wallet",
   "short_name": "OysBio",
-  "version": "0.3.4",
-  "description": "Wallet for OysBio Chain: coins, tokens and NFTs. Connect safely to OysBio apps. Keys stay encrypted in this browser.",
+  "version": "0.4.0",
+  "description": "Wallet for OysBio Chain: coins, tokens, NFTs and swaps on OysBio DeFi. Keys stay encrypted in this browser.",
   "minimum_chrome_version": "111",
   "icons": {
     "16": "icons/icon-16.png",

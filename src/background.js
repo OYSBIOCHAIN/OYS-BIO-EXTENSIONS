@@ -4,6 +4,7 @@ import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, 
 import { decryptKeystore } from './core/keystore.js';
 import { NETWORKS, networkById, chainHex, chainOf } from './core/networks.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
+import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -84,7 +85,8 @@ async function gasFor(n, from, tx) {
   return tx.data && tx.data !== '0x' ? est + (est * GAS_MARGIN_PERCENT) / 100n : est;
 }
 
-async function sendFrom(account, n, tx) {
+async function sendFrom(account, n, txIn) {
+  const { approval, ...tx } = txIn;
   const w = createWalletClient({ account, chain: chainOf(n), transport: http(n.rpc) });
   const hash = await w.sendTransaction({ ...tx, gas: await gasFor(n, account.address, tx) });
   await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') });
@@ -270,6 +272,42 @@ const uiActions = {
     if (!account) throw new Error('Unlock the wallet first.');
     const n = NETWORKS[l.network];
     return { hash: await sendFrom(account, n, await buildSend(n, address, args)) };
+  },
+  // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap
+  async swapInfo() {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    return dexInfo(NETWORKS[l.network]);
+  },
+  async swapQuote(args) {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    return quoteSwap(NETWORKS[l.network], address, args || {});
+  },
+  async swap(args) {
+    const { account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    const n = NETWORKS[l.network];
+    // a fresh quote at the moment of sending; the swap must still give at least the minimum the user reviewed
+    const q = await quoteSwap(n, address, args || {});
+    if (q.impact > MAX_IMPACT) throw new Error('The price impact is above 15%. Swap a smaller amount.');
+    const reviewed = /^\d{1,78}$/.test(String((args && args.minOut) || '')) ? BigInt(args.minOut) : null;
+    if (reviewed != null && reviewed > BigInt(q.minOut) && q.kind === 'swap') q.minOut = reviewed.toString();
+    const txs = swapTxs(n, address, q, BigInt(Math.floor(Date.now() / 1000) + 20 * 60));
+    const c = reader(n);
+    let approveHash = null;
+    let hash = null;
+    for (const tx of txs) {
+      const h = await sendFrom(account, n, tx);
+      if (tx.approval) {
+        approveHash = h;
+        const r = await c.waitForTransactionReceipt({ hash: h, timeout: 120000 });
+        if (r.status !== 'success') throw new Error('The approval failed. Nothing was swapped.');
+      } else hash = h;
+    }
+    const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 });
+    if (r.status !== 'success') throw new Error(`The swap was cancelled by the contract: the price moved beyond your tolerance. Nothing was swapped (transaction ${hash.slice(0, 10)}…).`);
+    return { hash, approveHash, amountIn: q.amountIn, amountOut: q.amountOut, fromSymbol: q.fromSymbol, toSymbol: q.toSymbol, fromDecimals: q.fromDecimals, toDecimals: q.toDecimals, kind: q.kind };
   },
   async portfolio() {
     const { address, l } = await current();

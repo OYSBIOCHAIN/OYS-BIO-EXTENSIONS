@@ -14,14 +14,15 @@ Brave. Website: [wallet.oys.bio](https://wallet.oys.bio)
 
 | Version | File | SHA-256 |
 | --- | --- | --- |
+| 0.4.0 (current) | [download/oysbio-wallet-0.4.0.zip](download/oysbio-wallet-0.4.0.zip) (284 KB) | `f9a2115aee5b5ff8c1f40da57cc5fe9a048a27a9141836f08dd2173e469893c2` |
 | 0.3.4 | [download/oysbio-wallet-0.3.4.zip](download/oysbio-wallet-0.3.4.zip) (278 KB) | `df2e1567e872ecd8dbdc9241d3227351e5c84609837a0740ae3638a11cc4903c` |
 
-The same file is offered on [wallet.oys.bio](https://wallet.oys.bio). Check the hash before you install:
+The current version is the same file as on [wallet.oys.bio](https://wallet.oys.bio). Check the hash before you install:
 
 ```bash
-sha256sum oysbio-wallet-0.3.4.zip                 # Linux
-shasum -a 256 oysbio-wallet-0.3.4.zip             # macOS
-certutil -hashfile oysbio-wallet-0.3.4.zip SHA256 # Windows
+sha256sum oysbio-wallet-0.4.0.zip                 # Linux
+shasum -a 256 oysbio-wallet-0.4.0.zip             # macOS
+certutil -hashfile oysbio-wallet-0.4.0.zip SHA256 # Windows
 ```
 
 ## Install
@@ -46,6 +47,9 @@ loaded from a different folder is a separate extension with its own, empty stora
   one by its recovery phrase, a private key or a keystore file (the encrypted JSON file from geth, MyEtherWallet and
   others; scrypt or pbkdf2).
 - Send a share of a balance (25%, 50%, 75%, Max), receive with a QR code, see incoming and outgoing activity.
+- Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
+  and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
+  that would move the price by more than 15%.
 - Connects to web pages (EIP-1193 and EIP-6963). Requests are explained in words before you approve them: token
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
@@ -68,14 +72,14 @@ Node.js 22.13 or later.
 
 ```bash
 npm ci
-npm test            # unit tests (vault, accounts, keystore files, networks, manifest)
+npm test            # unit tests (vault, accounts, keystore files, networks, manifest, swap)
 npm run build       # the extension in dist/ (load it with "Load unpacked")
 npm run release     # release/oysbio-wallet-<version>.zip and the Chrome Web Store package
 ```
 
 | Path | Content |
 | --- | --- |
-| `src/` | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks), icons and font |
+| `src/` | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap), icons and font |
 | `test/` | Unit tests and keystore test files written by geth (a throwaway test account) |
 | `download/` | Released packages with their SHA-256 |
 

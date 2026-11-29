@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2026-11-29
+
+- Swap: exchange OYS and tokens through OysBio DeFi on the Mainnet and the Testnet, and wrap or unwrap OYS (WOYS).
+  The quote comes from the router contract on chain, and the screen shows the minimum you receive, the price impact
+  and the fee before you confirm.
+- The router, factory and WOYS addresses of both networks are built into the wallet. If the explorer names other
+  contracts, the wallet refuses and sends nothing.
+- A token is approved for exactly the amount of the swap, never without a limit. A swap that would move the price
+  by more than 15% is not sent. A token that OysBio has not checked is marked "not listed", with a warning to check
+  its address first.
+- Bridge stays marked "Soon": no bridge is open.
+
 ## 0.3.4 — 2026-11-28
 
 - Several wallets: create another wallet (a new recovery phrase) or import one; each wallet has its own accounts, and

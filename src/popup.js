@@ -289,9 +289,8 @@ const screens = {
       <div class="actions">
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
-        ${SOON ? `<button class="action soon" data-act="soon" data-what="Swap" type="button"><span class="badge">Soon</span><span class="fi">${ic('swap')}</span>Swap</button>
-        <button class="action soon" data-act="soon" data-what="Bridge" type="button"><span class="badge">Soon</span><span class="fi">${ic('bridge')}</span>Bridge</button>` : `<button class="action" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('plus')}</span>Add token</button>
-        <button class="action" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span>Permissions</button>`}
+        <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
+        ${SOON ? `<button class="action soon" data-act="soon" data-what="Bridge" type="button"><span class="badge">Soon</span><span class="fi">${ic('bridge')}</span>Bridge</button>` : `<button class="action" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span>Permissions</button>`}
       </div>
       ${noteHtml()}
       <div class="tabs" role="tablist">
@@ -329,6 +328,46 @@ const screens = {
     <div class="spacer"></div>
     <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>${view.quote ? 'Send now' : 'Review'}</button></div>
   </form>`,
+
+  // OysBio DeFi swap: choose, review (the router's own quote), then sign
+  swap: () => {
+    const d = view.dex;
+    const q = view.q;
+    const sym = (a) => (!a ? st.network.symbol : ((d && d.tokens.find((t) => same(t.address, a))) || {}).symbol || short(a));
+    const held = (a) => {
+      if (!pf) return '';
+      if (!a) return ` · ${units(pf.balance, 18, 4)}`;
+      const t = pf.tokens.find((x) => same(x.address, a));
+      return t ? ` · ${units(t.balance, t.decimals, 4)}` : '';
+    };
+    const opts = (sel) => (d && d.tokens ? d.tokens : []).map((t) => {
+      const v = t.address === 'native' ? '' : t.address;
+      return `<option value="${esc(v)}"${same(sel || '', v) ? ' selected' : ''}>${esc(t.symbol)}${t.listed ? '' : ' (not listed)'}${esc(held(v))}</option>`;
+    }).join('');
+    const appUrl = (st.network.dex && st.network.dex.app) || 'https://app.oys.bio';
+    const route = q ? (q.kind === 'swap' ? q.path.map((a, i) => (i === 0 ? q.fromSymbol : i === q.path.length - 1 ? q.toSymbol : st.network.symbol)).join(' → ') : q.kind === 'wrap' ? 'Wrap, 1 to 1' : 'Unwrap, 1 to 1') : '';
+    const impactText = q ? (q.impact < 0.0001 ? '< 0.01%' : `${(q.impact * 100).toFixed(2)}%`) : '';
+    const fee = q && q.kind === 'swap' ? (q.hops > 1 ? `${(0.3 * q.hops).toFixed(2)}% (${q.hops} pools)` : `0.30%${q.protocolFee === 'on' ? ' (0.05% to Treasury)' : ''}`) : 'none';
+    return `${top(true)}<form class="pad" data-form="swap">
+      ${head('Swap', `${esc((d && d.name) || 'OysBio DeFi')} · ${esc(st.network.name)}`)}
+      ${!d ? '<div class="skeleton"></div><div class="skeleton"></div>' : !d.enabled ? `<div class="note">${esc(d.reason)}</div>` : `
+      <div class="card field-group">
+        <div class="swap-row"><div><label for="sf">You pay</label><select id="sf" name="from" data-change="swap">${opts(view.from)}</select></div>
+          <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
+        <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
+        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
+        <div><label for="stt">You get</label><select id="stt" name="to" data-change="swap">${opts(view.to)}</select></div>
+      </div>
+      ${q ? `<dl class="card kv" id="swap-quote"><dt>You get</dt><dd>${q.kind === 'swap' ? 'about ' : ''}${esc(units(q.amountOut, q.toDecimals))} ${esc(q.toSymbol)}${q.kind === 'swap' ? `<br><span class="small muted">at least ${esc(units(q.minOut, q.toDecimals))}</span>` : ''}</dd><dt>Route</dt><dd>${esc(route)}</dd><dt>Price impact</dt><dd>${esc(impactText)}</dd><dt>Pool fee</dt><dd>${esc(fee)}</dd></dl>
+        ${q.needsApproval ? `<p class="small muted">Your wallet first allows the router to use exactly ${esc(units(q.amountIn, q.fromDecimals))} ${esc(q.fromSymbol)}, then swaps: two confirmations.</p>` : ''}
+        ${q.warnings.map((w) => `<div class="note warn">${esc(w)} is not on the OysBio list. Anyone can create a token with any name: check its address first.</div>`).join('')}
+        ${q.impact > 0.05 ? `<div class="note ${q.impact > 0.15 ? 'bad' : 'warn'}">This amount moves the price by ${esc(impactText)}.${q.impact > 0.15 ? ' Above 15% the wallet does not send it.' : ''}</div>` : ''}` : ''}`}
+      ${noteHtml()}
+      ${q ? '' : `<p class="small muted center"><a href="${esc(appUrl)}/trade" target="_blank" rel="noreferrer">Open OysBio DeFi</a> for charts, pools and the NFT market.</p>`}
+      <div class="spacer"></div>
+      <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy || !d || !d.enabled || (q && q.impact > 0.15) ? ' disabled' : ''}>${q ? (q.kind === 'swap' ? (q.needsApproval ? 'Approve and swap' : 'Swap now') : q.kind === 'wrap' ? 'Wrap now' : 'Unwrap now') : 'Review'}</button></div>
+    </form>`;
+  },
 
   addToken: () => `${top(true)}<form class="pad" data-form="add-token">
     ${head('Add a token', 'Tokens you hold are found automatically. Add one by hand if it is missing.')}
@@ -540,7 +579,20 @@ async function render() {
   else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name)) name = 'home';
   app.dataset.screen = name;
   app.innerHTML = screens[name]();
-  if (st.unlocked && ['home', 'send', 'addToken'].includes(name)) loadAssets(false);
+  if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
+  if (name === 'swap' && !view.dex && !view.dexLoading) {
+    view.dexLoading = true;
+    call('swapInfo').then((d) => {
+      if (view.name !== 'swap') return;
+      view.dex = d;
+      if (d.enabled && view.to == null) {
+        const pick = d.tokens.find((t) => t.listed && !t.wrapped && t.address !== 'native');
+        view.to = pick ? pick.address : '';
+      }
+      if (view.from == null) view.from = '';
+      render();
+    }).catch(fail);
+  }
   if (name === 'approvals' && !view.approvals) call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = r; render(); } }).catch(fail);
   if (name === 'settings') tick();
   if (name === 'accounts') { const on = app.querySelector('.tag.lime'); if (on) on.closest('.item').scrollIntoView({ block: 'nearest' }); }
@@ -586,15 +638,18 @@ async function fillAmount(pct) {
   } else {
     if (!pf) pf = await call('portfolio');
     const share = (raw) => (pct >= 100 ? raw : (raw * BigInt(pct)) / 100n);
-    if (v.asset) {
-      const t = pf.tokens.find((x) => same(x.address, v.asset));
+    const assetSel = view.name === 'swap' ? v.from : v.asset;
+    if (assetSel) {
+      const t = pf.tokens.find((x) => same(x.address, assetSel));
       if (!t) throw new Error('This token is not in your list any more. Go back and choose it again.');
       const raw = BigInt(t.balance);
       if (raw <= 0n) throw new Error(`You hold no ${t.symbol}.`);
       amount = plain(share(raw), t.decimals);
       hint = `${pct >= 100 ? 'All' : pct + '%'} of ${units(t.balance, t.decimals)} ${t.symbol}`;
     } else {
-      const r = await call('spendable', { to: v.to });
+      const r = await call('spendable', { to: view.name === 'swap' ? undefined : v.to });
+      // a swap uses up to about 20 times the gas of a plain transfer: keep that much back for its fee
+      if (view.name === 'swap') r.reserve = (BigInt(r.reserve) * 20n).toString();
       const max = BigInt(r.balance) - BigInt(r.reserve);
       if (max <= 0n) throw new Error(`Not enough ${st.network.symbol} to pay the network fee.`);
       const want = share(BigInt(r.balance));
@@ -603,6 +658,11 @@ async function fillAmount(pct) {
         ? `Max keeps ${feeText(plain(BigInt(r.reserve), 18))} ${st.network.symbol} for the fee`
         : `${pct}% of ${units(r.balance)} ${st.network.symbol}`;
     }
+  }
+  if (view.name === 'swap') {
+    view = { ...view, from: v.from || '', to: v.to || '', amount, hint, q: null };
+    note = null;
+    return render();
   }
   if (view.quote) {
     // a reviewed amount changed: back to "Review" with the new amount
@@ -684,7 +744,7 @@ app.addEventListener('change', async (e) => {
     if (what === 'network') {
       await call('setNetwork', { key: e.target.value });
       pf = null; feed = null;
-      view = { name: ['send', 'nft', 'addToken'].includes(view.name) ? 'home' : view.name };
+      view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name };
       await render();
     } else if (what === 'autolock') {
       await call('setAutoLock', { minutes: Number(e.target.value) });
@@ -709,6 +769,12 @@ app.addEventListener('change', async (e) => {
       view.fileInfo = info;
       document.getElementById('kf-name').textContent = file.name;
       document.getElementById('kf-info').textContent = info;
+    } else if (what === 'swap') {
+      const f = e.target.closest('form');
+      const v = Object.fromEntries(new FormData(f).entries());
+      view = { ...view, from: v.from || '', to: v.to || '', amount: v.amount, q: null, hint: '' };
+      note = null;
+      await render();
     } else if (what === 'asset') {
       view.asset = e.target.value;
       view.quote = null;
@@ -799,6 +865,29 @@ app.addEventListener('submit', async (e) => {
         tab = 'tokens';
         await go('home');
         note = { kind: 'ok', text: `${r.token.symbol} added.` };
+        return render();
+      }
+      case 'swap': {
+        const args = { fromToken: v.from || undefined, toToken: v.to || undefined, amount: v.amount, slippageBps: 50 };
+        const same3 = view.q && (view.from || '') === (v.from || '') && (view.to || '') === (v.to || '') && view.amount === v.amount;
+        if (!same3) {
+          busy = true;
+          const btn = f.querySelector('button[type="submit"]');
+          if (btn) { btn.disabled = true; btn.textContent = 'Asking the router…'; }
+          const q = await call('swapQuote', args);
+          busy = false;
+          view = { ...view, from: v.from || '', to: v.to || '', amount: v.amount, q };
+          note = null;
+          return render();
+        }
+        busy = true;
+        await render();
+        const r = await call('swap', { ...args, minOut: view.q.minOut });
+        busy = false;
+        pf = null; feed = null;
+        tab = 'activity';
+        await go('home');
+        note = { kind: 'ok', text: `${r.kind === 'swap' ? 'Swapped' : r.kind === 'wrap' ? 'Wrapped' : 'Unwrapped'} ${units(r.amountIn, r.fromDecimals)} ${r.fromSymbol} for ${r.kind === 'swap' ? 'about ' : ''}${units(r.amountOut, r.toDecimals)} ${r.toSymbol}. Transaction ${short(r.hash)}` };
         return render();
       }
       case 'send':
