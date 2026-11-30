@@ -116,11 +116,12 @@ const top = (withControls) => `
   <header class="top">
     <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : '<span class="product">Wallet</span>'}</div>
     ${withControls ? `
-      <label class="net"><span class="dot" aria-hidden="true"></span><select data-change="network" aria-label="Network">${st.networks.map((n) => `<option value="${n.key}"${n.key === st.network.key ? ' selected' : ''}>${n.testnet ? 'Testnet' : 'Mainnet'}</option>`).join('')}</select></label>
+      <label class="net"><span class="dot" aria-hidden="true"></span><select data-change="network" aria-label="Network">${st.networks.map((n) => `<option value="${esc(n.key)}"${n.key === st.network.key ? ' selected' : ''}>${esc(n.short || n.name)}</option>`).join('')}<option value="__networks">Networks…</option></select></label>
       <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
   </header>`;
 const hero = (title, rest) => `<div class="hero on-band"><img class="stacked" src="icons/logo-stacked.svg" alt="OYS BIO CHAIN"><p class="kicker">Wallet</p><h1>${title} <span>${rest}</span></h1></div>`;
 const noteHtml = () => (note ? `<div class="note ${note.kind}" role="${note.kind === 'bad' ? 'alert' : 'status'}">${esc(note.text)}</div>` : '');
+const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ''); } };
 const backBtn = (label = 'Back') => `<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
 const head = (title, sub = '', back = 'home') => `<div class="on-band head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
 const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.id === (a.wallet || 0)) || { name: 'Wallet 1' }).name : 'Imported');
@@ -135,7 +136,7 @@ const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" t
 
 function tokensHtml() {
   if (!pf) return '<div class="skeleton"></div><div class="skeleton"></div>';
-  const native = `<button class="item as-btn" data-act="send-asset" data-asset="" type="button"><img class="av coin" src="icons/coin.svg" alt=""><span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}</span></button>`;
+  const native = `<button class="item as-btn" data-act="send-asset" data-asset="" type="button">${st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : avatar(st.network.symbol)}<span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}</span></button>`;
   // A token's own picture (on-chain contractURI, as the explorer reports it) when it has one, else its letters.
   const rows = pf.tokens.map((t) => `<button class="item as-btn" data-act="send-asset" data-asset="${esc(t.address)}" type="button">${t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span><span class="amount">${esc(units(t.balance, t.decimals))}</span></button>`).join('');
   return `${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : '<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>'}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button></div>`;
@@ -151,8 +152,8 @@ function activityHtml() {
   if (feed === null) return '<div class="skeleton"></div><div class="skeleton"></div>';
   const rows = feed.rows;
   if (!rows) {
-    if (!st.activity.length) return empty('clock', 'The explorer is not reachable right now.');
-    return st.activity.map((t) => `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount">-${esc(units(t.value))}</span></a>`).join('');
+    if (!st.activity.length) return empty('clock', feed.local ? `What you send from this wallet on ${esc(st.network.name)} appears here.` : 'The explorer is not reachable right now.');
+    return st.activity.map((t) => `<a class="item" ${st.network.explorer ? `href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"` : ''}><span class="fi">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount">-${esc(units(t.value))}</span></a>`).join('');
   }
   if (!rows.length) return empty('clock', 'Your transactions appear here.');
   return rows.map((t) => {
@@ -169,7 +170,7 @@ function activityHtml() {
     return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
   }).join('');
 }
-const listHtml = () => (tab === 'nfts' ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+const listHtml = () => (tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
 
 function assetOptions(selected) {
   const opts = [`<option value=""${!selected ? ' selected' : ''}>${esc(st.network.symbol)}${pf ? ` · ${esc(units(pf.balance))}` : ''}</option>`];
@@ -290,15 +291,15 @@ const screens = {
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
         <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
-        ${SOON ? `<button class="action soon" data-act="soon" data-what="Bridge" type="button"><span class="badge">Soon</span><span class="fi">${ic('bridge')}</span>Bridge</button>` : `<button class="action" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span>Permissions</button>`}
+        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>
       </div>
       ${noteHtml()}
       <div class="tabs" role="tablist">
-        ${[['tokens', 'Tokens'], ['nfts', 'NFTs'], ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : ''}</button>`).join('')}
+        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : ''}</button>`).join('')}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       <div class="spacer"></div>
-      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button><a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a></div>
+      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button>${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a>` : ''}</div>
     </div>`;
   },
 
@@ -308,7 +309,7 @@ const screens = {
       ${head('Receive', `Your address on ${esc(st.network.name)}`)}
       <div class="card center qr-card">${qrSvg(a.address)}<div class="mono big">${esc(a.address)}</div><p class="small muted">Scan to send to this address on ${esc(st.network.name)}.</p></div>
       <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>
-      <div class="note ok">Use this address for ${esc(st.network.symbol)}, tokens and NFTs on OysBio Chain only. The same address works on Mainnet and Testnet, but assets sent on one network do not appear on the other.</div>
+      <div class="note ok">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</div>
       ${noteHtml()}
       <div class="spacer"></div>${backBtn()}
     </div>`;
@@ -328,6 +329,63 @@ const screens = {
     <div class="spacer"></div>
     <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>${view.quote ? 'Send now' : 'Review'}</button></div>
   </form>`,
+
+  // the private bridge: what it does and where it goes, read from the explorer; the private balance opens in the app
+  bridge: () => {
+    const p = view.pinfo;
+    const url = p ? p.url : `${(st.network.dex && st.network.dex.app) || 'https://app.oys.bio'}/private`;
+    const fee = p && p.feeBps != null ? `${(p.feeBps / 100).toFixed(p.feeBps % 100 ? 2 : 0)}%` : '—';
+    return `${top(true)}<div class="pad">
+      ${head('Private bridge', esc(st.network.name))}
+      <div class="card nav-row static"><span class="fi">${ic('shield')}</span><span class="grow"><b>Send without a trail</b><span class="small muted">One private balance, a relayer and one-time addresses: on the chain the payment does not lead back to this wallet.</span></span></div>
+      ${p && p.mode === 'xchain' ? `<dl class="card kv" id="private-info">
+        <dt>Status</dt><dd><span class="tag lime">Open</span></dd>
+        <dt>Between</dt><dd>${esc(p.to.join(' · '))}</dd>
+        <dt>Route</dt><dd>${esc(p.router)}, confidential<br><span class="small muted">solvers deliver from their own funds</span></dd>
+        <dt>Fee</dt><dd>${esc(fee)} to the OysBio vault<br><span class="small muted">plus the network fee there</span></dd>
+        <dt>OysBio Chain</dt><dd>in and out: soon</dd>
+      </dl>` : p ? `<dl class="card kv" id="private-info">
+        <dt>Status</dt><dd>${p.enabled ? '<span class="tag lime">Open</span>' : '<span class="tag">Not open yet</span>'}</dd>
+        <dt>In</dt><dd>${p.into ? `from ${esc(p.into)}, over the OysBio bridge` : '—'}</dd>
+        <dt>Out to</dt><dd>${p.to.length ? esc(p.to.join(' · ')) : '—'}${p.router ? `<br><span class="small muted">beyond ${esc(p.into)} through ${esc(p.router)}</span>` : ''}</dd>
+        <dt>Fee</dt><dd>${esc(fee)} to the OysBio vault${p.router ? '<br><span class="small muted">plus the router fee beyond ' + esc(p.into) + '</span>' : ''}</dd>
+        <dt>Gas</dt><dd>paid by the relayer</dd>
+      </dl>` : '<div class="card"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>'}
+      ${p && p.reason ? `<div class="note warn">${esc(p.reason)}</div>` : ''}
+      <p class="small muted">${p && p.mode === 'xchain' ? 'It opens in the OysBio app: you pay a one-time deposit address from any wallet or exchange, and the payout on the other chain is not matched to it.' : 'It opens in the OysBio app: one signature from this wallet unlocks your private balance, and the proofs are made on this computer.'}</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${backBtn()}<a class="btn${p && p.enabled ? '' : ' ghost'}" id="private-open" href="${esc(url)}" target="_blank" rel="noreferrer">Open private bridge</a></div>
+    </div>`;
+  },
+
+  // every network: its chain id and RPC; change an RPC, remove an added network, add one
+  networks: () => `${top(true)}<div class="pad">
+    ${head('Networks', 'Each one reached through its RPC', 'settings')}
+    <div class="card list net-list">${st.networks.map((n) => `<div class="item"><span class="grow"><span>${esc(n.name)}${n.key === st.network.key ? ' <span class="tag lime">In use</span>' : ''}</span><span class="small muted mono">${esc(n.id)} · ${esc(hostOf(n.rpc))}${n.rpcCustom ? ' (yours)' : ''}</span></span><button class="link" data-act="net-edit" data-key="${esc(n.key)}" type="button">RPC</button>${n.custom ? `<button class="link danger" data-act="net-remove" data-key="${esc(n.key)}" type="button">Remove</button>` : ''}</div>`).join('')}</div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="settings" type="button">Back</button><button class="btn" data-act="go" data-view="network" type="button">Add a network</button></div>
+  </div>`,
+
+  // add an EVM network, or (with view.key) change the RPC of one
+  network: () => {
+    const n = view.key ? st.networks.find((x) => x.key === view.key) : null;
+    const d = view.draft || {};
+    return `${top(true)}<form class="pad" data-form="network">
+      ${head(n ? `RPC of ${esc(n.name)}` : 'Add a network', n ? `Chain ${esc(n.id)}` : 'Any EVM network', 'networks')}
+      <div class="card field-group">
+        ${n ? '' : `<div><label for="nn">Network name</label><input id="nn" name="name" autocomplete="off" required maxlength="32" value="${esc(d.name || '')}"></div>`}
+        <div><label for="nr">RPC address</label><input id="nr" name="rpc" autocomplete="off" spellcheck="false" placeholder="https://…" ${n ? '' : 'required'} value="${esc(d.rpc != null ? d.rpc : n ? n.rpc : '')}"></div>
+        ${n ? '' : `<div class="two"><div><label for="nc">Chain ID</label><input id="nc" name="chainId" inputmode="numeric" autocomplete="off" required value="${esc(d.chainId || '')}"></div><div><label for="ns">Coin symbol</label><input id="ns" name="symbol" autocomplete="off" required maxlength="8" value="${esc(d.symbol || '')}"></div></div>
+        <div><label for="ne">Block explorer (optional)</label><input id="ne" name="explorer" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(d.explorer || '')}"></div>`}
+      </div>
+      <p class="small muted">${n ? (n.rpcDefault ? `Leave it empty to go back to the built-in RPC (${esc(hostOf(n.rpcDefault))}).` : 'The new RPC must answer for the same chain.') : 'The wallet checks the chain ID with the RPC first. The RPC sees your address: add only RPCs you trust.'}</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="networks" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${n ? 'Save RPC' : 'Add network'}</button></div>
+    </form>`;
+  },
 
   // OysBio DeFi swap: choose, review (the router's own quote), then sign
   swap: () => {
@@ -480,6 +538,7 @@ const screens = {
       <p class="small muted" id="locktimer">The wallet also locks when the browser closes.</p>
     </div>
     <button class="card nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Add an account or import a private key</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
     <div class="card list"><h2>Connected sites</h2>${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
@@ -515,6 +574,11 @@ const screens = {
       title = 'Add this token?';
       body = `<div class="card list"><div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span></div></div><dl class="card kv"><dt>Contract</dt><dd class="mono">${esc(t.address)}</dd><dt>Decimals</dt><dd>${esc(t.decimals)}</dd></dl><div class="note warn">Anyone can create a token with any name. Add it only if you trust this site.</div>`;
       yes = 'Add token';
+    } else if (p.kind === 'addChain') {
+      const n = p.payload.network;
+      title = 'Add this network?';
+      body = `<dl class="card kv"><dt>Network</dt><dd>${esc(n.name)}</dd><dt>Chain ID</dt><dd>${esc(n.id)}</dd><dt>RPC</dt><dd class="mono">${esc(n.rpc)}</dd><dt>Coin</dt><dd>${esc(n.symbol)}</dd>${n.explorer ? `<dt>Explorer</dt><dd class="mono">${esc(n.explorer)}</dd>` : ''}</dl><div class="note warn">The wallet asks this RPC for its chain ID first. Your address is sent to the RPC when you use the network: add it only if you trust this site.</div>`;
+      yes = 'Add and switch';
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
       body = `<pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre><p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
@@ -592,6 +656,10 @@ async function render() {
       if (view.from == null) view.from = '';
       render();
     }).catch(fail);
+  }
+  if (name === 'bridge' && !view.pinfo && !view.pinfoLoading) {
+    view.pinfoLoading = true;
+    call('privateInfo').then((p) => { if (view.name === 'bridge') { view.pinfo = p; render(); } }).catch(fail);
   }
   if (name === 'approvals' && !view.approvals) call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = r; render(); } }).catch(fail);
   if (name === 'settings') tick();
@@ -714,6 +782,8 @@ app.addEventListener('click', async (e) => {
       return go('backup', { mnemonic: r.mnemonic, wallet: r.wallet });
     }
     if (act === 'disconnect') { await call('disconnect', { origin: b.dataset.origin }); return render(); }
+    if (act === 'net-edit') return go('network', { key: b.dataset.key });
+    if (act === 'net-remove') { await call('removeNetwork', { key: b.dataset.key }); pf = null; feed = null; note = { kind: 'ok', text: 'Network removed.' }; return render(); }
     if (act === 'revoke') {
       const p = view.approvals.list[Number(b.dataset.index)];
       busy = true;
@@ -742,6 +812,7 @@ app.addEventListener('change', async (e) => {
   const what = e.target.dataset.change;
   try {
     if (what === 'network') {
+      if (e.target.value === '__networks') { e.target.value = st.network.key; return go('networks'); }
       await call('setNetwork', { key: e.target.value });
       pf = null; feed = null;
       view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name };
@@ -857,6 +928,23 @@ app.addEventListener('submit', async (e) => {
         pf = null; feed = null;
         await go('accounts');
         note = { kind: 'ok', text: `Account ${short(r.address)} imported and in use.` };
+        return render();
+      }
+      case 'network': {
+        const editing = !!view.key;
+        view.draft = v;
+        busy = true;
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Asking the RPC…'; }
+        try {
+          if (view.key) await call('setRpc', { key: view.key, rpc: v.rpc });
+          else await call('addNetwork', { name: v.name, rpc: v.rpc, chainId: v.chainId, symbol: v.symbol, explorer: v.explorer });
+        } finally {
+          busy = false;
+        }
+        pf = null; feed = null;
+        await go('networks');
+        note = { kind: 'ok', text: editing ? 'RPC saved.' : 'Network added. Choose it at the top.' };
         return render();
       }
       case 'add-token': {

@@ -16,6 +16,7 @@ export const MAX_IMPACT = 0.15;
 
 // The DEX as the explorer describes it, refused unless it names the built-in contracts.
 export async function dexInfo(n, fetchImpl = fetch) {
+  if (!n.oysbio) return { enabled: false, reason: 'Swap works on OysBio Chain only. Switch the network at the top to OysBio.' };
   if (!n.dex || !n.dex.router) return { enabled: false, reason: `OysBio DeFi is not open on ${n.name} yet.` };
   const hit = cache.get(n.key);
   if (hit && Date.now() - hit.at < 15000) return hit.info;

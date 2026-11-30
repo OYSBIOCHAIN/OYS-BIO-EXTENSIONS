@@ -36,7 +36,8 @@ export async function tokenInfo(n, address) {
 
 export async function portfolio(n, address, custom = []) {
   const c = reader(n);
-  const [balance, info] = await Promise.all([c.getBalance({ address }), api(n, `/address/${address}?tab=transfers`).catch(() => null)]);
+  // the OysBio explorer lists what an address holds; on other networks only the tokens the user added are read
+  const [balance, info] = await Promise.all([c.getBalance({ address }), n.oysbio ? api(n, `/address/${address}?tab=transfers`).catch(() => null) : null]);
   const byAddr = new Map();
   for (const h of (info && info.holdings) || []) {
     if (h.kind === 'ERC-20') byAddr.set(h.token.toLowerCase(), { address: getAddress(h.token), symbol: h.symbol || '?', name: h.name || h.symbol || 'Token', decimals: h.decimals ?? 18, balance: h.balance, custom: false, logo: inlineImage(h.logo, 16001) });
@@ -85,7 +86,7 @@ export async function portfolio(n, address, custom = []) {
     }));
     for (const x of held) if (x.owned !== false) nfts.push({ token: x.token, tokenId: x.tokenId, kind: x.kind, name: x.name, symbol: x.symbol, amount: x.amount.toString() });
   }
-  return { balance: balance.toString(), tokens, nfts, explorerOk: !!info };
+  return { balance: balance.toString(), tokens, nfts, explorerOk: !!info || !n.oysbio, indexed: !!n.oysbio };
 }
 
 export async function activity(n, address) {
@@ -110,7 +111,11 @@ export async function approvals(n, owner, remembered = []) {
   for (const r of remembered) add(r.kind, r.token, r.spender);
   let scanned = false;
   let source = 'wallet';
-  try {
+  // other networks: no explorer here, and a search of the whole chain through a public RPC is not possible; only the
+  // permissions given through this wallet are checked
+  if (!n.oysbio) {
+    // (falls through to the checks below with scanned = false)
+  } else try {
     const r = await api(n, `/address/${getAddress(owner)}/approvals`);
     for (const x of (r && r.approvals) || []) if (x.kind === 'token' || x.kind === 'all') add(x.kind, x.token, x.spender);
     scanned = !!(r && r.complete);

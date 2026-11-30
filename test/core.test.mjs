@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createBox, openBox, resealBox } from '../src/core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, newKeyVault } from '../src/core/accounts.js';
 import { decryptKeystore, parseKeystore } from '../src/core/keystore.js';
-import { NETWORKS, networkById, chainHex } from '../src/core/networks.js';
+import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, checkRpcUrl, checkCustomNetwork } from '../src/core/networks.js';
 import { verifyMessage, verifyTypedData, recoverTransactionAddress, parseEther } from 'viem';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -131,12 +131,52 @@ test('signing: messages, typed data and transactions recover to the account', as
   assert.equal(await recoverTransactionAddress({ serializedTransaction: raw }), account.address);
 });
 
-test('networks: only the two OysBio chains', () => {
+test('networks: OysBio Chain (with its explorer and DeFi) plus Ethereum, L2s and BNB Chain read through their RPC', () => {
   assert.equal(networkById(69797).key, 'mainnet');
   assert.equal(networkById('69798').key, 'testnet');
-  assert.equal(networkById(1), null);
   assert.equal(chainHex(NETWORKS.mainnet), '0x110a5');
-  for (const n of Object.values(NETWORKS)) assert.match(n.rpc, /^https:\/\/[a-z-]+\.oys\.bio$/);
+  assert.deepEqual(Object.values(NETWORKS).map((n) => n.id), [69797, 69798, 1, 8453, 42161, 10, 56, 4663]);
+  for (const n of Object.values(NETWORKS)) {
+    assert.match(n.rpc, /^https:\/\/[a-z0-9.-]+(\/[a-z]+)?$/, n.key);
+    assert.match(n.explorer, /^https:\/\//, n.key);
+    assert.equal(!!n.oysbio, n.key === 'mainnet' || n.key === 'testnet', n.key);
+  }
+  for (const k of ['mainnet', 'testnet']) assert.match(NETWORKS[k].rpc, /^https:\/\/[a-z-]+\.oys\.bio$/);
+  assert.equal(networkById(1).key, 'ethereum');
+  assert.equal(networkById(56).symbol, 'BNB');
+  assert.equal(networkById(137), null);
+  assert.ok(!NETWORKS.ethereum.dex, 'OysBio DeFi exists only on OysBio Chain');
+});
+
+test('networks: custom RPCs and added networks are checked before use', () => {
+  assert.equal(checkRpcUrl(' https://polygon-rpc.com/ '), 'https://polygon-rpc.com');
+  assert.equal(checkRpcUrl('http://127.0.0.1:8545'), 'http://127.0.0.1:8545');
+  assert.equal(checkRpcUrl('http://localhost:8545/'), 'http://localhost:8545');
+  assert.throws(() => checkRpcUrl('http://rpc.example.com'), /https/);
+  assert.throws(() => checkRpcUrl('ws://127.0.0.1:8546'), /https/);
+  assert.throws(() => checkRpcUrl('javascript:alert(1)'), /https/);
+  assert.throws(() => checkRpcUrl('https://user:pass@rpc.example.com'), /user name/);
+  assert.throws(() => checkRpcUrl(''), /RPC address/);
+  const n = checkCustomNetwork({ name: 'Polygon <b>', rpc: 'https://polygon-rpc.com', chainId: '0x89', symbol: 'pol', explorer: 'https://polygonscan.com/' });
+  assert.deepEqual(n, { key: 'custom-137', id: 137, name: 'Polygon b', short: 'Polygon b', symbol: 'POL', rpc: 'https://polygon-rpc.com', explorer: 'https://polygonscan.com', testnet: false, custom: true });
+  assert.equal(checkCustomNetwork({ name: 'Avalanche C-Chain Mainnet', rpc: 'https://api.avax.network/ext/bc/C/rpc', chainId: 43114, symbol: 'AVAX' }).short, 'Avalanche C-C…');
+  assert.throws(() => checkCustomNetwork({ name: 'Fake', rpc: 'https://x.example', chainId: 1, symbol: 'ETH' }), /built into the wallet/);
+  assert.throws(() => checkCustomNetwork({ name: 'Fake', rpc: 'https://x.example', chainId: 69797, symbol: 'OYS' }), /built into the wallet/);
+  assert.throws(() => checkCustomNetwork({ name: 'X', rpc: 'https://x.example', chainId: 'abc', symbol: 'X' }), /chain ID/);
+  assert.throws(() => checkCustomNetwork({ name: 'X', rpc: 'https://x.example', chainId: -5, symbol: 'X' }), /chain ID/);
+  assert.throws(() => checkCustomNetwork({ name: '', rpc: 'https://x.example', chainId: 7, symbol: 'X' }), /network name/);
+  assert.throws(() => checkCustomNetwork({ name: 'X', rpc: 'https://x.example', chainId: 7, symbol: 'TOO-LONG-SYM' }), /symbol/);
+  assert.throws(() => checkCustomNetwork({ name: 'X', rpc: 'https://x.example', chainId: 7, symbol: 'X', explorer: 'http://scan.example' }), /explorer/);
+  // the list: built-in first, then the added ones; a changed RPC keeps the built-in one to go back to
+  const all = allNetworks([n], { base: 'https://base.llamarpc.com' });
+  assert.equal(all.length, Object.keys(NETWORKS).length + 1);
+  assert.equal(networkByKey('custom-137', [n]).id, 137);
+  const base = all.find((x) => x.key === 'base');
+  assert.equal(base.rpc, 'https://base.llamarpc.com');
+  assert.equal(base.rpcDefault, 'https://mainnet.base.org');
+  assert.equal(base.rpcCustom, true);
+  assert.equal(NETWORKS.base.rpc, 'https://mainnet.base.org', 'the built-in list itself is not changed');
+  assert.equal(networkById(137, [n]).key, 'custom-137');
 });
 
 test('manifest: least privilege', () => {
@@ -150,8 +190,10 @@ test('manifest: least privilege', () => {
   assert.ok(!/unsafe/.test(m.content_security_policy.extension_pages));
 });
 
-test('extension pages load images only from the wallet itself or inline data, and talk only to OysBio servers', () => {
+test('extension pages load images only from the wallet itself or inline data, and reach RPCs over https (http only on this computer)', () => {
   const csp = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'src', 'manifest.json'), 'utf8')).content_security_policy.extension_pages;
   assert.match(csp, /img-src 'self' data:;/);
-  assert.match(csp, /connect-src https:\/\/rpc\.oys\.bio https:\/\/testnet-rpc\.oys\.bio https:\/\/explorer\.oys\.bio https:\/\/explorer-testnet\.oys\.bio;/);
+  assert.match(csp, /connect-src https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\*;/);
+  assert.ok(!/connect-src[^;]*\bhttp:(?!\/\/(localhost|127\.0\.0\.1))/.test(csp), 'no plain http to other hosts');
+  assert.ok(!/connect-src[^;]*\b(\*|wss?:)[\s;]/.test(csp));
 });

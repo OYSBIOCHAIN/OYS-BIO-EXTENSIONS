@@ -2,9 +2,10 @@ import { createPublicClient, createWalletClient, http, formatEther, parseEther, 
 import { createBox, openBox, resealBox } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
-import { NETWORKS, networkById, chainHex, chainOf } from './core/networks.js';
+import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, checkCustomNetwork, checkRpcUrl, MAX_CUSTOM } from './core/networks.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
+import { privateInfo } from './core/private.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -18,22 +19,29 @@ const E = {
   rejected: () => rpcError(4001, 'You rejected the request in OysBio Wallet.'),
   unauthorized: () => rpcError(4100, 'This site is not connected to OysBio Wallet. Call eth_requestAccounts first.'),
   unsupported: (m) => rpcError(4200, `OysBio Wallet does not support ${m}.`),
-  chain: () => rpcError(4902, 'Unrecognized chain. OysBio Wallet works with OysBio Chain (69797) and OysBio Chain Testnet (69798).'),
+  chain: () => rpcError(4902, 'Unrecognized chain. Add it first (wallet_addEthereumChain), or add it in OysBio Wallet under Settings, Networks.'),
   params: (m) => rpcError(-32602, m),
   internal: (m) => rpcError(-32603, m),
   busy: () => rpcError(-32002, 'A request from this site is already waiting in OysBio Wallet.'),
 };
 
 async function local() {
-  const d = await L.get(['box', 'network', 'selected', 'sites', 'activity', 'tokens', 'autoLock', 'approvals']);
-  return { autoLock: AUTO_LOCK_CHOICES.includes(d.autoLock) ? d.autoLock : AUTO_LOCK_DEFAULT, approvals: d.approvals || {}, tokens: d.tokens || {}, box: d.box || null, network: NETWORKS[d.network] ? d.network : 'mainnet', selected: d.selected || 0, sites: d.sites || {}, activity: d.activity || [] };
+  const d = await L.get(['box', 'network', 'selected', 'sites', 'activity', 'tokens', 'autoLock', 'approvals', 'customNetworks', 'rpcOverrides']);
+  const customNetworks = Array.isArray(d.customNetworks) ? d.customNetworks : [];
+  const rpcOverrides = d.rpcOverrides && typeof d.rpcOverrides === 'object' ? d.rpcOverrides : {};
+  return {
+    autoLock: AUTO_LOCK_CHOICES.includes(d.autoLock) ? d.autoLock : AUTO_LOCK_DEFAULT, approvals: d.approvals || {}, tokens: d.tokens || {}, box: d.box || null,
+    network: networkByKey(d.network, customNetworks, rpcOverrides) ? d.network : 'mainnet', selected: d.selected || 0, sites: d.sites || {}, activity: d.activity || [], customNetworks, rpcOverrides,
+  };
 }
 async function session() {
   const d = await S.get(['vault', 'keyRaw', 'pending', 'touched', 'windowId']);
   return { vault: d.vault || null, keyRaw: d.keyRaw || null, pending: d.pending || {}, touched: d.touched || 0, windowId: d.windowId || null };
 }
 const touch = () => S.set({ touched: Date.now() });
-const net = async () => NETWORKS[(await local()).network];
+// the network in use, with the RPC the user set for it
+const netOf = (l) => networkByKey(l.network, l.customNetworks, l.rpcOverrides) || NETWORKS.mainnet;
+const net = async () => netOf(await local());
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
 
 async function current() {
@@ -62,9 +70,9 @@ async function saveVault(vault) {
 
 async function viewState() {
   const [l, s] = await Promise.all([local(), session()]);
-  const n = NETWORKS[l.network];
+  const n = netOf(l);
   return {
-    hasWallet: !!l.box, unlocked: !!s.vault, network: n, networks: Object.values(NETWORKS),
+    hasWallet: !!l.box, unlocked: !!s.vault, network: n, networks: allNetworks(l.customNetworks, l.rpcOverrides),
     autoLock: l.autoLock, autoLockChoices: AUTO_LOCK_CHOICES, version: chrome.runtime.getManifest().version,
     locksAt: s.vault ? s.touched + l.autoLock * 60000 : null,
     accounts: s.vault ? publicAccounts(s.vault) : [], wallets: s.vault ? walletsOf(s.vault) : [], selected: s.vault ? Math.min(l.selected, s.vault.accounts.length - 1) : 0,
@@ -76,6 +84,17 @@ async function viewState() {
 async function recordActivity(entry) {
   const l = await local();
   await L.set({ activity: [entry, ...l.activity].slice(0, MAX_ACTIVITY) });
+}
+
+// An RPC must answer, and with the chain id of the network it is set for, before the wallet uses it.
+async function checkRpcChain(url, id) {
+  let got;
+  try {
+    got = await createPublicClient({ transport: http(url, { timeout: 8000, retryCount: 0 }) }).getChainId();
+  } catch {
+    throw new Error('This RPC does not answer. Check the address, or try another RPC.');
+  }
+  if (got !== id) throw new Error(`This RPC serves chain ${got}, not ${id}.`);
 }
 
 const GAS_MARGIN_PERCENT = 30n;
@@ -235,15 +254,59 @@ const uiActions = {
     return {};
   },
   async setNetwork({ key }) {
-    if (!NETWORKS[key]) throw new Error('Unknown network.');
+    const l = await local();
+    const n = networkByKey(key, l.customNetworks, l.rpcOverrides);
+    if (!n) throw new Error('Unknown network.');
     await L.set({ network: key });
-    await broadcast('chainChanged', chainHex(NETWORKS[key]));
+    await broadcast('chainChanged', chainHex(n));
+    return {};
+  },
+  // ---- networks: add an EVM network, change the RPC of any network, remove an added one ----
+  async addNetwork(args) {
+    const l = await local();
+    const n = checkCustomNetwork(args || {});
+    const others = l.customNetworks.filter((x) => x.key !== n.key);
+    if (others.length >= MAX_CUSTOM) throw new Error('The network list is full: remove one first.');
+    await checkRpcChain(n.rpc, n.id);
+    await L.set({ customNetworks: [...others, n] });
+    return { network: n };
+  },
+  async setRpc({ key, rpc }) {
+    const l = await local();
+    const builtIn = NETWORKS[key];
+    const added = l.customNetworks.find((x) => x.key === key);
+    if (!builtIn && !added) throw new Error('Unknown network.');
+    const id = builtIn ? builtIn.id : added.id;
+    if (!String(rpc || '').trim()) {
+      // back to the built-in RPC (an added network always keeps one of its own)
+      if (!builtIn) throw new Error('Enter the RPC address.');
+      delete l.rpcOverrides[key];
+      await L.set({ rpcOverrides: l.rpcOverrides });
+      return {};
+    }
+    const url = checkRpcUrl(rpc);
+    await checkRpcChain(url, id);
+    if (builtIn) {
+      l.rpcOverrides[key] = url;
+      await L.set({ rpcOverrides: l.rpcOverrides });
+    } else {
+      await L.set({ customNetworks: l.customNetworks.map((x) => (x.key === key ? { ...x, rpc: url } : x)) });
+    }
+    if (l.network === key) await broadcast('chainChanged', '0x' + id.toString(16));
+    return {};
+  },
+  async removeNetwork({ key }) {
+    const l = await local();
+    if (!l.customNetworks.some((x) => x.key === key)) throw new Error('Only networks you added can be removed.');
+    delete l.tokens[key];
+    await L.set({ customNetworks: l.customNetworks.filter((x) => x.key !== key), tokens: l.tokens, ...(l.network === key ? { network: 'mainnet' } : {}) });
+    if (l.network === key) await broadcast('chainChanged', chainHex(NETWORKS.mainnet));
     return {};
   },
   async balance() {
     const { address, l } = await current();
     if (!address) return { balance: null };
-    return { balance: formatEther(await reader(NETWORKS[l.network]).getBalance({ address })) };
+    return { balance: formatEther(await reader(netOf(l)).getBalance({ address })) };
   },
   // For the amount shortcuts of the Send screen: the coin balance and what to keep back for the fee of a plain
   // transfer. The reserve is twice the highest fee the transfer can cost now, because the fee can move before the
@@ -251,7 +314,7 @@ const uiActions = {
   async spendable(args) {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    const c = reader(NETWORKS[l.network]);
+    const c = reader(netOf(l));
     const to = isAddress(String((args && args.to) || '')) ? getAddress(args.to) : address;
     const [balance, fees, gas] = await Promise.all([
       c.getBalance({ address }),
@@ -264,30 +327,37 @@ const uiActions = {
   async quote(args) {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    const n = NETWORKS[l.network];
+    const n = netOf(l);
     return feeQuote(n, await buildSend(n, address, args), address);
   },
   async send(args) {
     const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
-    const n = NETWORKS[l.network];
+    const n = netOf(l);
     return { hash: await sendFrom(account, n, await buildSend(n, address, args)) };
   },
   // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap
+  // the private bridge: read only (the private balance and its proofs live in the OysBio app)
+  async privateInfo() {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const n = netOf(l);
+    return privateInfo(n.oysbio ? n : NETWORKS.mainnet);
+  },
   async swapInfo() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return dexInfo(NETWORKS[l.network]);
+    return dexInfo(netOf(l));
   },
   async swapQuote(args) {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return quoteSwap(NETWORKS[l.network], address, args || {});
+    return quoteSwap(netOf(l), address, args || {});
   },
   async swap(args) {
     const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
-    const n = NETWORKS[l.network];
+    const n = netOf(l);
     // a fresh quote at the moment of sending; the swap must still give at least the minimum the user reviewed
     const q = await quoteSwap(n, address, args || {});
     if (q.impact > MAX_IMPACT) throw new Error('The price impact is above 15%. Swap a smaller amount.');
@@ -312,13 +382,14 @@ const uiActions = {
   async portfolio() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return portfolio(NETWORKS[l.network], address, l.tokens[l.network] || []);
+    return portfolio(netOf(l), address, l.tokens[l.network] || []);
   },
   async activityFeed() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
+    if (!netOf(l).oysbio) return { rows: null, address, local: true };
     try {
-      return { rows: await activity(NETWORKS[l.network], address), address };
+      return { rows: await activity(netOf(l), address), address };
     } catch {
       return { rows: null, address };
     }
@@ -329,12 +400,12 @@ const uiActions = {
     if (!isAddress(String(token || '')) || !/^\d{1,80}$/.test(String(tokenId)) || !['ERC-721', 'ERC-1155'].includes(kind)) throw new Error('Unknown NFT.');
     const key = `${l.network}:${String(token).toLowerCase()}:${tokenId}`;
     if (mediaCache.size > 80) mediaCache.clear();
-    if (!mediaCache.has(key)) mediaCache.set(key, nftMedia(NETWORKS[l.network], { token, tokenId: String(tokenId), kind }).catch(() => ({ image: null })));
+    if (!mediaCache.has(key)) mediaCache.set(key, nftMedia(netOf(l), { token, tokenId: String(tokenId), kind }).catch(() => ({ image: null })));
     return await mediaCache.get(key);
   },
   async addToken({ address }) {
     const l = await local();
-    const t = await tokenInfo(NETWORKS[l.network], address);
+    const t = await tokenInfo(netOf(l), address);
     const list = (l.tokens[l.network] || []).filter((x) => x.address !== t.address);
     if (list.length >= 40) throw new Error('The token list is full: remove one first.');
     l.tokens[l.network] = [...list, t];
@@ -358,7 +429,7 @@ const uiActions = {
     const { s, address, l } = await current();
     const p = s.pending[id];
     if (!p || p.kind !== 'tx' || !address) return {};
-    const n = NETWORKS[l.network];
+    const n = netOf(l);
     let describe = null;
     try {
       const tx = dappTx(p.payload.tx, address);
@@ -391,10 +462,14 @@ const uiActions = {
         } else if (p.kind === 'watch') {
           await uiActions.addToken({ address: p.payload.token.address });
           out = { result: true };
+        } else if (p.kind === 'addChain') {
+          const { network: add } = await uiActions.addNetwork({ ...p.payload.network, chainId: p.payload.network.id });
+          await uiActions.setNetwork({ key: add.key });
+          out = { result: null };
         } else if (p.kind === 'tx') {
           const tx = dappTx(p.payload.tx, address);
-          const d = await describeCall(NETWORKS[l.network], tx).catch(() => null);
-          out = { result: await sendFrom(account, NETWORKS[l.network], tx) };
+          const d = await describeCall(netOf(l), tx).catch(() => null);
+          out = { result: await sendFrom(account, netOf(l), tx) };
           if (d && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
             const who = address.toLowerCase();
             const byNet = (l.approvals[l.network] = l.approvals[l.network] || {});
@@ -430,13 +505,13 @@ const uiActions = {
   async approvals() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return approvals(NETWORKS[l.network], address, (l.approvals[l.network] || {})[address.toLowerCase()] || []);
+    return approvals(netOf(l), address, (l.approvals[l.network] || {})[address.toLowerCase()] || []);
   },
   async revoke({ kind, token, spender }) {
     const { account, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
     if (!isAddress(String(token || '')) || !isAddress(String(spender || ''))) throw new Error('Unknown permission.');
-    return { hash: await sendFrom(account, NETWORKS[l.network], revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender })) };
+    return { hash: await sendFrom(account, netOf(l), revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender })) };
   },
   async closing() {
     const s = await session();
@@ -490,7 +565,7 @@ async function handleRpc(msg, sender) {
   const method = String(msg.method || '');
   const params = Array.isArray(msg.params) ? msg.params : msg.params == null ? [] : [msg.params];
   const { l, address } = await current();
-  const n = NETWORKS[l.network];
+  const n = netOf(l);
   const connected = !!l.sites[origin];
   const tabId = sender.tab.id;
 
@@ -513,10 +588,25 @@ async function handleRpc(msg, sender) {
       return { result: null };
     case 'wallet_switchEthereumChain':
     case 'wallet_addEthereumChain': {
-      const target = networkById(parseInt(String((params[0] || {}).chainId), 16));
-      if (!target) return method === 'wallet_switchEthereumChain' ? E.chain() : E.unsupported('networks other than OysBio Chain');
-      if (target.key !== n.key) await uiActions.setNetwork({ key: target.key });
-      return { result: null };
+      const p0 = params[0] || {};
+      const target = networkById(parseInt(String(p0.chainId), 16), l.customNetworks, l.rpcOverrides);
+      if (target) {
+        if (target.key !== n.key) await uiActions.setNetwork({ key: target.key });
+        return { result: null };
+      }
+      if (method === 'wallet_switchEthereumChain') return E.chain();
+      // a network the wallet does not know: shown to the user, who decides; its RPC is checked when it is added
+      let add;
+      try {
+        add = checkCustomNetwork({
+          chainId: p0.chainId, name: p0.chainName, rpc: Array.isArray(p0.rpcUrls) ? p0.rpcUrls[0] : '',
+          symbol: p0.nativeCurrency && p0.nativeCurrency.symbol, explorer: Array.isArray(p0.blockExplorerUrls) ? p0.blockExplorerUrls[0] || '' : '',
+        });
+        if (p0.nativeCurrency && Number(p0.nativeCurrency.decimals) !== 18) throw new Error('Only networks whose coin has 18 decimals can be added.');
+      } catch (e) {
+        return E.params(e.message);
+      }
+      return ask('addChain', origin, tabId, msg.id, { network: add });
     }
     case 'wallet_watchAsset': {
       if (!connected) return E.unauthorized();

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0 — 2026-11-30
+
+- Other networks: Ethereum, Base, Arbitrum One, OP Mainnet, BNB Smart Chain and Robinhood Chain are built in. Pick the
+  network at the top; the coin and the tokens you add are read straight from the network's RPC, and Send and Receive
+  work there as on OysBio Chain.
+- Add any EVM network (Settings, Networks): name, RPC, chain ID, coin symbol and an optional explorer. Before it is
+  saved, the wallet asks the RPC for its chain ID and refuses an RPC that answers for another chain. Up to 20 networks.
+- Change the RPC of any network, the built-in ones included, and set it back to the built-in RPC with an empty field.
+- Sites can propose a network with `wallet_addEthereumChain`: the wallet shows it and adds it only after approval
+  (coin with 18 decimals only). `wallet_switchEthereumChain` switches to every network the wallet knows.
+- RPC addresses must use HTTPS; plain HTTP is allowed only to localhost and 127.0.0.1 (a node on your own computer).
+  The extension's content security policy now allows `connect-src https:` for that reason. Host permissions are
+  unchanged (the four OysBio servers).
+- The token list found for you, NFTs, the explorer history, the permissions scan and Swap stay on OysBio Chain. On
+  other networks the Activity tab lists what you sent from this wallet.
+
+## 0.4.2 — 2026-11-30
+
+- Bridge on the home screen: the private bridge between other chains on Mainnet (NEAR Intents), read from the explorer
+  and opened in the OysBio app; the wallet itself sends nothing for the bridge.
+
+## 0.4.1 — 2026-11-30
+
+- Bridge screen: status, chains and fee of the OysBio private bridge, with a link to the OysBio app.
+
 ## 0.4.0 — 2026-11-29
 
 - Swap: exchange OYS and tokens through OysBio DeFi on the Mainnet and the Testnet, and wrap or unwrap OYS (WOYS).
