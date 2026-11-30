@@ -361,7 +361,7 @@ const screens = {
       <div class="card field-group">
         <div class="swap-row"><div><label for="bf">From</label><select id="bf" name="from" data-change="bridge">${opt(b.assets.filter((a) => a.chainId), view.from)}</select></div>
           <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
-        <p class="small muted am-hint" id="br-bal">${bal && bal.balance != null ? `Balance ${esc(units(bal.balance, bal.decimals, 6))} ${esc(bal.symbol)} on ${esc(bal.network)} · <button class="link" data-act="bmax" type="button">Max</button>` : view.balErr ? esc(view.balErr) : 'Balance …'}</p>
+        <p class="small muted am-hint" id="br-bal">${brBalHtml(bal)}</p>
         <div><label for="bt">To</label><select id="bt" name="to" data-change="bridge">${opt(b.assets, view.to)}</select></div>
         ${toWallet ? `<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
           : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
@@ -369,7 +369,7 @@ const screens = {
       ${mode === 'private' ? '<p class="small muted">Private: NEAR Intents confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
       <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
       ${noteHtml()}
-      ${jobs.length ? `<div class="card list br-jobs"><h2>Transfers</h2>${jobs.slice(0, 3).map((j) => `<div class="item"><span class="grow"><span>${esc(units(j.amount, j.fromDecimals, 6))} ${esc(j.fromSymbol)} → ${esc(j.toChain)}</span><span class="small muted">${esc(BR_NAMES[j.router] || j.router)}${j.mode === 'private' ? ', private' : ''} · ${j.trackUrl ? `<a href="${esc(j.trackUrl)}" target="_blank" rel="noreferrer">follow</a>` : j.explorer ? `<a href="${esc(j.explorer)}/tx/${esc(j.hash)}" target="_blank" rel="noreferrer">transaction</a>` : ''}</span></span><span class="tag${j.state === 'done' ? ' lime' : ''}">${esc(j.label || j.state)}</span></div>`).join('')}</div>` : ''}
+      <div id="br-jobs">${brJobsHtml(jobs)}</div>
       <div class="spacer"></div>
       <div class="row">${backBtn('Cancel')}<button class="btn" type="submit" id="br-go"${busy || !b || !b.enabled ? ' disabled' : ''}>${routes ? 'Review' : 'Compare routes'}</button></div>
     </form>`;
@@ -673,6 +673,14 @@ const screens = {
   },
 };
 
+function brBalHtml(bal) {
+  if (bal && bal.balance != null) return `Balance ${esc(units(bal.balance, bal.decimals, 6))} ${esc(bal.symbol)} on ${esc(bal.network)} · <button class="link" data-act="bmax" type="button">Max</button>`;
+  return view.balErr ? esc(view.balErr) : 'Balance …';
+}
+function brJobsHtml(jobs) {
+  if (!jobs || !jobs.length) return '';
+  return `<div class="card list br-jobs"><h2>Transfers</h2>${jobs.slice(0, 3).map((j) => `<div class="item"><span class="grow"><span>${esc(units(j.amount, j.fromDecimals, 6))} ${esc(j.fromSymbol)} → ${esc(j.toChain)}</span><span class="small muted">${esc(BR_NAMES[j.router] || j.router)}${j.mode === 'private' ? ', private' : ''} · ${j.trackUrl ? `<a href="${esc(j.trackUrl)}" target="_blank" rel="noreferrer">follow</a>` : j.explorer ? `<a href="${esc(j.explorer)}/tx/${esc(j.hash)}" target="_blank" rel="noreferrer">transaction</a>` : ''}</span></span><span class="tag${j.state === 'done' ? ' lime' : ''}">${esc(j.label || j.state)}</span></div>`).join('')}</div>`;
+}
 function brKey() { return `${view.mode || 'standard'}:${view.from}:${view.to}:${view.amount}`; }
 function brRoutesHtml(routes, to) {
   if (!routes.length) return '<div class="note warn">No route for this pair right now.</div>';
@@ -691,9 +699,9 @@ async function brBalance() {
   view.balErr = '';
   try {
     const r = await call('bridgeBalance', { from: id });
-    if (view.name === 'bridge' && view.from === id) { view.bal = { ...r, for: id }; const el = document.getElementById('br-bal'); if (el) render(); }
+    if (view.name === 'bridge' && view.from === id) { view.bal = { ...r, for: id }; const el = document.getElementById('br-bal'); if (el) el.innerHTML = brBalHtml(view.bal); }
   } catch (e) {
-    if (view.name === 'bridge' && view.from === id) { view.balErr = `Balance not readable: ${(e.message || '').slice(0, 60)}`; render(); }
+    if (view.name === 'bridge' && view.from === id) { view.balErr = `Balance not readable: ${(e.message || '').slice(0, 60)}`; const el = document.getElementById('br-bal'); if (el) el.innerHTML = brBalHtml(null); }
   }
 }
 function describeHtml(d) {
@@ -752,6 +760,10 @@ async function render() {
     view.pinfoLoading = true;
     call('privateInfo').then((p) => { if (view.name === 'bridge') { view.pinfo = p; render(); } }).catch(fail);
   }
+  if (name === 'bridge' && !st.network.testnet && view.binfo && view.bjobs == null && !view.bjobsLoading) {
+    view.bjobsLoading = true;
+    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) el.innerHTML = brJobsHtml(r.jobs); } }).catch(() => {});
+  }
   if (name === 'bridge' && !st.network.testnet && !view.binfo && !view.binfoLoading) {
     view.binfoLoading = true;
     call('bridgeInfo').then((b) => {
@@ -764,7 +776,8 @@ async function render() {
       }
       render();
     }).catch(fail);
-    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; render(); } }).catch(() => {});
+    view.bjobsLoading = true;
+    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) el.innerHTML = brJobsHtml(r.jobs); } }).catch(() => {});
   }
   if (name === 'approvals' && !view.approvals) call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = r; render(); } }).catch(fail);
   if (name === 'settings') tick();
@@ -906,7 +919,7 @@ app.addEventListener('click', async (e) => {
       await render();
       const r = await call('bridgeConfirm', { id: view.planId });
       busy = false;
-      const keep = { mode: view.plan.mode, from: view.plan.from, to: view.plan.to };
+      const keep = { mode: view.plan.mode, from: view.plan.from, to: view.plan.to, amount: '', routes: null, bjobs: null, bjobsLoading: false };
       await go('bridge', keep);
       note = { kind: 'ok', text: `Sent from ${r.job.fromChain}. Transaction ${short(r.hash)}. Follow it under Transfers.` };
       return render();

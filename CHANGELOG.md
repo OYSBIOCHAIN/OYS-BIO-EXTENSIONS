@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1 — 2026-12-01
+
+Fixes from the fourth internal security review (revision 8.9, OYS-195 to OYS-202).
+
+- Only a connected site can switch the network of the wallet (`wallet_switchEthereumChain`, and
+  `wallet_addEthereumChain` for a network the wallet knows); other sites get the standard answer 4100.
+- A network you add, or a site proposes, cannot take the name of a built-in network.
+- Bridge: an amount being typed is kept while the balance and the transfers load, and after a transfer is sent the
+  amount and the routes are cleared.
+- Bridge: Across answers on the usual paths are decoded and checked in full (the destination chain, the payer, the
+  amount and the pool), and a route whose cost cannot be priced is never marked best price.
+
 ## 0.6.0 — 2026-11-30
 
 - Bridge between chains inside the wallet, without opening a website: from Base, Ethereum, Arbitrum, BNB Chain or

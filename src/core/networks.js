@@ -62,6 +62,10 @@ export function checkCustomNetwork({ name, rpc, chainId, symbol, explorer }) {
   if (Object.values(NETWORKS).some((n) => n.id === id)) throw new Error('This network is built into the wallet: change its RPC under Networks instead.');
   const nm = String(name || '').trim().replace(/[<>"'`]/g, '');
   if (!nm || nm.length > 32) throw new Error('Enter a network name of up to 32 characters.');
+  // a network added by a site or by hand cannot take the name of a built-in one (audit 1 Dec 2026: "Base" on another
+  // chain ID would look like Base in the network picker)
+  const taken = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (Object.values(NETWORKS).some((n) => [n.name, n.short].some((x) => taken(x) === taken(nm)))) throw new Error('This name belongs to a network built into the wallet. Choose another name.');
   const sym = String(symbol || '').trim().toUpperCase();
   if (!/^[A-Z0-9.]{1,8}$/.test(sym)) throw new Error('Enter the coin symbol: up to 8 letters or digits, for example POL.');
   let exp = '';

@@ -696,6 +696,9 @@ async function handleRpc(msg, sender) {
       const p0 = params[0] || {};
       const target = networkById(parseInt(String(p0.chainId), 16), l.customNetworks, l.rpcOverrides);
       if (target) {
+        // only a connected site changes the network the wallet is on (audit 1 Dec 2026: any page could switch it
+        // without asking, between OysBio Chain and the other networks the wallet knows since 0.5.0)
+        if (target.key !== n.key && !connected) return E.unauthorized();
         if (target.key !== n.key) await uiActions.setNetwork({ key: target.key });
         return { result: null };
       }

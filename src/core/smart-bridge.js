@@ -22,6 +22,12 @@ export const PLACEHOLDER = '0x5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e';
 const Z = '0x0000000000000000000000000000000000000000';
 export const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)', 'function allowance(address owner, address spender) view returns (uint256)']);
 const RELAY_DEPOSIT = parseAbi(['function depositNative(address depositor, bytes32 id)', 'function depositErc20(address depositor, address token, uint256 amount, bytes32 id)']);
+// Across's two usual entry points, read in full when the answer uses them (audit 1 Dec 2026): the coin through the
+// SpokePoolPeriphery, a token straight into the chain's SpokePool. Others (a swap before the bridge) keep the checks above.
+const ACROSS_DEPOSIT = parseAbi([
+  'function depositNative(address spokePool, address depositor, bytes32 recipient, address inputToken, uint256 inputAmount, bytes32 outputToken, uint256 outputAmount, uint256 destinationChainId, bytes32 exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityParameter, bytes message)',
+  'function deposit(bytes32 depositor, bytes32 recipient, bytes32 inputToken, bytes32 outputToken, uint256 inputAmount, uint256 outputAmount, uint256 destinationChainId, bytes32 exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityParameter, bytes message)',
+]);
 const lc = (a) => String(a == null ? '' : a).toLowerCase();
 const isEvm = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a || ''));
 const same = (a, b) => (isEvm(a) || isEvm(b) ? lc(a) === lc(b) : String(a) === String(b));
@@ -153,6 +159,17 @@ export async function acrossQuote({ sp, from, to, amount, sender, recipient, fet
   const value = big(s.value);
   if (fcur === Z ? value !== big(amount) : value !== 0n) refuse('across', 'another amount to pay');
   if (!carries(s.data, sender) || !carries(s.data, rcpt)) refuse('across', 'a transaction without your address or the recipient');
+  let dep = null;
+  try { dep = decodeFunctionData({ abi: ACROSS_DEPOSIT, data: s.data }); } catch {}
+  if (dep) {
+    const a = dep.args;
+    const native = dep.functionName === 'depositNative';
+    const payer = native ? lc(a[1]) : '0x' + lc(a[0]).slice(-40);
+    const into = a[4];
+    const chain = native ? a[7] : a[6];
+    if (native && !allowed.includes(lc(a[0]))) refuse('across', 'a deposit into a pool this page does not know');
+    if (payer !== lc(sender) || into !== big(amount) || chain !== BigInt(tc)) refuse('across', 'a deposit for another chain, payer or amount');
+  }
   for (const a of j.approvalTxns || []) {
     let d;
     try { d = decodeFunctionData({ abi: ERC20, data: a.data }); } catch { refuse('across', 'an approval this page cannot read'); }
@@ -229,7 +246,8 @@ export function rank(routes, maxLossBps = 500) {
   }
   const usable = ok.filter((r) => !r.tooCostly);
   const byCost = usable.filter((r) => r.totalUsd != null).sort((a, b) => a.totalUsd - b.totalUsd);
-  const best = byCost[0] || [...usable].sort((a, b) => (big(b.amountOut) > big(a.amountOut) ? 1 : -1))[0];
+  // without prices: the most delivered, but not a route whose fixed fee in the coin could not be priced
+  const best = byCost[0] || [...usable].filter((r) => r.extraUsd !== null).sort((a, b) => (big(b.amountOut) > big(a.amountOut) ? 1 : -1))[0];
   const fast = usable.filter((r) => r.timeSec != null).sort((a, b) => a.timeSec - b.timeSec)[0];
   for (const r of ok) { r.best = r === best; r.fastest = !!fast && r === fast && usable.length > 1; }
   // cheapest first, then those without a price, then the ones that cost too much, then those with no route
