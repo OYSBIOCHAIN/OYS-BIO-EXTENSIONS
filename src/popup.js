@@ -19,6 +19,15 @@ const units = (raw, decimals = 18, d = 6) => {
   const out = trim(`${whole}.${frac}`, d);
   return (neg ? '-' : '') + (out === '0' && BigInt(raw) !== 0n ? `<${'0.'.padEnd(d + 1, '0')}1` : out);
 };
+// a decimal amount as whole units of the smallest denomination (null when it does not fit the decimals)
+const toUnits = (txt, d) => {
+  const m = String(txt || '').trim().match(/^(\d*)(?:\.(\d*))?$/);
+  if (!m || (!m[1] && !m[2]) || (m[2] || '').length > d) return null;
+  return BigInt((m[1] || '0') + (m[2] || '').padEnd(d, '0'));
+};
+const BR_NAMES = { relay: 'Relay', across: 'Across', debridge: 'deBridge', near: 'NEAR Intents' };
+const brTime = (s) => (s == null ? '—' : s < 60 ? `~${Math.max(1, Math.round(s))} s` : s < 3600 ? `~${Math.round(s / 60)} min` : `~${Math.round(s / 3600)} h`);
+const brUsd = (v) => (v == null ? '—' : v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
 const feeText = (v) => (Number(v) > 0 && trim(v, 9) === '0' ? 'less than 0.000000001' : trim(v, 9));
 const ago = (ms) => {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -331,7 +340,66 @@ const screens = {
   </form>`,
 
   // the private bridge: what it does and where it goes, read from the explorer; the private balance opens in the app
+  // the bridge between other chains, inside the wallet: compare the routers, review, confirm (core/bridge.js)
   bridge: () => {
+    if (st.network.testnet) return screens.bridgePool();
+    const b = view.binfo;
+    const mode = view.mode || 'standard';
+    const aOf = (id) => (b && b.assets ? b.assets.find((a) => a.id === id) : null);
+    const from = aOf(view.from);
+    const to = aOf(view.to);
+    const me = st.accounts[st.selected].address;
+    const toWallet = !!to && to.evm && mode === 'standard' && !view.toEdit;
+    const bal = view.bal && view.bal.for === view.from ? view.bal : null;
+    const routes = view.routes && view.routesFor === brKey() ? view.routes : null;
+    const opt = (list, sel) => list.map((a) => `<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(a.chain)} · ${esc(a.symbol)}</option>`).join('');
+    const jobs = view.bjobs || [];
+    return `${top(true)}<form class="pad" data-form="bridge">
+      ${head('Bridge', 'Between chains, from this wallet')}
+      <div class="tabs br-tabs" role="tablist"><button type="button" role="tab" data-act="bmode" data-mode="standard" aria-selected="${mode === 'standard'}">Bridge</button><button type="button" role="tab" data-act="bmode" data-mode="private" aria-selected="${mode === 'private'}">Private</button></div>
+      ${!b ? '<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>' : !b.enabled ? `<div class="note warn">${esc(b.reason)}</div>` : `
+      <div class="card field-group">
+        <div class="swap-row"><div><label for="bf">From</label><select id="bf" name="from" data-change="bridge">${opt(b.assets.filter((a) => a.chainId), view.from)}</select></div>
+          <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
+        <p class="small muted am-hint" id="br-bal">${bal && bal.balance != null ? `Balance ${esc(units(bal.balance, bal.decimals, 6))} ${esc(bal.symbol)} on ${esc(bal.network)} · <button class="link" data-act="bmax" type="button">Max</button>` : view.balErr ? esc(view.balErr) : 'Balance …'}</p>
+        <div><label for="bt">To</label><select id="bt" name="to" data-change="bridge">${opt(b.assets, view.to)}</select></div>
+        ${toWallet ? `<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
+          : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
+      </div>
+      ${mode === 'private' ? '<p class="small muted">Private: NEAR Intents confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
+      <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
+      ${noteHtml()}
+      ${jobs.length ? `<div class="card list br-jobs"><h2>Transfers</h2>${jobs.slice(0, 3).map((j) => `<div class="item"><span class="grow"><span>${esc(units(j.amount, j.fromDecimals, 6))} ${esc(j.fromSymbol)} → ${esc(j.toChain)}</span><span class="small muted">${esc(BR_NAMES[j.router] || j.router)}${j.mode === 'private' ? ', private' : ''} · ${j.trackUrl ? `<a href="${esc(j.trackUrl)}" target="_blank" rel="noreferrer">follow</a>` : j.explorer ? `<a href="${esc(j.explorer)}/tx/${esc(j.hash)}" target="_blank" rel="noreferrer">transaction</a>` : ''}</span></span><span class="tag${j.state === 'done' ? ' lime' : ''}">${esc(j.label || j.state)}</span></div>`).join('')}</div>` : ''}
+      <div class="spacer"></div>
+      <div class="row">${backBtn('Cancel')}<button class="btn" type="submit" id="br-go"${busy || !b || !b.enabled ? ' disabled' : ''}>${routes ? 'Review' : 'Compare routes'}</button></div>
+    </form>`;
+  },
+
+  bridgeReview: () => {
+    const p = view.plan;
+    const fee = view.fee || {};
+    const pct = p.costPct != null ? ` (${(p.costPct * 100).toFixed(2)}%)` : '';
+    return `${top(true)}<div class="pad">
+      ${head('Review', `${esc(p.fromChain)} → ${esc(p.toChain)}`, 'bridge')}
+      <dl class="card kv" id="br-review">
+        <dt>You send</dt><dd>${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}<br><span class="small muted">on ${esc(p.fromChain)}</span></dd>
+        <dt>They receive</dt><dd>about ${esc(units(p.amountOut, p.toDecimals, 8))} ${esc(p.toSymbol)}<br><span class="small muted">at least ${esc(units(p.minOut, p.toDecimals, 8))}, on ${esc(p.toChain)}</span></dd>
+        <dt>To</dt><dd class="mono">${esc(p.recipient)}</dd>
+        <dt>Route</dt><dd>${esc(BR_NAMES[p.router] || p.router)}${p.mode === 'private' ? ', confidential' : ''}</dd>
+        <dt>Cost</dt><dd>${p.totalUsd != null ? esc(brUsd(p.totalUsd)) : ''}${esc(pct)}<br><span class="small muted">includes OysBio's 2%</span></dd>
+        <dt>Time</dt><dd>${esc(brTime(p.timeSec))}</dd>
+        <dt>Network fee</dt><dd>${fee.short ? `<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? `<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? `at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? ' for the approval, then the bridge' : ''}${fee.enough === false ? '<br><span class="small bad">not enough ' + esc(fee.symbol) + ' on ' + esc(p.fromChain) + '</span>' : ''}` : '—'}</dd>
+      </dl>
+      ${p.approve ? `<p class="small muted">Two steps, both signed by this wallet: an approval of exactly ${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}, then the bridge.</p>` : ''}
+      ${p.kind === 'deposit' ? `<p class="small muted">Pays NEAR Intents' deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against NEAR Intents' own signature. If it cannot be completed, everything goes back to this wallet.</p>` : '<p class="small muted">The transaction goes to the router\'s own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>'}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="bridge" type="button">Back</button><button class="btn" data-act="bconfirm" type="button"${busy || fee.short || fee.enough === false ? ' disabled' : ''}>${busy ? 'Sending…' : 'Confirm'}</button></div>
+    </div>`;
+  },
+
+  // the testnet: the private pool of the app (read only here)
+  bridgePool: () => {
     const p = view.pinfo;
     const url = p ? p.url : `${(st.network.dex && st.network.dex.app) || 'https://app.oys.bio'}/private`;
     const fee = p && p.feeBps != null ? `${(p.feeBps / 100).toFixed(p.feeBps % 100 ? 2 : 0)}%` : '—';
@@ -605,6 +673,29 @@ const screens = {
   },
 };
 
+function brKey() { return `${view.mode || 'standard'}:${view.from}:${view.to}:${view.amount}`; }
+function brRoutesHtml(routes, to) {
+  if (!routes.length) return '<div class="note warn">No route for this pair right now.</div>';
+  const usable = routes.filter((r) => !r.error && !r.tooCostly);
+  const pick = view.pick && usable.some((r) => r.router === view.pick) ? view.pick : (usable.find((r) => r.best) || usable[0] || {}).router;
+  return `<div class="card list br-routes" role="radiogroup" aria-label="Routes">${routes.map((r) => {
+    const off = !!(r.error || r.tooCostly);
+    return `<label class="item br-route${off ? ' off' : ''}${r.router === pick ? ' on' : ''}" data-router="${esc(r.router)}"><input type="radio" name="route" value="${esc(r.router)}"${r.router === pick ? ' checked' : ''}${off ? ' disabled' : ''}>
+      <span class="grow"><span>${esc(BR_NAMES[r.router] || r.router)}${r.best ? ' <span class="tag lime">Best price</span>' : ''}${r.fastest ? ' <span class="tag">Fastest</span>' : ''}</span>
+      <span class="small muted">${r.error ? `No route: ${esc(String(r.error).slice(0, 70))}` : `Cost ${esc(brUsd(r.totalUsd))}${r.costPct != null ? ` (${(r.costPct * 100).toFixed(2)}%)` : ''} · ${esc(brTime(r.timeSec))}${r.tooCostly ? ' · too costly at this amount' : ''}`}</span></span>
+      ${r.error ? '' : `<span class="amount">${esc(units(r.amountOut, to ? to.decimals : 18, 6))}</span>`}</label>`;
+  }).join('')}</div>${usable.length ? '' : '<div class="note warn">At this amount every route costs more than 5%: the fees there are mostly fixed. Send more.</div>'}`;
+}
+async function brBalance() {
+  const id = view.from;
+  view.balErr = '';
+  try {
+    const r = await call('bridgeBalance', { from: id });
+    if (view.name === 'bridge' && view.from === id) { view.bal = { ...r, for: id }; const el = document.getElementById('br-bal'); if (el) render(); }
+  } catch (e) {
+    if (view.name === 'bridge' && view.from === id) { view.balErr = `Balance not readable: ${(e.message || '').slice(0, 60)}`; render(); }
+  }
+}
 function describeHtml(d) {
   if (!d) return '';
   if (d.action === 'transfer') return `<div class="card list"><div class="item">${avatar(d.token.symbol)}<span class="grow"><span>Send ${esc(units(d.amount, d.token.decimals))} ${esc(d.token.symbol)}</span><span class="small muted mono">to ${esc(short(d.to))}</span></span></div></div>`;
@@ -657,9 +748,23 @@ async function render() {
       render();
     }).catch(fail);
   }
-  if (name === 'bridge' && !view.pinfo && !view.pinfoLoading) {
+  if (name === 'bridge' && st.network.testnet && !view.pinfo && !view.pinfoLoading) {
     view.pinfoLoading = true;
     call('privateInfo').then((p) => { if (view.name === 'bridge') { view.pinfo = p; render(); } }).catch(fail);
+  }
+  if (name === 'bridge' && !st.network.testnet && !view.binfo && !view.binfoLoading) {
+    view.binfoLoading = true;
+    call('bridgeInfo').then((b) => {
+      if (view.name !== 'bridge') return;
+      view.binfo = b;
+      if (b.enabled) {
+        if (!view.from || !b.assets.some((a) => a.id === view.from && a.chainId)) view.from = (b.assets.find((a) => a.id === 'base-eth') || b.assets.find((a) => a.chainId) || {}).id;
+        if (!view.to || !b.assets.some((a) => a.id === view.to)) view.to = (b.assets.find((a) => a.id === 'arb-eth' && a.id !== view.from) || b.assets.find((a) => a.id !== view.from) || {}).id;
+        brBalance();
+      }
+      render();
+    }).catch(fail);
+    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; render(); } }).catch(() => {});
   }
   if (name === 'approvals' && !view.approvals) call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = r; render(); } }).catch(fail);
   if (name === 'settings') tick();
@@ -682,7 +787,7 @@ function tick() {
   el.textContent = `Locks in ${m}:${String(s).padStart(2, '0')} if you do nothing. It also locks when the browser closes.`;
   setTimeout(() => { if (view.name === 'settings') tick(); }, 1000);
 }
-const go = (name, extra = {}) => { view = { name, ...extra }; note = null; return render(); };
+const go = (name, extra = {}) => { const back = name === 'bridge' && view.name === 'bridgeReview' && view.back ? view.back : {}; view = { name, ...back, ...extra }; note = null; return render(); };
 const fail = (e) => { note = { kind: 'bad', text: e.message || String(e) }; busy = false; return render(); };
 
 // Amount shortcuts (25%, 50%, 75%, Max): a share of the balance of the chosen asset, written into the amount field.
@@ -782,6 +887,30 @@ app.addEventListener('click', async (e) => {
       return go('backup', { mnemonic: r.mnemonic, wallet: r.wallet });
     }
     if (act === 'disconnect') { await call('disconnect', { origin: b.dataset.origin }); return render(); }
+    if (act === 'bmode' || act === 'bto' || act === 'bmine' || act === 'bmax') {
+      const f = b.closest('form');
+      if (f) { const v = Object.fromEntries(new FormData(f).entries()); view.amount = v.amount; if (v.recipient != null && v.recipient !== '') view.recipient = v.recipient; }
+      if (act === 'bmode') { view.mode = b.dataset.mode; view.routes = null; view.recipient = view.mode === 'private' ? '' : view.recipient; view.toEdit = false; }
+      if (act === 'bto') { view.toEdit = true; view.recipient = ''; }
+      if (act === 'bmine') { view.toEdit = false; view.recipient = st.accounts[st.selected].address; }
+      if (act === 'bmax' && view.bal && view.bal.balance != null) {
+        const raw = BigInt(view.bal.balance) - BigInt(view.bal.reserve || 0);
+        view.amount = raw > 0n ? plain(raw, view.bal.decimals) : '0';
+        view.routes = null;
+      }
+      note = null;
+      return render();
+    }
+    if (act === 'bconfirm') {
+      busy = true;
+      await render();
+      const r = await call('bridgeConfirm', { id: view.planId });
+      busy = false;
+      const keep = { mode: view.plan.mode, from: view.plan.from, to: view.plan.to };
+      await go('bridge', keep);
+      note = { kind: 'ok', text: `Sent from ${r.job.fromChain}. Transaction ${short(r.hash)}. Follow it under Transfers.` };
+      return render();
+    }
     if (act === 'net-edit') return go('network', { key: b.dataset.key });
     if (act === 'net-remove') { await call('removeNetwork', { key: b.dataset.key }); pf = null; feed = null; note = { kind: 'ok', text: 'Network removed.' }; return render(); }
     if (act === 'revoke') {
@@ -806,6 +935,11 @@ app.addEventListener('click', async (e) => {
   } catch (err) {
     return fail(err);
   }
+});
+
+app.addEventListener('input', (e) => {
+  if (view.name !== 'bridge' || !e.target || e.target.id !== 'am') return;
+  if (view.routes) { view.routes = null; const r = document.getElementById('br-routes'); if (r) r.innerHTML = ''; const g = document.getElementById('br-go'); if (g) g.textContent = 'Compare routes'; }
 });
 
 app.addEventListener('change', async (e) => {
@@ -840,6 +974,15 @@ app.addEventListener('change', async (e) => {
       view.fileInfo = info;
       document.getElementById('kf-name').textContent = file.name;
       document.getElementById('kf-info').textContent = info;
+    } else if (what === 'bridge') {
+      const f = e.target.closest('form');
+      const v = Object.fromEntries(new FormData(f).entries());
+      const fromChanged = v.from !== view.from;
+      const t = view.binfo && view.binfo.assets.find((a) => a.id === v.to);
+      view = { ...view, from: v.from, to: v.to, amount: v.amount, routes: null, recipient: t && view.recipient && ((t.evm && /^0x[0-9a-fA-F]{40}$/.test(view.recipient)) || (!t.evm && !/^0x/.test(view.recipient))) ? view.recipient : '' };
+      if (fromChanged) { view.bal = null; brBalance(); }
+      note = null;
+      await render();
     } else if (what === 'swap') {
       const f = e.target.closest('form');
       const v = Object.fromEntries(new FormData(f).entries());
@@ -954,6 +1097,48 @@ app.addEventListener('submit', async (e) => {
         await go('home');
         note = { kind: 'ok', text: `${r.token.symbol} added.` };
         return render();
+      }
+      case 'bridge': {
+        const b = view.binfo;
+        if (!b || !b.enabled) return;
+        const fromA = b.assets.find((a) => a.id === v.from);
+        const toA = b.assets.find((a) => a.id === v.to);
+        if (!fromA || !toA || v.from === v.to) throw new Error('Choose two different assets.');
+        const amount = toUnits(v.amount, fromA.decimals);
+        if (amount == null || amount <= 0n) throw new Error(`Enter an amount of ${fromA.symbol}.`);
+        const toWallet = toA.evm && (view.mode || 'standard') === 'standard' && !view.toEdit;
+        const recipient = toWallet ? st.accounts[st.selected].address : String(v.recipient || '').trim();
+        if (!recipient) throw new Error(`Enter the address on ${toA.chain}.`);
+        view = { ...view, from: v.from, to: v.to, amount: v.amount, recipient: toWallet ? view.recipient : recipient };
+        const key = brKey();
+        if (!view.routes || view.routesFor !== key) {
+          busy = true;
+          const btn = f.querySelector('button[type="submit"]');
+          if (btn) { btn.disabled = true; btn.textContent = 'Comparing routes…'; }
+          try {
+            const { routes } = await call('bridgeRoutes', { mode: view.mode || 'standard', from: v.from, to: v.to, amount: amount.toString() });
+            view.routes = routes;
+            view.routesFor = key;
+            view.pick = null;
+          } finally {
+            busy = false;
+          }
+          note = null;
+          return render();
+        }
+        const router = v.route || (view.routes.find((r) => r.best) || {}).router;
+        if (!router) throw new Error('Choose a route.');
+        busy = true;
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Getting a firm quote…'; }
+        try {
+          const r = await call('bridgePrepare', { mode: view.mode || 'standard', router, from: v.from, to: v.to, amount: amount.toString(), recipient, estimates: view.routes });
+          busy = false;
+          const back = { mode: view.mode, from: v.from, to: v.to, amount: v.amount, recipient: view.recipient, toEdit: view.toEdit, binfo: view.binfo, bal: view.bal };
+          return go('bridgeReview', { plan: r.plan, fee: r.fee, planId: r.id, back });
+        } finally {
+          busy = false;
+        }
       }
       case 'swap': {
         const args = { fromToken: v.from || undefined, toToken: v.to || undefined, amount: v.amount, slippageBps: 50 };

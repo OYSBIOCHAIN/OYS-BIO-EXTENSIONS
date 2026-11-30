@@ -1,4 +1,4 @@
-import { createPublicClient, createWalletClient, http, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex } from 'viem';
+import { createPublicClient, createWalletClient, http, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, erc20Abi } from 'viem';
 import { createBox, openBox, resealBox } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
@@ -6,6 +6,7 @@ import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, ch
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
+import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -43,6 +44,8 @@ const touch = () => S.set({ touched: Date.now() });
 const netOf = (l) => networkByKey(l.network, l.customNetworks, l.rpcOverrides) || NETWORKS.mainnet;
 const net = async () => netOf(await local());
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
+// the bridge between chains: what it offers, kept for a minute
+let bridgeCache = { info: null, at: 0 };
 
 async function current() {
   const [l, s] = await Promise.all([local(), session()]);
@@ -343,6 +346,108 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     const n = netOf(l);
     return privateInfo(n.oysbio ? n : NETWORKS.mainnet);
+  },
+  // ---- the bridge between other chains, inside the wallet (core/bridge.js) ----
+  async bridgeInfo() {
+    const { address } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const now = Date.now();
+    if (!bridgeCache.info || now - bridgeCache.at > 60000) bridgeCache = { info: await bridgeInfo(), at: now };
+    return bridgeCache.info;
+  },
+  async bridgeBalance({ from }) {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const info = bridgeCache.info || (await bridgeInfo());
+    const a = (info.assets || []).find((x) => x.id === from);
+    if (!a || !a.chainId) return { balance: null };
+    const n = networkById(a.chainId, l.customNetworks, l.rpcOverrides);
+    if (!n) return { balance: null };
+    const c = reader(n);
+    const balance = a.token ? await c.readContract({ address: a.token, abi: erc20Abi, functionName: 'balanceOf', args: [address] }) : await c.getBalance({ address });
+    // the coin also pays the network fee: Max keeps a reserve for it (twice the fee of a plain transfer, at least)
+    let reserve = 0n;
+    if (!a.token) {
+      const fees = await c.estimateFeesPerGas().catch(() => ({}));
+      reserve = 2n * 250000n * (fees.maxFeePerGas || fees.gasPrice || 0n);
+    }
+    return { balance: balance.toString(), reserve: reserve.toString(), decimals: a.decimals, symbol: a.symbol, network: n.name };
+  },
+  async bridgeRoutes(args) {
+    const { address } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const info = bridgeCache.info || (await bridgeInfo());
+    if (!info.enabled) throw new Error(info.reason);
+    return { routes: await bridgeRoutes({ mode: args.mode === 'private' ? 'private' : 'standard', from: String(args.from), to: String(args.to), amount: String(args.amount), routers: info.routers }) };
+  },
+  // a firm quote, checked, with the network fee of what will be signed; kept for "Confirm" for two minutes
+  async bridgePrepare(args) {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const info = bridgeCache.info || (await bridgeInfo());
+    if (!info.enabled) throw new Error(info.reason);
+    const plan = await bridgePrepare({ info, mode: args.mode === 'private' ? 'private' : 'standard', router: String(args.router || ''), from: String(args.from), to: String(args.to), amount: String(args.amount), sender: address, recipient: String(args.recipient || '').trim() || address, estimates: Array.isArray(args.estimates) ? args.estimates : [] });
+    const n = networkById(plan.chainId, l.customNetworks, l.rpcOverrides);
+    if (!n) throw new Error(`Add ${plan.fromChain} under Settings, Networks first.`);
+    // the network fee: of the transfer itself (the approval, when one is needed, comes on top and is shown apart)
+    let fee = null;
+    try {
+      const value = BigInt(plan.tx.value);
+      const q = plan.approve ? await feeQuote(n, { to: plan.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [plan.approve.spender, BigInt(plan.approve.amount)] }) }, address) : await feeQuote(n, { to: plan.tx.to, data: plan.tx.data === '0x' ? undefined : plan.tx.data, value }, address);
+      fee = { maxFee: q.maxFee, balance: q.balance, enough: q.enough, symbol: n.symbol, ofApprove: !!plan.approve };
+    } catch (e) {
+      const m = e.shortMessage || e.message || '';
+      fee = /insufficient|exceeds the balance|funds/i.test(m) ? { short: true, symbol: n.symbol } : { error: m.slice(0, 160), symbol: n.symbol };
+    }
+    const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    await S.set({ bridgePlan: { id, at: Date.now(), plan, account: address.toLowerCase() } });
+    return { id, plan: { ...plan, network: n.name }, fee };
+  },
+  async bridgeConfirm({ id }) {
+    const { s, account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    const saved = (await S.get('bridgePlan')).bridgePlan;
+    if (!saved || saved.id !== id || saved.account !== address.toLowerCase()) throw new Error('This review is no longer current. Review again.');
+    if (Date.now() - saved.at > 120000) throw new Error('This quote is more than two minutes old. Review again for a fresh one.');
+    await S.remove('bridgePlan');
+    const p = saved.plan;
+    const n = networkById(p.chainId, l.customNetworks, l.rpcOverrides);
+    if (!n) throw new Error(`Add ${p.fromChain} under Settings, Networks first.`);
+    const c = reader(n);
+    if (p.approve) {
+      const have = await c.readContract({ address: p.approve.token, abi: erc20Abi, functionName: 'allowance', args: [address, p.approve.spender] });
+      if (have < BigInt(p.approve.amount)) {
+        // USDT on Ethereum refuses a new allowance over one that is not zero
+        if (have > 0n) {
+          const h0 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, 0n] }) });
+          await c.waitForTransactionReceipt({ hash: h0, timeout: 180000 });
+        }
+        const h1 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, BigInt(p.approve.amount)] }) });
+        const r1 = await c.waitForTransactionReceipt({ hash: h1, timeout: 180000 });
+        if (r1.status !== 'success') throw new Error('The approval failed. Nothing was bridged.');
+      }
+    }
+    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) });
+    const job = {
+      router: p.router, mode: p.mode, hash, chainId: p.chainId, track: p.track || {}, depositAddress: p.depositAddress || null, from: p.from, to: p.to, amount: p.amount,
+      amountOut: p.amountOut, minOut: p.minOut, recipient: p.recipient, fromSymbol: p.fromSymbol, toSymbol: p.toSymbol, fromChain: p.fromChain, toChain: p.toChain,
+      fromDecimals: p.fromDecimals, toDecimals: p.toDecimals, explorer: n.explorer || '', created: Date.now(), state: 'run', label: 'Sent', outTx: null,
+    };
+    const prev = (await L.get('bridgeJobs')).bridgeJobs || [];
+    await L.set({ bridgeJobs: [job, ...prev].slice(0, 20) });
+    return { hash, job };
+  },
+  async bridgeJobs() {
+    const { address } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    let jobs = (await L.get('bridgeJobs')).bridgeJobs || [];
+    const open = jobs.filter((j) => !BRIDGE_TERMINAL.includes(j.state) && Date.now() - j.created < 3 * 86400000).slice(0, 5);
+    const fresh = await Promise.all(open.map((j) => bridgeStatus(j).then((s) => ({ hash: j.hash, s })).catch(() => null)));
+    if (fresh.some(Boolean)) {
+      jobs = jobs.map((j) => { const f = fresh.find((x) => x && x.hash === j.hash); return f ? { ...j, state: f.s.state, label: f.s.label || j.label, outTx: f.s.outTx || j.outTx } : j; });
+      await L.set({ bridgeJobs: jobs });
+    }
+    return { jobs: jobs.slice(0, 6).map((j) => ({ ...j, trackUrl: bridgeTrackUrl(j) })) };
   },
   async swapInfo() {
     const { address, l } = await current();

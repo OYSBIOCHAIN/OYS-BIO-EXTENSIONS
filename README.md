@@ -15,16 +15,17 @@ Brave. Website: [wallet.oys.bio](https://wallet.oys.bio)
 
 | Version | File | SHA-256 |
 | --- | --- | --- |
-| 0.5.0 (current) | [download/oysbio-wallet-0.5.0.zip](download/oysbio-wallet-0.5.0.zip) (288 KB) | `4f2943d1fda93380ba6339b903f1e9dd558f3c8a830a355ec1cd509b58e4e547` |
+| 0.6.0 (current) | [download/oysbio-wallet-0.6.0.zip](download/oysbio-wallet-0.6.0.zip) (304 KB) | `207f3d2d6543f97bd6472a19a85dcf1d35a54af77b066611dde7a10ecd91d50d` |
+| 0.5.0 | [download/oysbio-wallet-0.5.0.zip](download/oysbio-wallet-0.5.0.zip) (288 KB) | `4f2943d1fda93380ba6339b903f1e9dd558f3c8a830a355ec1cd509b58e4e547` |
 | 0.4.0 | [download/oysbio-wallet-0.4.0.zip](download/oysbio-wallet-0.4.0.zip) (284 KB) | `f9a2115aee5b5ff8c1f40da57cc5fe9a048a27a9141836f08dd2173e469893c2` |
 | 0.3.4 | [download/oysbio-wallet-0.3.4.zip](download/oysbio-wallet-0.3.4.zip) (278 KB) | `df2e1567e872ecd8dbdc9241d3227351e5c84609837a0740ae3638a11cc4903c` |
 
 The current version is the same file as on [wallet.oys.bio](https://wallet.oys.bio). Check the hash before you install:
 
 ```bash
-sha256sum oysbio-wallet-0.5.0.zip                 # Linux
-shasum -a 256 oysbio-wallet-0.5.0.zip             # macOS
-certutil -hashfile oysbio-wallet-0.5.0.zip SHA256 # Windows
+sha256sum oysbio-wallet-0.6.0.zip                 # Linux
+shasum -a 256 oysbio-wallet-0.6.0.zip             # macOS
+certutil -hashfile oysbio-wallet-0.6.0.zip SHA256 # Windows
 ```
 
 ## Install
@@ -53,6 +54,9 @@ loaded from a different folder is a separate extension with its own, empty stora
   one by its recovery phrase, a private key or a keystore file (the encrypted JSON file from geth, MyEtherWallet and
   others; scrypt or pbkdf2).
 - Send a share of a balance (25%, 50%, 75%, Max), receive with a QR code, see incoming and outgoing activity.
+- Bridge between chains inside the wallet: Relay, Across, deBridge and NEAR Intents compared by what arrives, the
+  cost and the time, or privately through NEAR Intents' confidential swap. The wallet checks the router's transaction
+  against the contracts built into it before it signs.
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
   and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
   that would move the price by more than 15%.
