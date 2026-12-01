@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.3 — 2026-12-01
+
+Fixes from the seventh internal security review (revision 9.2, OYS-217 and OYS-219).
+
+- A transaction or token request from a site stays bound to the network it was asked on, and the confirmation shows
+  that network. If the wallet moves to another network while the confirmation is open, the screen says so, Confirm is
+  locked and nothing is sent: the site has to ask again. Versions 0.5.0 to 0.6.2 sent the approved transaction on the
+  network the wallet had moved to.
+- A transaction whose `chainId` is not the network of the wallet is refused (error -32602).
+- The network menu links only to `https` block explorers.
+
+## 0.6.2 — 2026-12-01
+
+On wallet.oys.bio for a few hours, then replaced by 0.6.3; no download here.
+
+- A network picker in a sheet: search, the networks, custom networks and test networks (which can be hidden), with a
+  menu per network to edit its RPC, open its block explorer or remove it.
+- Each built-in network shows its own logo, bundled in the extension (source and trademark note in
+  `src/icons/CHAIN-LOGOS.txt`).
+
 ## 0.6.1 — 2026-12-01
 
 Fixes from the fourth internal security review (revision 8.9, OYS-195 to OYS-202).

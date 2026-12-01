@@ -15,18 +15,22 @@ Brave. Website: [wallet.oys.bio](https://wallet.oys.bio)
 
 | Version | File | SHA-256 |
 | --- | --- | --- |
-| 0.6.1 (current) | [download/oysbio-wallet-0.6.1.zip](download/oysbio-wallet-0.6.1.zip) (305 KB) | `94f2f3e1dd3f8cb9918c19c38aec76cb42ce6dbb48f8d87bd9a30d505a5303e4` |
+| 0.6.3 (current) | [download/oysbio-wallet-0.6.3.zip](download/oysbio-wallet-0.6.3.zip) (348 KB) | `ca1a721f95421ca01fb7853b6130115058427353ae4041beb2c4162cbb2cfb5e` |
+| 0.6.1 | [download/oysbio-wallet-0.6.1.zip](download/oysbio-wallet-0.6.1.zip) (305 KB) | `94f2f3e1dd3f8cb9918c19c38aec76cb42ce6dbb48f8d87bd9a30d505a5303e4` |
 | 0.6.0 | [download/oysbio-wallet-0.6.0.zip](download/oysbio-wallet-0.6.0.zip) (304 KB) | `207f3d2d6543f97bd6472a19a85dcf1d35a54af77b066611dde7a10ecd91d50d` |
 | 0.5.0 | [download/oysbio-wallet-0.5.0.zip](download/oysbio-wallet-0.5.0.zip) (288 KB) | `4f2943d1fda93380ba6339b903f1e9dd558f3c8a830a355ec1cd509b58e4e547` |
 | 0.4.0 | [download/oysbio-wallet-0.4.0.zip](download/oysbio-wallet-0.4.0.zip) (284 KB) | `f9a2115aee5b5ff8c1f40da57cc5fe9a048a27a9141836f08dd2173e469893c2` |
 | 0.3.4 | [download/oysbio-wallet-0.3.4.zip](download/oysbio-wallet-0.3.4.zip) (278 KB) | `df2e1567e872ecd8dbdc9241d3227351e5c84609837a0740ae3638a11cc4903c` |
 
+Versions 0.5.0 to 0.6.2 should be updated to 0.6.3: in them a connected site could move the wallet to another network
+while a confirmation was open, and the approved transaction was sent there.
+
 The current version is the same file as on [wallet.oys.bio](https://wallet.oys.bio). Check the hash before you install:
 
 ```bash
-sha256sum oysbio-wallet-0.6.1.zip                 # Linux
-shasum -a 256 oysbio-wallet-0.6.1.zip             # macOS
-certutil -hashfile oysbio-wallet-0.6.1.zip SHA256 # Windows
+sha256sum oysbio-wallet-0.6.3.zip                 # Linux
+shasum -a 256 oysbio-wallet-0.6.3.zip             # macOS
+certutil -hashfile oysbio-wallet-0.6.3.zip SHA256 # Windows
 ```
 
 ## Install
