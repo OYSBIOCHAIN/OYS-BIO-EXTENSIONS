@@ -1,0 +1,89 @@
+name: Publish to Chrome Web Store
+
+# A pushed version tag (v0.7.1) builds the store package, uploads it to the Chrome Web Store and submits it for review.
+# By hand: Actions, this workflow, Run workflow, choose the TAG under "Use workflow from" (the production environment
+# accepts v* tags only) and a mode.
+#
+# The build job has no secrets. Only the publish job sees the service account key, and it installs nothing from npm:
+# it runs .github/scripts/cws-publish.mjs with Node alone.
+#
+# The "production" environment holds: secret GCP_SA_KEY (service account JSON key), variables CWS_EXTENSION_ID and
+# CWS_PUBLISHER_ID.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'publish = submit, published when approved; staged = submit, publish by hand after approval; upload = draft only'
+        type: choice
+        options: [publish, staged, upload]
+        default: publish
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-web-store
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Tests and store package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: The tag matches the version
+        id: version
+        run: |
+          v=$(node -p "require('./src/manifest.json').version")
+          p=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "::error::Run this workflow on a version tag (v$v), not on a branch."; exit 1; fi
+          if [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "::error::Tag $GITHUB_REF_NAME does not match version $v in src/manifest.json."; exit 1; fi
+          if [ "$p" != "$v" ]; then echo "::error::package.json says $p, src/manifest.json says $v."; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Store package
+        run: npm run build:store && node pack.mjs store
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: store-package
+          path: release/oysbio-wallet-${{ steps.version.outputs.version }}-store.zip
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Upload and submit for review
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: store-package
+          path: package
+      - name: Upload to the Chrome Web Store
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+          MODE: ${{ inputs.mode || 'publish' }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: node .github/scripts/cws-publish.mjs "package/oysbio-wallet-$VERSION-store.zip" "$VERSION"

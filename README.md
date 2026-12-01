@@ -101,6 +101,7 @@ npm run release     # release/oysbio-wallet-<version>.zip and the Chrome Web Sto
 | `src/` | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap), icons and font |
 | `test/` | Unit tests and keystore test files written by geth (a throwaway test account) |
 | `download/` | Released packages with their SHA-256 |
+| `.github/` | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review (`workflows/publish-chrome-web-store.yml`, `scripts/cws-publish.mjs`) |
 
 ## Reporting a vulnerability
 
