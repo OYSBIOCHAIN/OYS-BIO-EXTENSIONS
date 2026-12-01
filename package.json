@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-Extension.git"
+    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS.git"
   },
   "homepage": "https://wallet.oys.bio",
   "type": "module",
@@ -31,6 +31,6 @@
     "esbuild": "0.28.2"
   },
   "bugs": {
-    "url": "https://github.com/OYSBIOCHAIN/OYS-BIO-Extension/issues"
+    "url": "https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/issues"
   }
 }

@@ -1,6 +1,6 @@
 # OysBio Wallet
 
-[![CI](https://github.com/OYSBIOCHAIN/OYS-BIO-Extension/actions/workflows/ci.yml/badge.svg)](https://github.com/OYSBIOCHAIN/OYS-BIO-Extension/actions/workflows/ci.yml)
+[![CI](https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml/badge.svg)](https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 The browser wallet for **OYS BIO CHAIN**: hold OYS, tokens and NFTs in one or several wallets, and sign in to OysBio
