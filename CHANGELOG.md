@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 — 2026-12-02
+
+- Values in money: each balance shows its value at the market price and its 24-hour move, and the card at the top
+  shows the total on the network in use with how much it moved today.
+- Settings › Show values in: US dollar, rupiah, euro, Singapore dollar, ringgit, yen, pound, Australian dollar, yuan
+  or won.
+- Prices come from CoinGecko through the OysBio explorer (`GET https://explorer.oys.bio/api/prices`); only the list of
+  coins is asked for, never an address. ETH, BNB, USDC, USDT, DAI, WETH and WBTC are priced on every built-in network;
+  test coins have no value, and OYS shows "No market price yet" until an OysBio DeFi pool pairs it with a stablecoin.
+- `src/core/market-assets.json` and `src/core/portfolio-core.js` are the files of the Portfolio page of the OysBio App.
+
 ## 0.6.3 — 2026-12-01
 
 Fixes from the seventh internal security review (revision 9.2, OYS-217 and OYS-219).
