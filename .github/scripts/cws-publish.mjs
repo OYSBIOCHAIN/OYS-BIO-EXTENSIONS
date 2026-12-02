@@ -6,7 +6,7 @@
 // Environment:
 //   GCP_SA_KEY        the service account key (JSON); the service account is added to the publisher in the
 //                     Developer Dashboard (Account) and needs no role in Google Cloud
-//   CWS_PUBLISHER_ID  the publisher ID (Developer Dashboard, Account / Publisher settings)
+//   CWS_PUBLISHER_ID  the publisher ID (Developer Dashboard, Account); written in the workflow
 //   CWS_EXTENSION_ID  the item ID (32 letters a-p)
 //   MODE              publish (default): submit; published as soon as it is approved
 //                     staged: submit; after approval it waits until it is published by hand in the dashboard
@@ -43,7 +43,7 @@ const mode = (process.env.MODE || 'publish').trim();
 if (!['publish', 'staged', 'upload'].includes(mode)) fail(`MODE must be publish, staged or upload, not "${mode}"`);
 const publisher = (process.env.CWS_PUBLISHER_ID || '').trim();
 const item = (process.env.CWS_EXTENSION_ID || '').trim();
-if (!publisher) fail('The variable CWS_PUBLISHER_ID is empty. Add it to the "production" environment (Settings, Environments): the publisher ID from the Developer Dashboard, Account.');
+if (!publisher) fail('CWS_PUBLISHER_ID is empty: set the publisher ID from the Developer Dashboard (Account) in the workflow.');
 if (!/^[\w.-]+$/.test(publisher)) fail('CWS_PUBLISHER_ID has characters a publisher ID does not have');
 if (!/^[a-p]{32}$/.test(item)) fail('CWS_EXTENSION_ID must be the 32-letter item ID of the extension');
 if (!allowed(API)) fail('CWS_API_BASE must be a googleapis.com address');

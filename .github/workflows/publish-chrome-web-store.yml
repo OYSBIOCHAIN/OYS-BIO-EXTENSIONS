@@ -7,8 +7,9 @@ name: Publish to Chrome Web Store
 # The build job has no secrets. Only the publish job sees the service account key, and it installs nothing from npm:
 # it runs .github/scripts/cws-publish.mjs with Node alone.
 #
-# The "production" environment holds: secret GCP_SA_KEY (service account JSON key), variables CWS_EXTENSION_ID and
-# CWS_PUBLISHER_ID.
+# The "production" environment holds the secret GCP_SA_KEY (service account JSON key) and the variable CWS_EXTENSION_ID.
+# The publisher ID is not secret and is written below. The service account is added in the Developer Dashboard
+# (Account); it needs no role in Google Cloud, because the script exchanges its own signed JWT for the token.
 
 on:
   push:
@@ -82,7 +83,7 @@ jobs:
       - name: Upload to the Chrome Web Store
         env:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_PUBLISHER_ID: 585830ed-b057-4acf-82c2-2c0ab35f642e
           CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
           MODE: ${{ inputs.mode || 'publish' }}
           VERSION: ${{ needs.build.outputs.version }}
