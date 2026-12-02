@@ -8,8 +8,10 @@ name: Publish to Chrome Web Store
 # it runs .github/scripts/cws-publish.mjs with Node alone.
 #
 # The "production" environment holds the secret GCP_SA_KEY (service account JSON key) and the variable CWS_EXTENSION_ID.
+# The secret is an ENVIRONMENT secret, so only a job with "environment: production" can read it (the publish job).
 # The publisher ID is not secret and is written below. The service account is added in the Developer Dashboard
-# (Account); it needs no role in Google Cloud, because the script exchanges its own signed JWT for the token.
+# (Settings, Service accounts); it needs no role in Google Cloud, because the script exchanges its own signed JWT for
+# the token. Do not tag a new version while the previous one is still in review.
 
 on:
   push:

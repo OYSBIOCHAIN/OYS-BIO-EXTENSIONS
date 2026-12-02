@@ -5,7 +5,7 @@
 //
 // Environment:
 //   GCP_SA_KEY        the service account key (JSON); the service account is added to the publisher in the
-//                     Developer Dashboard (Account) and needs no role in Google Cloud
+//                     Developer Dashboard (Settings, Service accounts) and needs no role in Google Cloud
 //   CWS_PUBLISHER_ID  the publisher ID (Developer Dashboard, Account); written in the workflow
 //   CWS_EXTENSION_ID  the item ID (32 letters a-p)
 //   MODE              publish (default): submit; published as soon as it is approved
@@ -101,7 +101,7 @@ async function call(method, url, body, headers = {}) {
   if (!res.ok) {
     const msg = json.error?.message || json.raw || res.statusText;
     const hint = res.status === 401 || res.status === 403
-      ? ' The service account must be added in the Developer Dashboard (Account), the publisher ID must be that of this publisher, and the Chrome Web Store API must be enabled in the Google Cloud project.'
+      ? ' The service account must be added in the Developer Dashboard (Settings, Service accounts), the publisher ID must be that of this publisher, and the Chrome Web Store API must be enabled in the Google Cloud project.'
       : res.status === 404 ? ' Check CWS_PUBLISHER_ID and CWS_EXTENSION_ID.' : '';
     fail(`${method} ${url.replace(API, '')} failed (HTTP ${res.status}): ${msg}.${hint}`);
   }
