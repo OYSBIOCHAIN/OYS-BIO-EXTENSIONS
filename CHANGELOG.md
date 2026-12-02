@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 — 2026-12-02
+
+- A site that is not connected and asks to switch to a network the wallet knows (an "Add to wallet" button, for
+  example on oys.bio) now gets a "Switch network?" screen: the user decides, and the site still sees no address. It
+  used to end in "This site is not connected". A connected site switches as before.
+
 ## 0.7.0 — 2026-12-02
 
 - Values in money: each balance shows its value at the market price and its 24-hour move, and the card at the top
