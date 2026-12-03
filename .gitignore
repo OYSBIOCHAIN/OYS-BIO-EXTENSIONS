@@ -6,3 +6,12 @@ release/
 .env.*
 *.pem
 *.key
+# key, wallet and password files never belong in this repository (tenth audit, 3 Dec 2026)
+*.env
+!*.env.example
+WALLET-OSYBIO-OWN.txt
+pk.txt
+*.keystore
+UTC--*
+key-*
+password*
