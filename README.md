@@ -11,43 +11,21 @@ Brave. Website: [wallet.oys.bio](https://wallet.oys.bio)
 > **Early release.** It has passed our own tests but not yet an independent security review. Use it on the Testnet
 > and with small amounts for now.
 
-## Download
-
-| Version | File | SHA-256 |
-| --- | --- | --- |
-| 0.7.0 (current) | [download/oysbio-wallet-0.7.0.zip](download/oysbio-wallet-0.7.0.zip) (352 KB) | `f9733e8820b2fac1bbd1095ffdc085a3f1310bb463b5e8e909f904a261d6b3b5` |
-| 0.6.3 | [download/oysbio-wallet-0.6.3.zip](download/oysbio-wallet-0.6.3.zip) (348 KB) | `ca1a721f95421ca01fb7853b6130115058427353ae4041beb2c4162cbb2cfb5e` |
-| 0.6.1 | [download/oysbio-wallet-0.6.1.zip](download/oysbio-wallet-0.6.1.zip) (305 KB) | `94f2f3e1dd3f8cb9918c19c38aec76cb42ce6dbb48f8d87bd9a30d505a5303e4` |
-| 0.6.0 | [download/oysbio-wallet-0.6.0.zip](download/oysbio-wallet-0.6.0.zip) (304 KB) | `207f3d2d6543f97bd6472a19a85dcf1d35a54af77b066611dde7a10ecd91d50d` |
-| 0.5.0 | [download/oysbio-wallet-0.5.0.zip](download/oysbio-wallet-0.5.0.zip) (288 KB) | `4f2943d1fda93380ba6339b903f1e9dd558f3c8a830a355ec1cd509b58e4e547` |
-| 0.4.0 | [download/oysbio-wallet-0.4.0.zip](download/oysbio-wallet-0.4.0.zip) (284 KB) | `f9a2115aee5b5ff8c1f40da57cc5fe9a048a27a9141836f08dd2173e469893c2` |
-| 0.3.4 | [download/oysbio-wallet-0.3.4.zip](download/oysbio-wallet-0.3.4.zip) (278 KB) | `df2e1567e872ecd8dbdc9241d3227351e5c84609837a0740ae3638a11cc4903c` |
-
-Versions 0.5.0 to 0.6.2 should be updated to 0.6.3 or later: in them a connected site could move the wallet to another network
-while a confirmation was open, and the approved transaction was sent there.
-
-The current version is the same file as on [wallet.oys.bio](https://wallet.oys.bio). Check the hash before you install:
-
-```bash
-sha256sum oysbio-wallet-0.7.0.zip                 # Linux
-shasum -a 256 oysbio-wallet-0.7.0.zip             # macOS
-certutil -hashfile oysbio-wallet-0.7.0.zip SHA256 # Windows
-```
-
 ## Install
 
-The wallet is not in the Chrome Web Store yet. Until it is, you load it yourself:
+Install OysBio Wallet from the **[Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)** (offered by OYSBIO WALLET, item
+`ehlhmoebnkcbjifpooeaalihnacjoodc`). It works in Chrome, Edge and Brave, and the browser keeps it up to date by itself.
 
-1. Download the ZIP and unzip it into a folder you will keep, for example `Documents\OysBio Wallet`.
-2. Open `chrome://extensions` (Chrome, Brave) or `edge://extensions` (Edge).
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose the unzipped folder.
-5. Click the OysBio Wallet icon. Create a wallet (set a password, write the 12 words on paper), or choose
-   **I already have a wallet** and use a recovery phrase, a private key or a keystore file (JSON).
+1. Open the [OysBio Wallet page in the Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc) and click **Add to Chrome**.
+2. Pin the wallet from the puzzle-piece menu and click its icon.
+3. Create a wallet (set a password, write the 12 words on paper), or choose **I already have a wallet** and use a
+   recovery phrase, a private key or a keystore file (JSON).
 
-**Updating.** A wallet loaded this way does not update itself. To install a new version and keep your wallet, unzip
-the new version over the same folder and click the reload button of OysBio Wallet on the extensions page. A wallet
-loaded from a different folder is a separate extension with its own, empty storage.
+The wallet is no longer offered as a ZIP. Treat any ZIP download of OysBio Wallet as fake.
+
+**Installed it from a ZIP before?** A wallet loaded with "Load unpacked" never updates itself, and it is a separate
+extension from the store version, which starts empty. Write down your 12 words, install the store version, choose
+**I already have a wallet**, enter your 12 words, then remove the ZIP version on `chrome://extensions`.
 
 ## What it does
 
@@ -100,7 +78,6 @@ npm run release     # release/oysbio-wallet-<version>.zip and the Chrome Web Sto
 | --- | --- |
 | `src/` | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap), icons and font |
 | `test/` | Unit tests and keystore test files written by geth (a throwaway test account) |
-| `download/` | Released packages with their SHA-256 |
 | `.github/` | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review (`workflows/publish-chrome-web-store.yml`, `scripts/cws-publish.mjs`) |
 
 ## Reporting a vulnerability

@@ -13,8 +13,9 @@ There is no bug bounty programme at this time.
 
 ## Supported versions
 
-Only the latest version (0.3.4) receives fixes. A wallet loaded with "Load unpacked" does not update itself: install
-each new version as described in the [README](README.md#install).
+Only the latest version in the [Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)
+receives fixes; the browser installs it by itself. A wallet loaded with "Load unpacked" from an old ZIP does not update
+itself: move to the store version as described in the [README](README.md#install).
 
 ## Security reviews
 
