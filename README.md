@@ -1,67 +1,110 @@
-# OysBio Wallet
+<p align="center">
+  <a href="https://wallet.oys.bio"><img src=".github/assets/oysbio-wallet-github-banner.png" alt="OysBio Wallet: your keys stay in your browser. Every request explained in words." width="100%"></a>
+</p>
 
-[![CI](https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml/badge.svg)](https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc"><img src=".github/assets/pill-addchrome.png" alt="Add to Chrome" height="40"></a>&nbsp;
+  <a href="https://wallet.oys.bio"><img src=".github/assets/pill-site.png" alt="wallet.oys.bio" height="40"></a>&nbsp;
+  <a href="https://oys.bio/wallet-privacy"><img src=".github/assets/pill-privacy.png" alt="Privacy policy" height="40"></a>&nbsp;
+  <a href="SECURITY.md"><img src=".github/assets/pill-security.png" alt="Security" height="40"></a>
+</p>
 
-The browser wallet for **OYS BIO CHAIN**: hold OYS, tokens and NFTs in one or several wallets, and sign in to OysBio
-apps. The same wallet holds coins and tokens on Ethereum, Base, Arbitrum, Optimism, BNB Chain, Robinhood Chain and any
-EVM network you add. Before you approve anything, the wallet tells you what it does. A Manifest V3 extension for Chrome, Edge and
-Brave. Website: [wallet.oys.bio](https://wallet.oys.bio)
+<p align="center">
+  <a href="https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml"><img src="https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc"><img src="https://img.shields.io/chrome-web-store/v/ehlhmoebnkcbjifpooeaalihnacjoodc?label=Chrome%20Web%20Store&color=0c5f5a" alt="Chrome Web Store version"></a>
+  <img src="https://img.shields.io/badge/Manifest-V3-072e2b" alt="Manifest V3">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0c5f5a" alt="License: MIT"></a>
+</p>
 
+<br>
+
+**OysBio Wallet** is the browser wallet for **OYS BIO CHAIN**. Hold OYS, tokens and NFTs in one or several wallets,
+sign in to OysBio apps, and keep coins and tokens on Ethereum, Base, Arbitrum, Optimism, BNB Chain, Robinhood Chain
+and any EVM network you add. Before you approve anything, the wallet tells you in plain words what it does.
+A Manifest V3 extension for Chrome, Edge and Brave.
+
+> [!WARNING]
 > **Early release.** It has passed our own tests but not yet an independent security review. Use it on the Testnet
 > and with small amounts for now.
 
+<p align="center">
+  <img src=".github/assets/oysbio-wallet-screens.png" alt="OysBio Wallet screens: tokens, an approval explained in words, the network list and the bridge" width="100%">
+</p>
+
 ## Install
 
-Install OysBio Wallet from the **[Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)** (offered by OYSBIO WALLET, item
-`ehlhmoebnkcbjifpooeaalihnacjoodc`). It works in Chrome, Edge and Brave, and the browser keeps it up to date by itself.
-
-1. Open the [OysBio Wallet page in the Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc) and click **Add to Chrome**.
+1. Open [OysBio Wallet in the Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)
+   (offered by OYSBIO WALLET, item `ehlhmoebnkcbjifpooeaalihnacjoodc`) and click **Add to Chrome**. It works in
+   Chrome, Edge and Brave, and the browser keeps it up to date.
 2. Pin the wallet from the puzzle-piece menu and click its icon.
 3. Create a wallet (set a password, write the 12 words on paper), or choose **I already have a wallet** and use a
    recovery phrase, a private key or a keystore file (JSON).
 
-The wallet is no longer offered as a ZIP. Treat any ZIP download of OysBio Wallet as fake.
+> [!CAUTION]
+> The wallet is offered through the Chrome Web Store only. Treat any ZIP download of OysBio Wallet as fake.
 
-**Installed it from a ZIP before?** A wallet loaded with "Load unpacked" never updates itself, and it is a separate
-extension from the store version, which starts empty. Write down your 12 words, install the store version, choose
-**I already have a wallet**, enter your 12 words, then remove the ZIP version on `chrome://extensions`.
+<details>
+<summary><b>Installed it from a ZIP before?</b></summary>
+
+<br>
+
+A wallet loaded with "Load unpacked" never updates itself, and it is a separate extension from the store version,
+which starts empty. Write down your 12 words, install the store version, choose **I already have a wallet**, enter
+your 12 words, then remove the ZIP version on `chrome://extensions`.
+
+</details>
 
 ## What it does
 
-- Coins, tokens and NFTs (ERC-20, ERC-721, ERC-1155) on OysBio Chain Mainnet (chain ID 69797) and Testnet (69798).
-- Other networks: Ethereum (1), Base (8453), Arbitrum One (42161), OP Mainnet (10), BNB Smart Chain (56) and Robinhood
-  Chain (4663) built in, and any EVM network you add. Change the RPC of any network; the wallet checks the chain ID
-  with the RPC before it saves. On these networks it holds and sends the coin and the tokens you add; the token list
-  found for you, NFTs, explorer history, the permissions scan and Swap are on OysBio Chain.
-- Several wallets side by side, each with its own accounts, opened with one password. Create a new wallet, or bring
-  one by its recovery phrase, a private key or a keystore file (the encrypted JSON file from geth, MyEtherWallet and
-  others; scrypt or pbkdf2).
-- Send a share of a balance (25%, 50%, 75%, Max), receive with a QR code, see incoming and outgoing activity.
-- Bridge between chains inside the wallet: Relay, Across, deBridge and NEAR Intents compared by what arrives, the
-  cost and the time, or privately through NEAR Intents' confidential swap. The wallet checks the router's transaction
-  against the contracts built into it before it signs.
-- Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
-  and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
-  that would move the price by more than 15%.
-- Connects to web pages (EIP-1193 and EIP-6963). Requests are explained in words before you approve them: token
+**Hold and send**
+- Coins, tokens and NFTs (ERC-20, ERC-721, ERC-1155) on OysBio Chain Mainnet and Testnet, found for you.
+- Several wallets side by side, each with its own accounts, opened with one password. Bring a wallet by its recovery
+  phrase, a private key or a keystore file (the encrypted JSON file from geth, MyEtherWallet and others; scrypt or
+  pbkdf2).
+- Send a share of a balance (25%, 50%, 75%, Max), receive with a QR code, and see incoming and outgoing activity.
+
+**Know what you sign**
+- Connects to web pages (EIP-1193 and EIP-6963). Every request is explained in words before you approve it: token
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
 
+**Swap and bridge**
+- Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
+  and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
+  that would move the price by more than 15%.
+- Bridge between chains inside the wallet: Relay, Across, deBridge and NEAR Intents compared by what arrives, the
+  cost and the time, or privately through NEAR Intents' confidential swap. The wallet checks the router's
+  transaction against the contracts built into it before it signs.
+
+## Networks
+
+| Network | Chain ID | Coin |
+| :-- | :-- | :-- |
+| OysBio Chain | `69797` | OYS |
+| OysBio Chain Testnet | `69798` | tOYS (no value) |
+| Ethereum | `1` | ETH |
+| Base | `8453` | ETH |
+| Arbitrum One | `42161` | ETH |
+| OP Mainnet | `10` | ETH |
+| BNB Smart Chain | `56` | BNB |
+| Robinhood Chain | `4663` | ETH |
+| Any EVM network you add | yours | yours |
+
+Change the RPC of any network; the wallet checks the chain ID with the RPC before it saves. On the other networks it
+holds and sends the coin and the tokens you add; the token list found for you, NFTs, explorer history, the
+permissions scan and Swap are on OysBio Chain.
+
 ## Security model
 
-- Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived
-  from your password with PBKDF2-SHA-256 (600,000 rounds). The unlocked wallet lives only in session storage and
-  locks itself after 1 minute to 4 hours, as you choose, and when the browser closes.
-- A keystore file is decrypted inside the wallet with its own password; neither the file nor that password is kept.
-  Its work factors are limited so that a crafted file cannot freeze the wallet.
-- Permissions: `storage` and `alarms`, and host permissions for the four OysBio servers listed in
-  [src/manifest.json](src/manifest.json) (Mainnet and Testnet RPC and explorers). Other networks are reached over
-  HTTPS through their own RPC (the content security policy allows `connect-src https:`, and plain HTTP only to
-  localhost and 127.0.0.1). No analytics, no remote code.
-- To show balances and history it sends your public addresses to the OysBio servers, and on another network to that
-  network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the
-  [privacy policy](https://oys.bio/wallet-privacy).
+| | |
+| :-- | :-- |
+| **Keys at rest** | Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived from your password with PBKDF2-SHA-256 (600,000 rounds) |
+| **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
+| **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
+| **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history, and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+
+Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 
 ## Build from source
 
@@ -69,23 +112,34 @@ Node.js 22.13 or later.
 
 ```bash
 npm ci
-npm test            # unit tests (vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge)
-npm run build       # the extension in dist/ (load it with "Load unpacked")
-npm run release     # release/oysbio-wallet-<version>.zip and the Chrome Web Store package
+npm test              # unit tests: vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge
+npm run build         # the extension in dist/ (load it with "Load unpacked" to develop)
+npm run build:store   # the Chrome Web Store build
 ```
 
 | Path | Content |
-| --- | --- |
-| `src/` | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap), icons and font |
-| `test/` | Unit tests and keystore test files written by geth (a throwaway test account) |
-| `.github/` | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review (`workflows/publish-chrome-web-store.yml`, `scripts/cws-publish.mjs`) |
+| :-- | :-- |
+| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge), icons and font |
+| [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`), none are stored |
+| [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
 
-## Reporting a vulnerability
-
-Please do not open a public issue. See [SECURITY.md](SECURITY.md).
+Changes per version are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
 MIT, see [LICENSE](LICENSE). The Host Grotesk font (`src/fonts/`) is under the SIL Open Font License 1.1
-([OFL.txt](src/fonts/OFL.txt)). The OYS BIO CHAIN name and logo are trademarks of OysBio and are not covered by the MIT
-licence.
+([OFL.txt](src/fonts/OFL.txt)). The OYS BIO CHAIN name and logo are trademarks of OysBio and are not covered by the
+MIT licence.
+
+<br>
+
+<p align="center">
+  <a href="https://oys.bio">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/oys-bio-chain-symbol-on-dark-256.png">
+      <img src=".github/assets/oys-bio-chain-symbol-on-light-256.png" alt="OYS BIO CHAIN" width="64">
+    </picture>
+  </a>
+  <br>
+  <sub><a href="https://wallet.oys.bio">wallet.oys.bio</a> · <a href="https://oys.bio">oys.bio</a> · <a href="https://explorer.oys.bio">explorer.oys.bio</a></sub>
+</p>
