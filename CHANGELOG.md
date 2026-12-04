@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.2 — 2026-12-03
+
+Fixes from the ninth internal security review (revision 9.4, OYS-256 to OYS-261 and OYS-263).
+
+- Send, Swap and Revoke stay bound to the network they were reviewed on. If the wallet moves to another network,
+  the background refuses the action and the popup redraws the screen for the new network.
+- A result from an approval goes only to the page that asked: the content script forwards only the ids it sent
+  itself, and requests from a page that has since changed are dropped.
+- Across and deBridge transaction data is read in full (recipient, token, minimum amount, handler, order,
+  forwarder); anything that does not match the quote is refused.
+- A web page can no longer keep the wallet from locking itself.
+- Confirm is held for one second on each new approval screen and when the window regains focus, so a double click
+  cannot approve the next request.
+- The signing screen shows the account and the network, explains Permit, Permit2 and Seaport messages, marks
+  hidden characters, warns before signing a bare 32-byte hash and checks addresses again.
+- Network names that imitate built-in networks, and localhost RPC addresses sent by a site, are refused; you can
+  still type a localhost RPC yourself.
+- Install from the Chrome Web Store only; installs from the store update themselves.
+
 ## 0.7.1 — 2026-12-02
 
 - A site that is not connected and asks to switch to a network the wallet knows (an "Add to wallet" button, for
