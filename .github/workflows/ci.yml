@@ -22,6 +22,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run build
-      - name: The packages in download/ match their published SHA-256
-        working-directory: download
-        run: sha256sum -c SHA256SUMS
+      # the wallet is offered through the Chrome Web Store only (no ZIP downloads since 4 Dec 2026):
+      # check that the store package still builds
+      - name: Store package builds
+        run: npm run build:store && node pack.mjs store
