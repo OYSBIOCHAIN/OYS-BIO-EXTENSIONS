@@ -767,9 +767,10 @@ const screens = {
         <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
       </section>
       ${q.keyOk ? '' : `<div class="note bad">The key on chain is not key #${esc(q.nonce)} of ${esc(q.wallet)}. Nothing can be signed from this browser.</div>`}
-      ${p ? `<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
+      ${p ? `<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it${p.found ? ' (from another browser or device)' : ''}, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
+      ${q.spent ? `<div class="note bad">Key #${esc(q.nonce)} has signed in this browser before, and that record is gone. It will not sign again: send its transfer from the browser that signed it.</div>` : ''}
       <div class="actions three">
-        <button class="action" data-act="qsend" type="button"${p || !q.keyOk ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
+        <button class="action" data-act="qsend" type="button"${p || q.spent || !q.keyOk ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="qfund" type="button"><span class="fi">${ic('receive')}</span>Add ${esc(q.symbol)}</button>
         ${q.explorer ? `<a class="action" href="${esc(q.explorer)}/address/${esc(q.address)}" target="_blank" rel="noreferrer"><span class="fi">${ic('globe')}</span>Explorer</a>` : ''}
       </div>
@@ -1235,7 +1236,7 @@ app.addEventListener('click', async (e) => {
       b.textContent = act === 'qcreate' ? 'Creating the vault…' : 'Sending…';
       let r;
       try {
-        r = await call(act === 'qcreate' ? 'quantumCreate' : 'quantumResend', { network: net });
+        r = await call(act === 'qcreate' ? 'quantumCreate' : 'quantumResend', { network: net, vault: view.qinfo.address });
       } finally {
         busy = false;
       }
@@ -1539,7 +1540,7 @@ app.addEventListener('submit', async (e) => {
         busy = true;
         if (btn) { btn.disabled = true; btn.textContent = 'Signing and sending…'; }
         let r;
-        try { r = await call('quantumSend', { ...args, network: view.net }); } finally { busy = false; }
+        try { r = await call('quantumSend', { ...args, network: view.net, vault: view.qquote.vault }); } finally { busy = false; }
         pf = null; feed = null;
         await go('quantum');
         note = r.success ? { kind: 'ok', text: `Sent with key #${r.key}. Transaction ${short(r.hash)}` } : { kind: 'bad', text: `Key #${r.key} is used, but the transfer failed inside the vault: nothing moved. Transaction ${short(r.hash)}` };

@@ -71,7 +71,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
   phrase: the same words give the same vault on any computer. Each transfer is signed by a new key, and a key never
-  signs two different transfers. OysBio Chain Testnet only until the vault contract is audited.
+  signs two different transfers, also across browsers: before a key's first signature the wallet looks for one
+  already made public. OysBio Chain Testnet only until the vault contract is audited.
 
 **Swap and bridge**
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory

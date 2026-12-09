@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.4 — 2026-12-09
+
+Fixes to the quantum vault from an independent read of 0.7.3 (testnet only; the vault is not audited yet).
+
+- The journal of each vault now also keeps the highest key the browser has ever used. It only grows, so a key never
+  signs again once used, even if its record has been pruned or an RPC reports an older state of the vault. Before,
+  the vault screen pruned the journal by the nonce the RPC reported, which a dishonest RPC could have used to obtain a
+  second signature from a live key.
+- The journal is stored per vault and written only by the vault actions, one at a time; the vault screen only reads
+  it, and "Erase this wallet" waits for a vault transfer that is being signed.
+- Before a key signs for the first time, the wallet looks for a signature of that key that is already public (the
+  pending block and the vault's last transactions on the explorer): one sent from another browser or device that did
+  not run becomes the transfer under "Send it now", and a different transfer is refused. If the explorer cannot be
+  reached, nothing is signed.
+- The testnet's genesis block is part of the vault keys and is checked against the RPC, so a restart of the testnet
+  from a new genesis never brings back keys that have signed on the old chain.
+- A transfer is signed only by the vault the review showed. The minimum gas of the call inside the vault follows the
+  call's own estimate (1.5 times, at most 3,000,000). "Send it now" is refused while the first send is still waiting.
+- Uses `OysBioQuantumVault` 0.1.1, which no longer copies the return data of the call it makes (a contract returning
+  a very large buffer could otherwise have blocked a signed transfer). Vaults made by 0.7.3 have other addresses and
+  are not shown.
+
 ## 0.7.3 — 2026-12-09
 
 Quantum vault, on OysBio Chain Testnet only (the vault contract is not audited yet).
