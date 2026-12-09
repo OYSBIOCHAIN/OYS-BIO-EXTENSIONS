@@ -68,6 +68,11 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
 
+**Quantum vault (testnet)**
+- A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
+  phrase: the same words give the same vault on any computer. Each transfer is signed by a new key, and a key never
+  signs two different transfers. OysBio Chain Testnet only until the vault contract is audited.
+
 **Swap and bridge**
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
   and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
@@ -119,7 +124,7 @@ npm run build:store   # the Chrome Web Store build
 
 | Path | Content |
 | :-- | :-- |
-| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge), icons and font |
+| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, quantum vault), icons and font |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`), none are stored |
 | [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
 

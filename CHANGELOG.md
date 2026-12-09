@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.3 — 2026-12-09
+
+Quantum vault, on OysBio Chain Testnet only (the vault contract is not audited yet).
+
+- Settings, Quantum vault (and the footer of the home screen on the testnet): a vault contract whose only key is a
+  hash-based one-time signature (Winternitz, w = 16, over keccak256), the scheme of `OysBioQuantumVault` 0.1.0 in
+  the OysBio Chain repository. No elliptic curve is involved in its key.
+- The vault and its keys come from the recovery phrase: one master per network, derived from the BIP-39 seed with
+  hashes only, and the vault is deployed through CreateX (CREATE2), so the same 12 words give the same vault address
+  on any computer. Nothing new to write down; the master is never stored.
+- Every transfer is signed by the next one-time key and names the key after it. The wallet keeps a journal per vault
+  and never lets a key sign two different transfers; a signed transfer that has not run yet is shown with
+  "Send it now". The journal holds no secret and is kept when the wallet is erased.
+- Before anything is signed, the transfer is checked from the vault's own address (balance, token transfer); the
+  signature is checked against the key on chain and simulated before it is sent. The selected account pays the
+  network fee and has no power over the vault.
+- On other networks the screen explains that the vault is testnet only. Unit tests: test/quantum.test.mjs.
+
 ## 0.7.2 — 2026-12-03
 
 Fixes from the ninth internal security review (revision 9.4, OYS-256 to OYS-261 and OYS-263).

@@ -74,6 +74,8 @@ const PATHS = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M20 20l-4-4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  hash: 'M5 9h14M5 15h14M10.5 4 8.5 20M15.5 4l-2 16',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 function qrSvg(text) {
@@ -418,7 +420,7 @@ const screens = {
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       <div class="spacer"></div>
-      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button>${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a>` : ''}</div>
+      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button>${st.network.oysbio && st.network.testnet ? '<button class="link" data-act="go" data-view="quantum" type="button">Quantum vault</button>' : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a>` : ''}</div>
     </div>`;
   },
 
@@ -709,6 +711,95 @@ const screens = {
     <div class="spacer"></div>
   </div>`,
 
+  // The quantum vault (0.7.3, testnet only): a vault contract whose only key is a hash-based one-time signature
+  // (Winternitz over keccak256), made from the recovery phrase. Every transfer is signed by the next key, and the
+  // selected account pays the network fee. core/quantum.js and the quantum actions of the background.
+  quantum: () => {
+    const q = view.qinfo;
+    const title = 'Quantum vault';
+    if (!q) return `${top(true)}<div class="pad">${head(title, 'Hash-based one-time keys')}<div class="skeleton tall"></div>${noteHtml()}<div class="spacer"></div></div>`;
+    if (!q.available) {
+      return `${top(true)}<div class="pad">
+        ${head(title, 'Hash-based one-time keys')}
+        <div class="card">${empty('hash', `The quantum vault runs on OysBio Chain Testnet for now. It comes to ${esc(q.networkName)} only after an independent audit.`)}</div>
+        ${noteHtml()}
+        <div class="spacer"></div>
+        <div class="row">${backBtn()}<button class="btn" data-act="qswitch" type="button">Switch to the testnet</button></div>
+      </div>`;
+    }
+    if (q.noPhrase) {
+      return `${top(true)}<div class="pad">
+        ${head(title, 'Hash-based one-time keys')}
+        <div class="card">${empty('words', 'The vault is made from a recovery phrase. This wallet has imported keys only: add or import a recovery phrase first.')}</div>
+        ${noteHtml()}
+        <div class="spacer"></div>
+        <div class="row">${backBtn()}<button class="btn" data-act="go" data-view="addWallet" type="button">Add a recovery phrase</button></div>
+      </div>`;
+    }
+    const payer = st.accounts[st.selected];
+    if (!q.deployed) {
+      return `${top(true)}<div class="pad">
+        ${head(title, `From ${esc(q.wallet)} · OysBio Testnet`)}
+        <ul class="facts">
+          <li>${ic('hash')}<div><b>Keys built from hashes</b><span>Winternitz over keccak256: no elliptic curve to break.</span></div></li>
+          <li>${ic('key')}<div><b>A new key for every transfer</b><span>Each one names the next. A used key never signs again.</span></div></li>
+          <li>${ic('words')}<div><b>From your recovery phrase</b><span>Same words, same vault. Nothing new to write down.</span></div></li>
+        </ul>
+        <dl class="card kv flat"><dt>Vault address</dt><dd class="mono">${esc(short(q.address))}</dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
+        ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee. Get test coins from the faucet first.</div>`}
+        <p class="small muted">Testnet only: the vault contract is verified, not audited yet.</p>
+        ${noteHtml()}
+        <div class="spacer"></div>
+        <div class="row">${backBtn()}<button class="btn" data-act="qcreate" type="button"${busy || !q.enough ? ' disabled' : ''}>Create vault</button></div>
+      </div>`;
+    }
+    // the keys as a strip: the used ones, the one that signs next (lime: live), and the ones after it
+    const used = Math.min(q.nonce, 6);
+    const strip = `<div class="qkeys" aria-label="Key ${q.nonce} signs the next transfer; ${q.nonce} used">${q.nonce > used ? '<span class="qmore">…</span>' : ''}${'<i class="used"></i>'.repeat(used)}<i class="now">#${esc(q.nonce)}</i>${'<i></i>'.repeat(3)}</div>`;
+    const p = q.pending;
+    const pendingText = p ? (p.token ? `${units(p.token.amount, p.token.decimals)} ${p.token.symbol} to ${short(p.token.to)}` : `${units(p.value)} ${q.symbol} to ${short(p.to)}${p.call ? ' (contract call)' : ''}`) : '';
+    return `${top(true)}<div class="pad">
+      ${head(title, `From ${esc(q.wallet)} · OysBio Testnet`)}
+      <section class="card qcard">
+        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" type="button" title="Copy the vault address">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">Not audited</span></div>
+        <div class="qbal"><span id="qbal">${esc(units(q.balance, 18, 4))}</span><small>${esc(q.symbol)}</small></div>
+        ${q.tokens && q.tokens.length ? `<p class="small muted qtok">${q.tokens.slice(0, 3).map((t) => `${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`).join(' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
+        <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
+      </section>
+      ${q.keyOk ? '' : `<div class="note bad">The key on chain is not key #${esc(q.nonce)} of ${esc(q.wallet)}. Nothing can be signed from this browser.</div>`}
+      ${p ? `<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
+      <div class="actions three">
+        <button class="action" data-act="qsend" type="button"${p || !q.keyOk ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
+        <button class="action" data-act="qfund" type="button"><span class="fi">${ic('receive')}</span>Add ${esc(q.symbol)}</button>
+        ${q.explorer ? `<a class="action" href="${esc(q.explorer)}/address/${esc(q.address)}" target="_blank" rel="noreferrer"><span class="fi">${ic('globe')}</span>Explorer</a>` : ''}
+      </div>
+      <p class="small muted">Fees are paid by ${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span>, which has no power over the vault. Use the vault from one browser at a time.</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+    </div>`;
+  },
+
+  quantumSend: () => {
+    const q = view.qinfo;
+    if (!q || !q.deployed) return screens.quantum();
+    const qq = view.qquote;
+    const opts = [`<option value=""${!view.asset ? ' selected' : ''}>${esc(q.symbol)} · ${esc(units(q.balance))}</option>`, ...(q.tokens || []).map((t) => `<option value="${esc(t.address)}"${same(view.asset, t.address) ? ' selected' : ''}>${esc(t.symbol)} · ${esc(units(t.balance, t.decimals))}</option>`)].join('');
+    const payer = st.accounts[st.selected];
+    return `${top(true)}<form class="pad" data-form="qsend">
+      ${head('Send from the vault', qq ? `Key #${esc(qq.key)} signs it once: it can be resent, never changed.` : `Key #${esc(q.nonce)} signs this transfer`, 'quantum')}
+      <div class="card field-group">
+        <div><label for="qas">Asset in the vault</label><select id="qas" class="field" name="asset" data-change="qasset">${opts}</select></div>
+        <div><label for="to">To (0x address)</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"></div>
+        <div><label for="am">Amount</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="qmax" type="button">Max</button></div></div>
+      </div>
+      ${qq ? `<dl class="card kv"><dt>Signed by</dt><dd>Key #${esc(qq.key)} · next #${esc(qq.key + 1)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(qq.maxFee))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} · ${esc(trim(qq.payerBalance))} ${esc(q.symbol)}</dd></dl>
+        ${qq.enough ? '' : `<div class="note bad">${esc(payer.name)} has not enough ${esc(q.symbol)} for the fee.</div>`}` : ''}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="quantum" type="button">Cancel</button><button class="btn" type="submit"${busy || (qq && !qq.enough) ? ' disabled' : ''}>${qq ? 'Sign and send' : 'Review'}</button></div>
+    </form>`;
+  },
+
   settings: () => `${top(true)}<div class="pad">
     ${head('Settings')}
     <div class="card field-group">
@@ -720,6 +811,7 @@ const screens = {
       <p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p>
     </div>
     <button class="card nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Add an account or import a private key</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
@@ -935,6 +1027,11 @@ async function render() {
     const net = st && st.network ? st.network.key : '';
     call('approvals').then((r) => { if (view.name === 'approvals') { view.approvals = { ...r, net }; render(); } }).catch(fail);
   }
+  if ((name === 'quantum' || name === 'quantumSend') && !view.qinfo && !view.qLoading) {
+    view.qLoading = true;
+    const want = view;
+    call('quantumInfo').then((r) => { if (view === want) { view.qinfo = r; view.qLoading = false; render(); } }).catch((e) => { if (view === want) fail(e); });
+  }
   if (name === 'settings') tick();
   if (name === 'accounts') { const on = app.querySelector('.tag.lime'); if (on) on.closest('.item').scrollIntoView({ block: 'nearest' }); }
   if (name === 'nft' && view.nft) loadMedia([view.nft]);
@@ -1041,7 +1138,7 @@ app.addEventListener('click', async (e) => {
       if (key !== st.network.key) {
         await call('setNetwork', { key });
         pf = null; feed = null;
-        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name };
+        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name === 'quantumSend' ? 'quantum' : view.name };
       }
       return render();
     }
@@ -1116,6 +1213,36 @@ app.addEventListener('click', async (e) => {
       busy = false;
       view.approvals.list.splice(Number(b.dataset.index), 1);
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
+      return render();
+    }
+    // ---- the quantum vault (0.7.3) ----
+    if (act === 'qswitch') { await call('setNetwork', { key: 'testnet' }); pf = null; feed = null; return go('quantum'); }
+    if (act === 'qfund') return go('send', { asset: '', to: view.qinfo.address });
+    if (act === 'qsend') return go('quantumSend', { qinfo: view.qinfo });
+    if (act === 'qmax') {
+      const f = b.closest('form');
+      const v = Object.fromEntries(new FormData(f).entries());
+      const q = view.qinfo;
+      const t = v.asset ? (q.tokens || []).find((x) => same(x.address, v.asset)) : null;
+      view = { ...view, to: v.to, asset: v.asset || '', amount: plain(BigInt(t ? t.balance : q.balance), t ? t.decimals : 18), qquote: null };
+      note = null;
+      return render();
+    }
+    if (act === 'qcreate' || act === 'qresend') {
+      const net = view.qinfo.network;
+      busy = true;
+      b.disabled = true;
+      b.textContent = act === 'qcreate' ? 'Creating the vault…' : 'Sending…';
+      let r;
+      try {
+        r = await call(act === 'qcreate' ? 'quantumCreate' : 'quantumResend', { network: net });
+      } finally {
+        busy = false;
+      }
+      pf = null; feed = null;
+      await go('quantum');
+      if (act === 'qcreate') note = { kind: 'ok', text: r.hash ? `Vault created. Transaction ${short(r.hash)}` : 'The vault already exists.' };
+      else note = r.success ? { kind: 'ok', text: `Sent with key #${r.key}. Transaction ${short(r.hash)}` } : { kind: 'bad', text: `Key #${r.key} is used, but the transfer failed inside the vault: nothing moved. Transaction ${short(r.hash)}` };
       return render();
     }
     if (act === 'remove-token') { await call('removeToken', { address: b.dataset.address }); pf = null; await render(); return loadAssets(true); }
@@ -1208,6 +1335,11 @@ app.addEventListener('change', async (e) => {
       const f = e.target.closest('form');
       const v = Object.fromEntries(new FormData(f).entries());
       view = { ...view, from: v.from || '', to: v.to || '', amount: v.amount, q: null, hint: '' };
+      note = null;
+      await render();
+    } else if (what === 'qasset') {
+      const v = Object.fromEntries(new FormData(e.target.closest('form')).entries());
+      view = { ...view, to: v.to, amount: '', asset: e.target.value, qquote: null };
       note = null;
       await render();
     } else if (what === 'asset') {
@@ -1391,6 +1523,28 @@ app.addEventListener('submit', async (e) => {
         note = { kind: 'ok', text: `${r.kind === 'swap' ? 'Swapped' : r.kind === 'wrap' ? 'Wrapped' : 'Unwrapped'} ${units(r.amountIn, r.fromDecimals)} ${r.fromSymbol} for ${r.kind === 'swap' ? 'about ' : ''}${units(r.amountOut, r.toDecimals)} ${r.toSymbol}. Transaction ${short(r.hash)}` };
         return render();
       }
+      case 'qsend': {
+        // first Review (checks, fee; nothing signed), then "Sign and send" with the reviewed network
+        const args = { to: v.to, amount: v.amount, token: v.asset || undefined, network: st.network.key };
+        const btn = f.querySelector('button[type="submit"]');
+        if (!view.qquote || view.net !== st.network.key || view.to !== v.to || view.amount !== v.amount || (view.asset || '') !== (v.asset || '')) {
+          busy = true;
+          if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+          let qq;
+          try { qq = await call('quantumQuote', args); } finally { busy = false; }
+          view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', qquote: qq, net: args.network };
+          note = null;
+          return render();
+        }
+        busy = true;
+        if (btn) { btn.disabled = true; btn.textContent = 'Signing and sending…'; }
+        let r;
+        try { r = await call('quantumSend', { ...args, network: view.net }); } finally { busy = false; }
+        pf = null; feed = null;
+        await go('quantum');
+        note = r.success ? { kind: 'ok', text: `Sent with key #${r.key}. Transaction ${short(r.hash)}` } : { kind: 'bad', text: `Key #${r.key} is used, but the transfer failed inside the vault: nothing moved. Transaction ${short(r.hash)}` };
+        return render();
+      }
       case 'send':
       case 'send-nft': {
         const nft = f.dataset.form === 'send-nft';
@@ -1437,6 +1591,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     view = { ...view, quote: null, q: null, net: null, approvals: null, asset: '', from: '', ...(view.name === 'swap' ? { to: '' } : {}) };
     // an NFT or a token being added belongs to the old network: back to the home screen, as when the user switches
     if (['nft', 'addToken'].includes(view.name)) view = { name: 'home' };
+    // the vault belongs to a network: its screen is read again for the new one
+    if (['quantum', 'quantumSend'].includes(view.name)) view = { name: 'quantum' };
     if (was) note = { kind: 'bad', text: 'The network changed while you were reviewing. Check the network and review again.' };
     if (view.name === 'approvals') go('approvals').catch(() => {});
     else render().catch(() => {});

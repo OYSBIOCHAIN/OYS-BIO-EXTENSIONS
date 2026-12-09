@@ -448,3 +448,28 @@ button.btn.add-net { width: 100%; display: flex; align-items: center; justify-co
 @keyframes oys-rise { from { transform: translateY(28px); opacity: .5; } to { transform: none; opacity: 1; } }
 @keyframes oys-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .sheet, .scrim, .nmenu { animation: none; } .ntoggle i, .ntoggle i::after { transition: none; } }
+
+/* 0.7.3: the quantum vault (testnet). The hash mark is the vault's sign; lime marks the one key that signs next. */
+.actions.three { grid-template-columns: repeat(3, 1fr); }
+a.action { text-decoration: none; }
+.action:disabled { opacity: .45; cursor: default; transform: none; border-color: var(--line); }
+.qcard { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; }
+.qtop { display: flex; align-items: center; gap: 10px; }
+.qtop .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.qtop b { font-size: 13px; font-weight: 650; line-height: 1.25; }
+.qmark { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(150deg, var(--deep-2), var(--deep)); color: var(--lime); box-shadow: inset 0 1px 0 rgba(243, 247, 238, .18); }
+.qmark svg.ic { width: 17px; height: 17px; stroke-width: 2; }
+.qaddr { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; padding: 0; margin: 0; border: 0; background: none; color: var(--muted); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; cursor: pointer; }
+.qaddr:hover { color: var(--brand); }
+.qaddr svg.ic { width: 12px; height: 12px; }
+.qbal { font-size: 30px; font-weight: 700; letter-spacing: -1px; line-height: 1.1; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.qbal small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
+.qtok { margin: -4px 0 0; }
+.qkeyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.qkeys { display: flex; align-items: center; gap: 5px; }
+.qkeys i { display: block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--line-strong); }
+.qkeys i.used { background: var(--muted); border-color: var(--muted); opacity: .45; }
+.qkeys i.now { width: auto; height: 20px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--lime); color: var(--lime-ink); font: 700 11px/20px ui-monospace, Consolas, monospace; }
+.qmore { color: var(--muted); font-size: 12px; }
+.qwait { display: flex; flex-direction: column; gap: 8px; }
+.qwait .btn { align-self: flex-start; padding: 8px 16px; }
