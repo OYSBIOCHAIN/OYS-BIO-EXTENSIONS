@@ -101,7 +101,7 @@ async function call(method, url, body, headers = {}) {
   if (!res.ok) {
     const msg = json.error?.message || json.raw || res.statusText;
     const hint = res.status === 401 || res.status === 403
-      ? ' The service account must be added in the Developer Dashboard (Settings, Service accounts), the publisher ID must be that of this publisher, and the Chrome Web Store API must be enabled in the Google Cloud project.'
+      ? ` The API answers 403 also for an item that does not exist: first check CWS_EXTENSION_ID letter by letter (https://chromewebstore.google.com/detail/${item} must open the extension, not "empty-title"). Then: the service account must be added in the Developer Dashboard (Settings, Service accounts), the publisher ID must be that of this publisher, and the Chrome Web Store API must be enabled in the Google Cloud project.`
       : res.status === 404 ? ' Check CWS_PUBLISHER_ID and CWS_EXTENSION_ID.' : '';
     fail(`${method} ${url.replace(API, '')} failed (HTTP ${res.status}): ${msg}.${hint}`);
   }
