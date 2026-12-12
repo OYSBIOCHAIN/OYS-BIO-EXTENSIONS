@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.5 — 2026-12-12
+
+Sites are connected per account (security review OYS-262).
+
+- A site is connected for the account that was selected when you approved it. Before, one approval let every
+  connected site see whichever account you selected later, so a site could link your addresses to each other.
+- When you choose another account, a site that was not connected for it sees no account. To use the site with that
+  account, connect again while it is selected.
+- A signature or transaction a site asked for is refused if, before you confirm, you switch to an account the site is
+  not connected for. Nothing is signed or sent.
+- Sites connected with 0.7.4 or earlier stay connected, for the account in use the first time the site asks again;
+  the other accounts stay hidden from them.
+- The Connected sites list shows the sites of the selected account; Disconnect removes the site for every account.
+
 ## 0.7.4 — 2026-12-09
 
 Fixes to the quantum vault from an independent read of 0.7.3 (testnet only; the vault is not audited yet).

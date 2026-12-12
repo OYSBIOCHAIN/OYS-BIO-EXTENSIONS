@@ -9,6 +9,7 @@ import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
 import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
 import { api as mainnetApi } from './core/api.js';
+import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import MARKET from './core/market-assets.json';
 
 const L = chrome.storage.local;
@@ -96,7 +97,8 @@ async function viewState() {
     autoLock: l.autoLock, autoLockChoices: AUTO_LOCK_CHOICES, version: chrome.runtime.getManifest().version, fiat: l.fiat,
     locksAt: s.vault ? s.touched + l.autoLock * 60000 : null,
     accounts: s.vault ? publicAccounts(s.vault) : [], wallets: s.vault ? walletsOf(s.vault) : [], selected: s.vault ? Math.min(l.selected, s.vault.accounts.length - 1) : 0,
-    sites: Object.keys(l.sites), activity: l.activity.filter((a) => a.network === l.network),
+    // the sites connected for the selected account (OYS-262: permissions are per account)
+    sites: sitesFor(l.sites, s.vault ? publicAccounts(s.vault)[Math.min(l.selected, s.vault.accounts.length - 1)].address : null), activity: l.activity.filter((a) => a.network === l.network),
     pending: Object.entries(s.pending).map(([id, p]) => ({ id, kind: p.kind, origin: p.origin, payload: p.payload, at: p.at })),
   };
 }
@@ -923,8 +925,14 @@ const uiActions = {
     } else {
       if (!account) throw new Error('Unlock the wallet first.');
       try {
-        if (p.kind === 'connect') {
-          l.sites[p.origin] = true;
+        // OYS-262: a site signs or sends only with an account it was connected for (the user may have picked another
+        // account while the request waited)
+        const sites = bindLegacy(l.sites, p.origin, address);
+        if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'tx') && !isAllowed(sites, p.origin, address)) {
+          out = E.internal('This site is not connected for the account selected now. Nothing was signed or sent: connect it with this account first.');
+        } else if (p.kind === 'connect') {
+          // connected for the account selected now, not for every account in the wallet
+          l.sites = allow(l.sites, p.origin, address);
           await L.set({ sites: l.sites });
           out = { result: p.payload.permissions ? [{ parentCapability: 'eth_accounts' }] : [address] };
         } else if ((p.kind === 'sign' || p.kind === 'typed') && p.payload.who && p.payload.who !== address.toLowerCase()) {
@@ -1089,7 +1097,14 @@ async function handleRpc(msg, sender) {
   const params = Array.isArray(msg.params) ? msg.params : msg.params == null ? [] : [msg.params];
   const { l, address } = await current();
   const n = netOf(l);
-  const connected = !!l.sites[origin];
+  // OYS-262: connected means connected for the selected account. A site connected by wallet 0.7.4 or earlier (one
+  // permission for every account) is bound to the account in use now. While the wallet is locked a site connected
+  // for any account may still ask (the popup asks to unlock), and resolve() checks the account once it is open.
+  if (address && isLegacy(l.sites, origin)) {
+    l.sites = bindLegacy(l.sites, origin, address);
+    await L.set({ sites: l.sites });
+  }
+  const connected = address ? isAllowed(l.sites, origin, address) : isLegacy(l.sites, origin) || siteAccounts(l.sites, origin).length > 0;
   const tabId = sender.tab.id;
 
   switch (method) {
