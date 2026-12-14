@@ -43,3 +43,13 @@ export async function openBox(password, box) {
 export async function resealBox(keyRaw, box, data) {
   return sealWith(await importRaw(keyRaw), box.salt, box.iterations, data);
 }
+
+// Other data under the same key (0.8.0): readable only while the wallet is unlocked.
+export async function sealWithKey(keyRaw, data) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await importRaw(keyRaw), enc.encode(JSON.stringify(data))));
+  return { v: 1, iv: toB64(iv), ct: toB64(ct) };
+}
+export async function openWithKey(keyRaw, sealed) {
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(sealed.iv) }, await importRaw(keyRaw), fromB64(sealed.ct))));
+}

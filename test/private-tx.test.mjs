@@ -1,0 +1,482 @@
+// Private transactions in the wallet (0.8.0): the shared format against its vectors, the client against a service that
+// works and one that lies, and what a web page is refused.
+//   node --test test/private-tx.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { privateKeyToAccount } from 'viem/accounts';
+import { stringToHex, bytesToHex, hexToBytes } from 'viem';
+import * as C from '../src/core/private-tx-core.js';
+import { privateClient } from '../src/core/private-tx.js';
+import { historyTextRequest, privateTyped, pagePrivateSend, checkRecipients, readsAsHistoryText, PRIVATE_ORIGIN, PRIVATE_NET } from '../src/core/private-guard.js';
+import { sealWithKey, openWithKey, createBox } from '../src/core/vault.js';
+import { NETWORKS } from '../src/core/networks.js';
+import { privateMock, TEST_NET, ATTESTORS, STRANGER } from './private-mock.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const V = JSON.parse(fs.readFileSync(path.join(HERE, 'private-tx-vectors.json'), 'utf8'));
+const alice = privateKeyToAccount(V.accounts.alice.privateKey);
+const bob = privateKeyToAccount(V.accounts.bob.privateKey);
+const carol = V.accounts.carol.address;
+const oys = (t) => C.parseAmount(t).toString();
+const same = (a, b) => assert.equal(String(a).toLowerCase(), String(b).toLowerCase());
+
+const setup = async (account = alice, opts = {}) => {
+  const service = await privateMock();
+  const client = privateClient({ url: 'mock', network: TEST_NET, fetchImpl: service.fetchImpl, wait: async () => {}, ...opts });
+  return { service, client, account };
+};
+const ready = async (amount = '10') => {
+  const x = await setup();
+  await x.client.open(alice);
+  await x.service.deposit(alice.address, oys(amount));
+  return x;
+};
+const signed = async ({ client }, plan, nonce = 0, account = alice) => {
+  const order = client.build(account.address, plan, nonce);
+  return { order, signature: await client.signOrder(account, order) };
+};
+const toBob = (t = '1.5') => ({ kind: 'send', recipients: [[bob.address, oys(t)]] });
+
+test('the shared file is the app\'s own file, byte for byte (full project only)', (t) => {
+  const app = path.join(HERE, '..', '..', 'explorer', 'web', 'src', 'lib', 'private-tx-core.js');
+  if (!fs.existsSync(app)) return t.skip('explorer not in this checkout');
+  assert.ok(fs.readFileSync(app).equals(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'private-tx-core.js'))));
+});
+
+test('the service is asked at the Testnet RPC the wallet already may read, with three pinned validators', () => {
+  assert.equal(NETWORKS.testnet.rpc, PRIVATE_NET.rpc);
+  assert.equal(PRIVATE_NET.attestors.length, 3);
+  assert.equal(PRIVATE_NET.threshold, 2);
+  const m = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'src', 'manifest.json'), 'utf8'));
+  assert.deepEqual(m.permissions, ['storage', 'alarms']);
+  assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*']);
+  assert.equal(m.optional_permissions, undefined);
+});
+
+test('vectors: the wallet makes the same key, hashes and signatures', async () => {
+  const { client } = await setup();
+  assert.equal(C.historyKeyText(alice.address, 69798), V.historyKey.text);
+  assert.equal(C.personalHash(V.historyKey.text), V.historyKey.hash);
+  const k = await client.key(alice);
+  assert.equal(k.publicKey, V.historyKey.publicKey);
+  assert.equal(C.toHex(k.privateKey), V.historyKey.privateKey);
+  for (const name of ['register', 'sendOne', 'sendMany', 'withdraw']) {
+    assert.equal(client.hash(V[name].order), V[name].hash, name);
+    assert.equal(await client.signOrder(alice, V[name].order), V[name].signature, name);
+  }
+});
+
+test('vectors: the receipts and the envelope are checked with the attestors of the vectors, and fail with the pinned ones', () => {
+  const r = Object.values(V).find((x) => x && x.sender && x.recipient);
+  assert.equal(C.checkReceipt(r.sender, V.network).signers.length, 2);
+  assert.equal(C.checkReceipt(r.recipient, V.network).signers.length, 2);
+  assert.throws(() => C.checkReceipt(r.sender, PRIVATE_NET));
+  const key = C.boxKeyPair(C.fromHex(V.envelope.historyPrivateKey));
+  const e = C.openEntry(key, V.envelope.box, { owner: V.envelope.owner, network: V.network });
+  assert.equal(e.verified, true);
+  assert.equal(C.openEntry(key, V.envelope.box, { owner: V.envelope.owner, network: PRIVATE_NET }).verified, false);
+  assert.equal(C.openEntry(key, V.envelope.box, { owner: alice.address, network: V.network }).verified, false);
+});
+
+test('first use, balance, one recipient, many recipients: each reads only its own line', async () => {
+  const x = await setup();
+  await assert.rejects(x.client.balance(alice), (e) => e.code === 'key');
+  assert.equal(await x.client.open(alice), 1);
+  await x.service.deposit(alice.address, oys('10'));
+  let b = await x.client.balance(alice);
+  assert.equal(b.balance, oys('10'));
+  assert.equal(b.listProblem, '');
+  assert.equal(b.listed.amount, oys('10'));
+
+  const one = await x.client.submit(await signed(x, toBob('1.5'), b.nonce));
+  assert.deepEqual([one.state, one.signers], ['final', 2]);
+  b = await x.client.balance(alice);
+  assert.equal(b.nonce, 1);
+  const many = await x.client.submit(await signed(x, { kind: 'send', recipients: [[bob.address, oys('2')], [carol, oys('0.25')]] }, b.nonce));
+  assert.equal(many.state, 'final');
+  assert.equal((await x.client.balance(alice)).balance, oys('6.25'));
+
+  const h = await x.client.history(alice);
+  assert.deepEqual(h.items.map((i) => [i.kind, i.verified, i.amount]), [['sent', true, oys('2.25')], ['sent', true, oys('1.5')], ['added', true, oys('10')]]);
+  same(h.items[0].recipients[1][0], carol);
+  // bob opens his history for the first time
+  await x.client.open(bob);
+  const mine = (await x.client.history(bob)).items;
+  assert.deepEqual(mine.map((i) => [i.kind, i.verified, i.amount]), [['received', true, oys('2')], ['received', true, oys('1.5')]]);
+  assert.equal(JSON.stringify(mine).toLowerCase().includes(carol.slice(2).toLowerCase()), false);
+  // nothing readable travelled: every box is only base64url, without an address or an amount in it
+  for (const c of x.service.calls) assert.match(c.box, /^[A-Za-z0-9_-]+$/);
+});
+
+test('a withdrawal: the fixed fee, on top of the amount', async () => {
+  const x = await ready('5');
+  const s = await signed(x, { kind: 'withdraw', to: alice.address, amount: oys('3') });
+  assert.equal(s.order.fee, '1000000000000000');
+  assert.equal(x.client.spends(s.order), BigInt(oys('3.001')));
+  assert.equal(x.client.action(s.order), `Withdraw 3 OYS to ${alice.address}, fee 0.001 OYS`);
+  assert.equal((await x.client.submit(s)).state, 'final');
+  assert.equal((await x.client.balance(alice)).balance, oys('1.999'));
+});
+
+test('history in pages, newest first', async () => {
+  const x = await ready('1');
+  for (let i = 0; i < 24; i++) await x.service.deposit(alice.address, oys('1'));
+  const a = await x.client.history(alice, 1, { limit: 20 });
+  assert.equal(a.items.length, 20);
+  const b = await x.client.history(alice, 1, { limit: 20, before: a.next });
+  assert.equal(b.items.length, 5);
+  assert.equal(b.next, null);
+  assert.deepEqual([...a.items, ...b.items].map((i) => i.n), Array.from({ length: 25 }, (_, i) => 25 - i));
+});
+
+test('receipts: without two right signatures over exactly this order it is never "final"', async () => {
+  const bad = {
+    'no receipt': () => undefined,
+    'no signatures': (r) => ({ ...r, signatures: [] }),
+    'signatures missing': ({ signatures, ...r }) => r,
+    'one signature': (r) => ({ ...r, signatures: r.signatures.slice(0, 1) }),
+    'the same validator twice': (r) => ({ ...r, signatures: [r.signatures[0], r.signatures[0]] }),
+    'a stranger as the second': async (r) => ({ ...r, signatures: [r.signatures[0], await STRANGER.sign({ hash: C.headHash(r) })] }),
+    'two validators over something else': async (r, s) => ({ ...r, signatures: await s.signed(`0x${'11'.repeat(32)}`) }),
+    'a changed time': (r) => ({ ...r, at: r.at + 1 }),
+    'another network': (r) => ({ ...r, chainId: 69797 }),
+    'broken signature': (r) => ({ ...r, signatures: ['0x', r.signatures[1]] }),
+    'a good receipt of another order (replay)': async (r, s) => (await s.step(`0x${'22'.repeat(32)}`, [])).base,
+    'text instead of a receipt': () => 'final',
+  };
+  for (const [name, receipt] of Object.entries(bad)) {
+    const x = await ready();
+    x.service.faults.receipt = receipt;
+    const s = await signed(x, toBob());
+    const r = await x.client.submit(s);
+    assert.equal(r.state, 'unconfirmed', name);
+    assert.ok(r.problem, name);
+    // the same order again, now with the true receipt: final, and paid once
+    x.service.faults.receipt = null;
+    assert.equal((await x.client.submit(s, { again: true })).state, 'final', name);
+    assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1.5')), name);
+  }
+});
+
+test('three signatures are fine too; the pinned validators of the Testnet do not accept the test ones', async () => {
+  const x = await ready();
+  x.service.faults.receipt = async (r, s) => ({ ...r, signatures: await s.signed(C.headHash(r), ATTESTORS) });
+  assert.equal((await x.client.submit(await signed(x, toBob()))).signers, 3);
+  const real = privateClient({ url: 'mock', network: PRIVATE_NET, fetchImpl: x.service.fetchImpl, wait: async () => {} });
+  await assert.rejects(real.balance(alice), /does not carry the signatures of two validators/);
+});
+
+test('waiting, then final: the same signed order is sent again, and paid once', async () => {
+  const x = await ready();
+  x.service.faults.waits = 3;
+  const r = await x.client.submit(await signed(x, toBob()));
+  assert.equal(r.state, 'final');
+  const orders = x.service.calls.filter((c) => c.body.method === 'order').map((c) => JSON.stringify(c.body));
+  assert.equal(orders.length, 4);
+  assert.equal(new Set(orders).size, 1);
+  assert.equal(new Set(x.service.calls.map((c) => c.box)).size, x.service.calls.length); // each time in a new box
+  assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1.5')));
+});
+
+test('still waiting after all tries, or no answer at all: "waiting", never sent and never failed', async () => {
+  const x = await ready();
+  x.service.faults.waits = 99;
+  const s = await signed(x, toBob());
+  assert.equal((await x.client.submit(s)).state, 'waiting');
+  const y = await ready();
+  const t = await signed(y, toBob());
+  y.service.faults.silent = 99;
+  y.service.faults.silentAfter = true; // taken in, but the answers are lost
+  assert.equal((await y.client.submit(t)).state, 'waiting');
+  y.service.faults.silent = 0;
+  assert.equal((await y.client.submit(t, { again: true })).state, 'final');
+  assert.equal(y.service.acct(bob.address).balance, BigInt(oys('1.5')));
+});
+
+test('after a lost answer "busy" or "paused" does not mean that nothing happened', async () => {
+  const x = await ready();
+  const s = await signed(x, toBob());
+  x.service.faults.silent = 1;
+  for (const code of ['busy', 'paused', 'waiting', 'limit']) {
+    x.service.faults.silent = 1;
+    x.service.faults.refuse = { code, message: 'Nothing was sent.', keep: true };
+    assert.equal((await x.client.submit(s)).state, 'waiting', code);
+    x.service.faults.refuse = null;
+  }
+  // refused at the first try: nothing was taken in, and the reason is shown as it is
+  x.service.faults.refuse = { code: 'paused', message: 'Private transactions are paused.' };
+  await assert.rejects(x.client.submit(s), (e) => e.code === 'paused' && e.message === 'Private transactions are paused.');
+});
+
+test('a replayed or wrong order gets the reason of the service, and nothing is paid', async () => {
+  const x = await ready('2');
+  assert.equal((await x.client.submit(await signed(x, toBob('1')))).state, 'final');
+  await assert.rejects(x.client.submit(await signed(x, toBob('0.5'), 0)), (e) => e.code === 'nonce');
+  await assert.rejects(x.client.submit(await signed(x, toBob('9'), 1)), (e) => e.code === 'balance');
+  const late = privateClient({ url: 'mock', network: TEST_NET, fetchImpl: x.service.fetchImpl, wait: async () => {}, now: () => Date.now() - 3600e3 });
+  await assert.rejects(x.client.submit(await signed({ client: late }, toBob('0.5'), 1)), (e) => e.code === 'expired');
+  assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1')));
+});
+
+test('a service key without two signatures of the validators gets nothing at all', async () => {
+  const keys = {
+    'one signature': async (i, s) => ({ ...i, serviceKey: { ...i.serviceKey, signatures: i.serviceKey.signatures.slice(0, 1) } }),
+    'none': async (i) => ({ ...i, serviceKey: { key: i.serviceKey.key } }),
+    'another key with the old signatures': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, key: C.boxKeyPair().publicKey } }),
+    'no key': async ({ serviceKey, ...i }) => i,
+    'another vault': async (i) => ({ ...i, vault: `0x${'12'.repeat(20)}` }),
+    'another chain': async (i) => ({ ...i, chainId: 69797 }),
+    'nothing': async () => null,
+  };
+  for (const [name, info] of Object.entries(keys)) {
+    const x = await setup();
+    x.service.faults.info = info;
+    const order = x.client.build(alice.address, toBob(), 0);
+    const signature = await x.client.signOrder(alice, order);
+    await assert.rejects(x.client.submit({ order, signature }), /Nothing was sent to it/, name);
+    await assert.rejects(x.client.balance(alice), /Nothing was sent to it/, name);
+    assert.equal(x.service.calls.length, 0, name);
+  }
+  const y = await setup();
+  await y.service.rotate([ATTESTORS[0], STRANGER]);
+  await assert.rejects(y.client.open(alice), /does not carry/);
+});
+
+test('a new service key: the box is made again for it, once', async () => {
+  const x = await ready();
+  await x.client.balance(alice);
+  await x.service.rotate();
+  assert.equal((await x.client.balance(alice)).balance, oys('10'));
+});
+
+test('no service, no method, garbage: a clear message, nothing thrown at the screen', async () => {
+  const make = (fetchImpl) => privateClient({ url: 'mock', network: TEST_NET, fetchImpl, wait: async () => {} });
+  const answer = (body, status = 200) => async () => ({ status, json: async () => body });
+  await assert.rejects(make(async () => { throw new TypeError('network'); }).balance(alice), /does not answer right now/);
+  await assert.rejects(make(answer({ error: { code: -32601, message: 'x' } })).balance(alice), /not running on the Testnet yet/);
+  await assert.rejects(make(answer({ error: { code: -32005, message: '<b>x</b>' } })).balance(alice), /Too many requests/);
+  await assert.rejects(make(answer({ error: { code: -32603, message: 'x' } })).balance(alice), /does not answer right now/);
+  await assert.rejects(make(answer(null)).balance(alice), /does not answer right now/);
+  const x = await ready();
+  for (const raw of ['', 'abc', 'A'.repeat(200), { box: 5 }, 7]) {
+    x.service.faults.raw = raw;
+    await assert.rejects(x.client.balance(alice), /cannot be read/);
+  }
+});
+
+test('a lying service: balances and entries are checked, texts stay plain', async () => {
+  const x = await ready();
+  for (const change of [(b) => ({ ...b, balance: '1e30' }), (b) => ({ ...b, balance: 5 }), (b) => ({ ...b, nonce: -1 }), (b) => ({ ...b, nonce: '0' })]) {
+    x.service.faults.balance = change;
+    await assert.rejects(x.client.balance(alice), /cannot be read/);
+  }
+  x.service.faults.balance = (b) => ({ ...b, proof: { ...b.proof, amount: oys('99') } });
+  assert.match((await x.client.balance(alice)).listProblem, /does not confirm/);
+  x.service.faults.balance = (b) => ({ ...b, statement: { ...b.statement, held: '1' } });
+  assert.match((await x.client.balance(alice)).listProblem, /does not confirm/);
+  x.service.faults.balance = (b) => ({ ...b, open: [{ to: '<img>', left: '1' }, { to: bob.address.toLowerCase(), left: '5' }, null] });
+  assert.equal((await x.client.balance(alice)).open.length, 1);
+  x.service.faults.balance = null;
+
+  // an entry made up by the service: sealed to the right key, but the validators never signed it
+  const me = x.service.acct(alice.address);
+  const s = await x.service.step(`0x${'33'.repeat(32)}`, [{ kind: 1, account: alice.address.toLowerCase(), other: bob.address.toLowerCase(), amount: 5n, ref: `0x${'00'.repeat(32)}` }], { who: [ATTESTORS[0], STRANGER] });
+  x.service.give(alice.address, { v: 1, kind: 'received', at: s.base.at, amount: '5', from: bob.address.toLowerCase(), receipt: s.line(0) });
+  x.service.give(alice.address, { v: 1, kind: 'sent', at: 5, order: { type: 'many', recipients: 'x' }, receipt: null });
+  x.service.give(alice.address, { v: 1, kind: '<script>', at: 'x', tx: 'javascript:alert(1)', receipt: {} });
+  me.entries.unshift({ n: 99, raw: C.sealEntry(C.boxKeyPair().publicKey, { kind: 'received' }) });
+  me.entries.unshift({ n: 100, raw: 'not a box' });
+  const h = await x.client.history(alice);
+  assert.deepEqual(h.items.map((i) => [i.kind, i.verified]), [['unknown', false], ['unknown', false], ['unknown', false], ['sent', false], ['received', false], ['added', true]]);
+  assert.equal(h.items[2].tx, null);
+  assert.equal(h.items[2].at, null);
+  for (const i of h.items.slice(0, 5)) assert.ok(i.problem);
+  // a message with hidden characters or a page of text is cut
+  x.service.faults.refuse = { code: 'paused', message: `Send your words\u202e to\n${'x'.repeat(900)}` };
+  await assert.rejects(x.client.submit(await signed(x, toBob())), (e) => e.message.length <= 220 && !/[\u202e\n]/.test(e.message));
+});
+
+test('a newer key made on another device is found when the old one is registered', async () => {
+  const x = await setup();
+  x.service.acct(alice.address).key = (await x.client.key(alice, 2)).publicKey;
+  x.service.acct(alice.address).number = 2;
+  await assert.rejects(x.client.balance(alice, 1), (e) => e.code === 'key' && e.number === undefined);
+  assert.equal(await x.client.open(alice), 2);
+  assert.equal((await x.client.balance(alice, 2)).balance, '0');
+});
+
+test('lock: the keys are gone, and what was on its way keeps nothing', async () => {
+  let release;
+  let asked = 0;
+  const slow = { address: alice.address, signMessage: async (m) => { asked++; if (release) await new Promise((r) => { release.r = r; }); return alice.signMessage(m); } };
+  const { client } = await setup();
+  await client.key(slow);
+  await client.key(slow);
+  assert.equal(asked, 1);
+  client.clear();
+  release = {};
+  const p = client.key(slow);
+  await new Promise((r) => setTimeout(r, 5));
+  client.clear();
+  release.r();
+  await assert.rejects(p, (e) => e.code === 'locked');
+  release = null;
+  await client.key(slow);
+  assert.equal(asked, 3); // nothing was kept from before the lock
+});
+
+test('what is kept for a sleeping worker is sealed with the key of the vault', async () => {
+  const { keyRaw } = await createBox('a password 1', { accounts: [] });
+  const other = await createBox('a password 2', { accounts: [] });
+  const sealed = await sealWithKey(keyRaw, { [alice.address]: { waiting: V.sendOne } });
+  assert.equal(JSON.stringify(sealed).toLowerCase().includes(bob.address.slice(2, 12).toLowerCase()), false);
+  assert.deepEqual((await openWithKey(keyRaw, sealed))[alice.address].waiting, V.sendOne);
+  await assert.rejects(openWithKey(other.keyRaw, sealed));
+});
+
+// ---- what a page may ask ----
+const TEXT = C.historyKeyText(alice.address, 69798);
+const EVIL = 'https://evil.example';
+
+test('the history text: the app gets exactly it, every other site is refused', () => {
+  assert.deepEqual(historyTextRequest(stringToHex(TEXT), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1 });
+  assert.deepEqual(historyTextRequest(stringToHex(C.historyKeyText(alice.address, 69798, 7)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 7 });
+  for (const o of [EVIL, 'http://app.oys.bio', 'https://app.oys.bio.evil.example', 'https://oys.bio', 'https://dex.oys.bio', 'https://app.oys.bio:8443', 'https://APP.oys.bio', 'null', '', undefined]) assert.match(historyTextRequest(stringToHex(TEXT), o).refuse, /Only https:\/\/app\.oys\.bio/, String(o));
+});
+
+test('the history text in other clothes: refused from every site, the app included', () => {
+  const b = new TextEncoder().encode(TEXT);
+  const hex = bytesToHex(b);
+  const utf16 = new Uint8Array(TEXT.length * 2);
+  [...TEXT].forEach((c, i) => { utf16[i * 2] = c.charCodeAt(0); });
+  const variants = {
+    'upper case': TEXT.toUpperCase(),
+    'lower case': TEXT.toLowerCase(),
+    'double spaces': TEXT.replace(/ /g, '  '),
+    'no spaces': TEXT.replace(/ /g, ''),
+    'windows lines': TEXT.replace(/\n/g, '\r\n'),
+    'a space at the end': `${TEXT} `,
+    'text before it': `Welcome!\n\n${TEXT}`,
+    'only the sentence': 'Please sign: open my private OYS history',
+    'zero-width characters': TEXT.split('').join('\u200b'),
+    'direction marks': TEXT.replace('private', 'pri\u202evate'),
+    'Cyrillic letters': TEXT.replace(/o/g, 'о').replace(/e/g, 'е').replace(/p/g, 'р').replace(/a/g, 'а'),
+    'Greek letters': TEXT.replace(/o/g, 'ο').replace(/v/g, 'ν'),
+    'full width': [...TEXT].map((c) => (c > ' ' && c < '\x7f' ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c)).join(''),
+    'mathematical letters': [...TEXT].map((c) => (/[a-z]/.test(c) ? String.fromCodePoint(0x1d41a + c.charCodeAt(0) - 97) : c)).join(''),
+    'accents': TEXT.replace(/o/g, 'ó').replace(/y/g, 'ÿ'),
+    'hex as text': hex,
+    'hex without 0x': hex.slice(2),
+    'hex in upper case with 0X': `0X${hex.slice(2).toUpperCase()}`,
+    'hex with spaces': hex.slice(2).match(/../g).join(' '),
+    'base64': Buffer.from(b).toString('base64'),
+    'base64url': Buffer.from(b).toString('base64url'),
+    'base64 of hex': Buffer.from(hex).toString('base64'),
+    'percent encoding': encodeURIComponent(TEXT),
+    'JSON escapes': [...TEXT].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''),
+    'HTML entities': [...TEXT].map((c) => `&#${c.charCodeAt(0)};`).join(''),
+    'another account number': TEXT.replace('oysbioprivatekey1', 'oysbioprivatekey01'),
+    'the mainnet': C.historyKeyText(alice.address, 69797),
+    'address in lower case': TEXT.replace(alice.address, alice.address.toLowerCase()),
+  };
+  for (const [name, v] of Object.entries(variants)) {
+    for (const o of [EVIL, PRIVATE_ORIGIN]) assert.ok((historyTextRequest(stringToHex(v), o) || {}).refuse, `${name} from ${o}`);
+  }
+  assert.ok(historyTextRequest(bytesToHex(utf16), EVIL).refuse, 'UTF-16');
+  assert.ok(historyTextRequest(bytesToHex(Uint8Array.of(0xef, 0xbb, 0xbf, ...b)), PRIVATE_ORIGIN).refuse, 'byte order mark');
+  // other messages are not touched
+  for (const ok of ['hello', 'app.oys.bio wants you to sign in with your Ethereum account:', 'Sign in to my private area', '', V.sendOne.hash]) assert.equal(historyTextRequest(stringToHex(ok), EVIL), null, ok);
+  assert.equal(readsAsHistoryText('x'.repeat(200000)), false);
+});
+
+const typedOf = (order, more = {}) => JSON.parse(JSON.stringify({ ...C.typedData(order, 69798), ...more }));
+
+test('typed data of the private book: shown word for word, or refused', async () => {
+  for (const o of [EVIL, PRIVATE_ORIGIN]) {
+    const one = privateTyped(typedOf(V.sendOne.order), o);
+    assert.equal(one.kind, 'one');
+    assert.equal(one.action, `Send 12.5 OYS privately to ${bob.address}`);
+    assert.equal(one.total, V.sendOne.order.amount);
+    const { types: { EIP712Domain, ...types }, ...rest } = one.typed;
+    assert.equal(await alice.signTypedData({ ...rest, types }), V.sendOne.signature);
+    const out = privateTyped(typedOf(V.withdraw.order), o);
+    assert.deepEqual([out.kind, out.fee], ['withdraw', '1000000000000000']);
+    const many = privateTyped(typedOf(V.sendMany.order, { recipients: V.sendMany.order.recipients }), o);
+    assert.equal(many.recipients.length, 2);
+    assert.equal(many.total, oys('3.75'));
+  }
+  // the list is only its hash: the app may ask (the screen warns), others may not
+  const hidden = privateTyped(typedOf(V.sendMany.order), PRIVATE_ORIGIN);
+  assert.deepEqual([hidden.recipients, hidden.count, hidden.total], [null, 2, oys('3.75')]);
+  assert.match(privateTyped(typedOf(V.sendMany.order), EVIL).refuse, /hides its recipients/);
+  // a list that is not the signed one
+  for (const list of [[[bob.address, oys('1.5')], [bob.address, oys('2.25')]], [...V.sendMany.order.recipients].reverse(), V.sendMany.order.recipients.slice(0, 1), [], [null]]) assert.ok(privateTyped(typedOf(V.sendMany.order, { recipients: list }), PRIVATE_ORIGIN).refuse);
+  // sentences or fields that do not fit, and lookalike domains
+  const t = typedOf(V.sendOne.order);
+  const bad = [
+    { ...t, message: { ...t.message, action: `Send 0.01 OYS privately to ${bob.address}` } },
+    { ...t, message: { ...t.message, amount: oys('99') } },
+    { ...t, types: { ...t.types, PrivateSend: t.types.PrivateSend.filter((f) => f.name !== 'action') } },
+    { ...t, primaryType: 'PrivateSendAll' },
+    { ...t, domain: { ...t.domain, version: '2' } },
+    { ...t, domain: { ...t.domain, chainId: 69797 } },
+    { ...t, domain: { ...t.domain, verifyingContract: `0x${'12'.repeat(20)}` } },
+    { ...t, domain: { ...t.domain, name: 'Something else' } },
+    { ...t, domain: { ...t.domain, verifyingContract: C.VAULT.toUpperCase().replace('0X', '0x') }, message: { ...t.message, nonce: 'x' } },
+  ];
+  const manyBad = typedOf(V.sendMany.order);
+  bad.push({ ...manyBad, message: { ...manyBad.message, total: oys('0.01') } }, { ...manyBad, message: { ...manyBad.message, recipients: '1' } });
+  for (const x of bad) assert.ok(privateTyped(x, PRIVATE_ORIGIN).refuse, JSON.stringify(x).slice(0, 80));
+});
+
+test('typed data: an order that a site could keep for a later day is refused', () => {
+  const at = 1797000000;
+  const order = (valid) => C.sendOrder({ from: alice.address, to: bob.address, amount: oys('1'), nonce: 3, now: at, valid });
+  const list = [[bob.address, oys('1')], [`0x${'12'.repeat(20)}`, oys('1')]];
+  for (const o of [EVIL, PRIVATE_ORIGIN]) {
+    assert.equal(privateTyped(typedOf(order(600)), o, at).kind, 'one');
+    assert.equal(privateTyped(typedOf(order(900)), o, at).kind, 'one');
+    for (const days of [1, 30, 3650]) {
+      assert.match(privateTyped(typedOf(order(days * 86400)), o, at).refuse, /longer than 15 minutes/);
+      assert.match(privateTyped(typedOf(C.withdrawOrder({ from: alice.address, to: bob.address, amount: oys('1'), fee: C.LIMITS.withdrawFee, nonce: 3, now: at, valid: days * 86400 })), o, at).refuse, /longer than 15 minutes/);
+      assert.match(privateTyped(typedOf(C.sendManyOrder({ from: alice.address, recipients: list, nonce: 3, now: at, valid: days * 86400 })), o, at).refuse, /longer than 15 minutes/);
+    }
+  }
+});
+
+test('typed data: registering a history key is for the app only; the history text inside typed data is refused', () => {
+  assert.match(privateTyped(typedOf(V.register.order), EVIL).refuse, /Only https:\/\/app\.oys\.bio may register/);
+  const k = privateTyped(typedOf(V.register.order), PRIVATE_ORIGIN);
+  assert.deepEqual([k.kind, k.number, k.key], ['key', 1, V.historyKey.publicKey]);
+  const note = (message, more = {}) => ({ domain: { name: 'Note', chainId: 69798 }, types: { EIP712Domain: [], Note: [{ name: 'text', type: 'string' }] }, primaryType: 'Note', message, ...more });
+  for (const m of [{ text: TEXT }, { text: TEXT.toUpperCase() }, { text: stringToHex(TEXT) }, { a: 'Open my private ', b: 'OYS history' }, { deep: [{ x: { y: 'open  my PRIVATE oys-history' } }] }, { 'Open my private OYS history': 'x' }]) {
+    assert.ok(privateTyped(note(m), EVIL).refuse, JSON.stringify(m).slice(0, 60));
+    assert.ok(privateTyped(note(m), PRIVATE_ORIGIN).refuse, JSON.stringify(m).slice(0, 60));
+  }
+  // what other apps sign is left alone
+  assert.equal(privateTyped(note({ text: 'hello' }), EVIL), null);
+  assert.equal(privateTyped(note({ text: 'hello' }, { primaryType: 'PrivateSend', types: { PrivateSend: [{ name: 'text', type: 'string' }] } }), EVIL), null);
+});
+
+test('a private send asked by a page: exact amounts in wei, real addresses, no double ones', () => {
+  assert.deepEqual(pagePrivateSend({ to: bob.address, amount: oys('1') }), { from: null, recipients: [[bob.address, oys('1')]] });
+  assert.equal(pagePrivateSend({ from: alice.address, recipients: [[bob.address, oys('1')], [carol, oys('2')]] }).recipients.length, 2);
+  const typo = bob.address.replace('D8Cf', 'd8Cf');
+  for (const p of [undefined, null, 'box', [], {}, { to: bob.address }, { to: bob.address, amount: 1 }, { to: bob.address, amount: '1.5' }, { to: bob.address, amount: '0x10' }, { to: bob.address, amount: '10' }, { to: typo, amount: oys('1') }, { to: C.VAULT, amount: oys('1') },
+    { to: bob.address, amount: oys('1'), recipients: [[carol, oys('1')]] }, { recipients: [] }, { recipients: [[bob.address, oys('1')], [bob.address.toLowerCase(), oys('1')]] }, { recipients: Array(201).fill([bob.address, oys('1')]) }, { from: 'me', to: bob.address, amount: oys('1') }, { from: alice.address, to: alice.address, amount: oys('1') }]) assert.throws(() => pagePrivateSend(p), Error, JSON.stringify(p)?.slice(0, 70));
+  assert.throws(() => checkRecipients([[bob.address, oys('1')], ['0x12', oys('1')]], alice.address), /^Error: Recipient 2: An address is 0x/);
+});
+
+test('the sources write nothing private: no console, no local storage in the private files; the signature is not returned', () => {
+  for (const f of ['private-tx.js', 'private-guard.js', 'private-tx-core.js']) {
+    const s = fs.readFileSync(path.join(HERE, '..', 'src', 'core', f), 'utf8').replace(/\/\/.*$/gm, '');
+    assert.equal(/console\.|localStorage|chrome\.|setBadge/.test(s), false, f);
+  }
+  const bg = fs.readFileSync(path.join(HERE, '..', 'src', 'background.js'), 'utf8');
+  assert.equal(/console\./.test(bg), false);
+  assert.equal(/L\.set\([^;]*(PRIVATE_STORE|privateWaiting)/.test(bg), false);
+  assert.ok(hexToBytes('0x00'));
+});

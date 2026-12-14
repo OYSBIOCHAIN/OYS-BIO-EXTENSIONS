@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
 const approveMode = new URLSearchParams(location.search).has('approve');
@@ -76,6 +77,8 @@ const PATHS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   hash: 'M5 9h14M5 15h14M10.5 4 8.5 20M15.5 4l-2 16',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
+  veil: 'M4 4l16 16M10.7 5.1A9 9 0 0 1 12 5c4.8 0 8.2 3.6 9.5 7a13 13 0 0 1-2.7 4.1M6.4 6.5A13 13 0 0 0 2.5 12c1.3 3.4 4.7 7 9.5 7 1.8 0 3.4-.5 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  alert: 'M12 8v5M12 16.5h.01M12 3.5 2.5 20h19z',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 function qrSvg(text) {
@@ -408,11 +411,12 @@ const screens = {
         <button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>
         ${st.network.testnet ? '<div><span class="tag band">Testnet coins have no value</span></div>' : ''}
       </div></div>
-      <div class="actions">
+      <div class="actions${st.network.key === 'testnet' ? ' five' : ''}">
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
         <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
-        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>
+        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>${st.network.key === 'testnet' ? `
+        <button class="action" data-act="go" data-view="private" type="button"><span class="fi">${ic('veil')}</span>Private</button>` : ''}
       </div>
       ${noteHtml()}
       <div class="tabs" role="tablist">
@@ -801,6 +805,179 @@ const screens = {
     </form>`;
   },
 
+  // ---- Private transactions (0.8.0, Testnet): the private balance, sending it to one wallet or many, adding,
+  // withdrawing and the history. Everything read here stays in this window's memory and goes when the wallet locks. ----
+  private: () => {
+    const a = st.accounts[st.selected];
+    const gate = privateGate();
+    if (gate) return gate;
+    const d = priv.data;
+    const sym = esc(st.network.symbol);
+    const w = d.waitingOrder;
+    const off = d.state !== 'open';
+    const stop = off || (w && !w.expired);
+    const out = d.open.reduce((t, o) => t + BigInt(o.left), 0n);
+    return `${top(true)}<div class="pad ppad">
+      ${head('Private', `${esc(a.name)} · off the chain`)}
+      <section class="card pcard">
+        <button class="prefresh" data-act="prefresh" type="button" aria-label="Read the private balance again" title="Read again">${ic('refresh')}</button>
+        <div class="pbal"><span id="pbal" title="${esc(formatAmount(d.balance))} ${sym}">${esc(units(d.balance, 18, 4))}</span><small>${sym}</small></div>
+        ${d.listProblem ? `<p class="small pline bad">${ic('alert')}${esc(d.listProblem)}</p>` : d.listed ? `<p class="small pline">${ic('check')}Validators signed ${esc(units(d.listed.amount, 18, 4))} ${sym}, ${esc(ago(d.listed.at * 1000))}</p>` : '<p class="small pline">New balances are in the validators\' signed list within 10 minutes.</p>'}
+        ${out > 0n ? `<p class="small pline">${ic('clock')}On its way out: ${esc(units(out, 18, 4))} ${sym}</p>` : ''}
+      </section>
+      <div class="actions three">
+        <button class="action" data-act="go" data-view="privateSend" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
+        <button class="action" data-act="go" data-view="privateAdd" type="button"${off ? ' disabled' : ''}><span class="fi">${ic('plus')}</span>Add</button>
+        <button class="action" data-act="go" data-view="privateWithdraw" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('receive')}</span>Withdraw</button>
+      </div>
+      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Fewer than two validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : ''}
+      ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Its time is over: check once more, then look at the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
+      ${noteHtml()}
+      <section class="card list phist" id="phist">${privateHistoryHtml()}</section>
+      <p class="small muted pfine">${PRIVACY}</p>
+    </div>`;
+  },
+
+  privateSend: () => {
+    const gate = privateGate();
+    if (gate) return gate;
+    const f = view.form || (view.form = { mode: 'one', to: '', amount: '', rows: [{ to: '', amount: '' }, { to: '', amount: '' }], list: '', same: '' });
+    const tabBtn = (m, t) => `<button type="button" role="tab" data-act="pmode" data-mode="${m}" aria-selected="${f.mode === m}">${t}</button>`;
+    const body = f.mode === 'one' ? `<div class="card field-group">
+        <div><label for="to">To (0x address)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" value="${esc(f.to)}"></div>
+        <div><label for="am">Amount in ${esc(st.network.symbol)}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" value="${esc(f.amount)}"><button class="chip" data-act="pmax" type="button">Max</button></div></div>
+      </div>`
+      : f.mode === 'rows' ? `<div class="card prows">
+        <div class="prow phead"><span>Address</span><span>Amount</span><span></span></div>
+        <div class="prow-list" id="prow-list">${f.rows.map((r, i) => `<div class="prow"><input name="to" class="mono" autocomplete="off" spellcheck="false" aria-label="Address ${i + 1}" placeholder="0x…" value="${esc(r.to)}"><input name="amount" inputmode="decimal" autocomplete="off" aria-label="Amount ${i + 1}" placeholder="0.0" value="${esc(r.amount)}"><button class="px" data-act="prow-del" data-index="${i}" type="button" aria-label="Remove row ${i + 1}"${f.rows.length < 2 ? ' disabled' : ''}>${ic('close')}</button></div>`).join('')}</div>
+        <button class="link padd" data-act="prow-add" type="button">+ Add a wallet</button>
+      </div>`
+        : `<div class="card field-group">
+        <div><label for="pl">One line for each wallet: address, amount</label><textarea id="pl" name="list" class="mono plist-in" autocomplete="off" spellcheck="false" placeholder="0x1563…5508, 12.5&#10;0x5CbD…07FB, 3">${esc(f.list)}</textarea></div>
+        <div class="psame"><label for="ps">Amount for lines with only an address</label><input id="ps" name="same" inputmode="decimal" autocomplete="off" placeholder="optional" value="${esc(f.same)}"></div>
+      </div>`;
+    return `${top(true)}<form class="pad" data-form="psend">
+      ${head('Send privately', `Available: ${esc(units(priv.data.balance, 18, 6))} ${esc(st.network.symbol)}`, 'private')}
+      <div class="tabs ptabs" role="tablist" aria-label="Recipients">${tabBtn('one', 'One wallet')}${tabBtn('rows', 'Several')}${tabBtn('list', 'Paste a list')}</div>
+      ${body}
+      <div id="psum">${privateSumHtml()}</div>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="private" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>Review</button></div>
+    </form>`;
+  },
+
+  // what is signed, in words: every recipient with its whole address, every amount without rounding
+  privateReview: () => {
+    const p = view.plan;
+    const a = st.accounts[st.selected];
+    const sym = esc(st.network.symbol);
+    const out = p.kind === 'withdraw';
+    const n = p.recipients.length;
+    return `${top(true)}<div class="pad">
+      <div class="on-band head"><button class="pill back" data-act="pback" type="button" aria-label="Back">${ic('back')}</button><div><h1>${out ? 'Withdraw' : 'Send privately'}</h1><p class="muted">From ${esc(a.name)} · ${esc(short(p.from))}</p></div></div>
+      <section class="card prev${note ? ' brief' : ''}">
+        <div class="pbal">${esc(formatAmount(p.total))}<small>${sym}</small></div>
+        <p class="small muted center">${out ? 'out of the private balance, to' : n === 1 ? 'to one wallet' : `in total, to ${n} wallets`}</p>
+        ${recipientsHtml(p.recipients, n === 1)}
+      </section>
+      <dl class="card kv pkv">
+        <dt>${out ? 'Fee' : 'Network fee'}</dt><dd>${out ? `${esc(formatAmount(p.fee))} ${sym}` : 'None'}</dd>
+        <dt>Left after</dt><dd>${esc(formatAmount(p.after))} ${sym}</dd>
+      </dl>
+      ${n > 2 ? '' : `<p class="small muted pfine">${out ? 'The payment out of the vault is a visible transaction on the Testnet. It normally arrives in a minute or two; a large one can come in parts.' : PRIVACY}</p>`}
+      <div class="note warn">${out ? 'Once two validators have signed it, it cannot be undone.' : n > 2 ? 'This cannot be undone.' : 'This cannot be undone. Nobody can bring a sent amount back.'}</div>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="pback" type="button"${busy ? ' disabled' : ''}>Back</button><button class="btn" data-act="psign" type="button"${busy ? ' disabled' : ''}>${busy ? 'Waiting for 2 validators…' : out ? 'Sign and withdraw' : 'Sign and send'}</button></div>
+    </div>`;
+  },
+
+  // the outcome: "sent" only with a receipt that two validators signed
+  privateDone: () => {
+    const d = view.done;
+    const out = /^Withdraw /.test(d.action || '');
+    const good = d.state === 'final';
+    const bad = d.state === 'unconfirmed';
+    return `${top(false)}<div class="pad pdone">
+      <div class="pmark ${good ? 'good' : bad ? 'bad' : ''}">${ic(good ? 'check' : bad ? 'alert' : 'clock')}</div>
+      <h1>${good ? (out ? 'Withdrawal accepted' : 'Sent privately') : bad ? 'Not confirmed' : 'Not confirmed yet'}</h1>
+      <p class="center pact">${actionHtml(d.action)}</p>
+      <dl class="card kv pkv">
+        <dt>Validators</dt><dd>${good ? `${esc(d.signers)} of 3 signed the receipt, checked by this wallet` : bad ? esc(d.problem || 'The receipt is not valid.') : 'Two of three must sign it; that is not done yet.'}</dd>
+        <dt>Order</dt><dd class="mono">${esc(String(d.order || '').slice(0, 18))}…</dd>
+      </dl>
+      ${good ? `<p class="small muted center">${out ? 'The coins normally arrive in a minute or two, as a visible transaction.' : PRIVACY}</p>`
+        : bad ? '<div class="note bad">The service answered "final", but that answer is not proven by two validators. Treat it as not sent, and do not sign it again. Check again in a moment, or look at the history later.</div>'
+          : '<div class="note warn">The order was handed over. Do not sign it again: if it is taken in, it is paid once. Check again in a moment.</div>'}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${good ? '' : `<button class="btn" data-act="pagain" type="button"${busy ? ' disabled' : ''}>${busy ? 'Asking…' : 'Check again'}</button>`}<button class="btn${good ? '' : ' ghost'}" data-act="pdone" type="button">${approveMode ? 'Close' : 'Done'}</button></div>
+    </div>`;
+  },
+
+  privateEntry: () => {
+    const e = view.entry;
+    const t = entryText(e);
+    const sym = esc(st.network.symbol);
+    const list = e.recipients && e.recipients.length ? e.recipients : null;
+    const other = e.kind === 'received' ? e.from : e.to;
+    return `${top(true)}<div class="pad">
+      ${head(t.title, e.at ? esc(new Date(e.at * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : 'No date', 'private')}
+      <section class="card prev">
+        <div class="pbal">${e.amount ? t.sign + esc(formatAmount(e.amount)) : '?'}<small>${sym}</small></div>
+        ${list ? recipientsHtml(list.map(([x, v]) => [x, v]), list.length === 1) : other ? `<p class="small muted center">${e.kind === 'received' ? 'from' : 'to'}</p><p class="mono pone">${esc(other)}</p>` : ''}
+      </section>
+      <dl class="card kv pkv">
+        <dt>Receipt</dt><dd>${e.verified ? `signed by ${esc(e.signers)} of 3 validators` : `<span class="bad">${esc(e.problem)}</span>`}</dd>
+        ${e.fee ? `<dt>Fee</dt><dd>${esc(formatAmount(e.fee))} ${sym}</dd>` : ''}
+        ${e.order ? `<dt>Order</dt><dd class="mono">${esc(e.order.slice(0, 18))}…</dd>` : ''}
+        ${e.tx ? `<dt>On the chain</dt><dd><a class="mono" href="${esc(st.network.explorer)}/tx/${esc(e.tx)}" target="_blank" rel="noreferrer">${esc(short(e.tx))}</a></dd>` : ''}
+      </dl>
+      <p class="small muted pfine">${e.tx ? 'This step is a visible transaction on the Testnet.' : 'Only the sender and the receiver can read this entry.'}</p>
+      ${noteHtml()}
+      <div class="spacer"></div><button class="btn ghost" data-act="go" data-view="private" type="button">Back</button>
+    </div>`;
+  },
+
+  privateAdd: () => {
+    const gate = privateGate();
+    if (gate) return gate;
+    const q = view.quote;
+    const sym = esc(st.network.symbol);
+    return `${top(true)}<form class="pad" data-form="padd">
+      ${head('Add to private balance', 'From this account on the Testnet', 'private')}
+      <div class="card field-group">
+        <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="pmax" type="button">Max</button></div>
+        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p></div>
+      </div>
+      ${q ? `<dl class="card kv"><dt>Goes to</dt><dd>the private vault <span class="mono">${esc(short(PRIVATE_VAULT))}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${sym}</dd><dt>Counts after</dt><dd>20 blocks, about a minute</dd></dl>${q.enough ? '' : `<div class="note bad">Not enough ${sym} for the amount plus the fee.</div>`}` : ''}
+      <p class="small muted pfine">Adding is an ordinary transaction: the amount and this address are visible on the chain. What you send from the private balance afterwards is not.</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="private" type="button">Cancel</button><button class="btn" type="submit"${busy || (q && !q.enough) ? ' disabled' : ''}>${q ? 'Add now' : 'Review'}</button></div>
+    </form>`;
+  },
+
+  privateWithdraw: () => {
+    const gate = privateGate();
+    if (gate) return gate;
+    const f = view.form || (view.form = { kind: 'withdraw', to: st.accounts[st.selected].address, amount: '' });
+    const sym = esc(st.network.symbol);
+    return `${top(true)}<form class="pad" data-form="pwithdraw">
+      ${head('Withdraw', `Available: ${esc(units(priv.data.balance, 18, 6))} ${sym}`, 'private')}
+      <div class="card field-group">
+        <div><label for="to">To (0x address; this wallet is filled in)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" required value="${esc(f.to)}"></div>
+        <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(f.amount)}"><button class="chip" data-act="pmax" type="button">Max</button></div></div>
+        <p class="small muted">Fee: ${esc(formatAmount(PRIVATE_LIMITS.withdrawFee))} ${sym}, on top of the amount.</p>
+      </div>
+      <p class="small muted pfine">The coins leave the vault in a visible transaction to that address. A withdrawal to an exchange may not be credited: withdraw to a wallet of your own first.</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="private" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>Review</button></div>
+    </form>`;
+  },
+
   settings: () => `${top(true)}<div class="pad">
     ${head('Settings')}
     <div class="card field-group">
@@ -812,6 +989,7 @@ const screens = {
       <p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p>
     </div>
     <button class="card nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
+    <button class="card nav-row" data-act="go" data-view="private" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">Testnet: send to one wallet or many, off the chain</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
     <button class="card nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Add an account or import a private key</span></span>${ic('next')}</button>
@@ -841,7 +1019,7 @@ const screens = {
     const more = st.pending.length > 1 ? `<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
     // a transaction or token request belongs to the network the site asked on (OYS-217): it is shown with that
     // network, and if the wallet has moved to another one since, it can only be rejected
-    const bound = p.kind === 'tx' || p.kind === 'watch';
+    const bound = p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private';
     const rn = (bound && st.networks.find((x) => x.key === p.payload.network)) || st.network;
     const moved = bound && p.payload.network !== st.network.key;
     const movedNote = moved ? `<div class="note bad" id="moved">The wallet is now on ${esc(st.network.name)}, but this request was made on ${esc(rn.name)}. It cannot be confirmed here: reject it and ask again from the site.</div>` : '';
@@ -866,6 +1044,30 @@ const screens = {
       title = 'Switch network?';
       body = `<dl class="card kv"><dt>From</dt><dd>${esc(st.network.name)}</dd><dt>To</dt><dd>${esc(to.name)}</dd>${to.id ? `<dt>Chain ID</dt><dd>${esc(to.id)}</dd>` : ''}${to.symbol ? `<dt>Coin</dt><dd>${esc(to.symbol)}</dd>` : ''}</dl><p class="muted small">This site is not connected: it does not see your address, and switching shares nothing with it.</p>`;
       yes = 'Switch network';
+    } else if (p.kind === 'private') {
+      // the wallet signs and sends this itself; the site gets neither the balance nor the reason of a refusal
+      const list = p.payload.recipients;
+      const total = list.reduce((t, [, v]) => t + BigInt(v), 0n);
+      const sym = esc(rn.symbol);
+      title = 'Send this privately?';
+      body = `<section class="card prev"><div class="pbal">${esc(formatAmount(total))}<small>${sym}</small></div><p class="small muted center">${list.length === 1 ? 'to one wallet' : `in total, to ${list.length} wallets`}, no network fee</p>${recipientsHtml(list, list.length === 1)}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Left after</dt><dd id="pafter">…</dd></dl><div class="note warn">This cannot be undone. Not on the chain, but this site knows the recipients and the amounts.</div>`;
+      yes = busy ? 'Waiting for 2 validators…' : 'Sign and send';
+    } else if (p.kind === 'sign' && p.payload.history) {
+      title = 'Open your private history on this site?';
+      body = `<div class="card"><p>This page gets the key that reads the private balance and every private transaction of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">It cannot spend anything with it. OysBio Wallet shows the same history itself: open Private in the wallet.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      yes = 'Open the history';
+    } else if (p.kind === 'typed' && p.payload.priv) {
+      const v = p.payload.priv;
+      const sym = esc(st.network.symbol);
+      if (v.kind === 'key') {
+        title = 'Register the key of your private history?';
+        body = `<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
+      } else {
+        const n = v.recipients ? v.recipients.length : v.count;
+        title = v.kind === 'withdraw' ? 'Sign this private withdrawal?' : 'Sign this private send?';
+        body = `<section class="card prev"><div class="pbal">${esc(formatAmount(v.total))}<small>${sym}</small></div><p class="small muted center">${v.kind === 'withdraw' ? 'out of the private balance, to' : n === 1 ? 'to one wallet' : `in total, to ${esc(n)} wallets`}</p>${v.recipients ? recipientsHtml(v.recipients, n === 1) : ''}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Fee</dt><dd>${v.fee ? `${esc(formatAmount(v.fee))} ${sym}` : 'None'}</dd></dl>${v.recipients ? '' : '<div class="note bad">This site did not send the list of recipients, only its fingerprint: the wallet cannot show who is paid. Compare the list on the page before you sign.</div>'}<div class="note warn">With this signature the site can carry it out within 15 minutes. It cannot be undone.</div>`;
+      }
+      yes = 'Sign';
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
       const hash = p.payload.text == null && /^0x[0-9a-fA-F]{64}$/.test(p.payload.data);
@@ -883,7 +1085,7 @@ const screens = {
       const value = t.value ? units(BigInt(t.value).toString()) : '0';
       const hasData = (t.data || t.input || '0x') !== '0x';
       title = hasData ? 'Approve this contract call?' : 'Send this payment?';
-      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
+      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
       yes = 'Confirm';
     }
     return `${top(false)}<div class="pad">
@@ -894,6 +1096,135 @@ const screens = {
     </div>`;
   },
 };
+
+// ---- private transactions: what the screens share (0.8.0) ----
+const PRIVACY = 'The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards. OysBio\'s validators check it when it is sent.';
+// as many history rows as fit under the card without scrolling: one less for a withdrawal on its way, two for a notice
+const privateRows = () => {
+  const d = priv.data || {};
+  return Math.max(1, 4 - ((d.open || []).length ? 1 : 0) - (d.waitingOrder || (d.state && d.state !== 'open') || note ? 2 : 0));
+};
+let priv = { key: '', data: null, err: '', loading: false, hist: null, hloading: false, herr: '', page: 0 };
+const privReset = () => { priv = { key: '', data: null, err: '', loading: false, hist: null, hloading: false, herr: '', page: 0 }; };
+const privArgs = () => ({ network: 'testnet', from: st.accounts[st.selected].address });
+const actionHtml = (t, brief) => esc(String(t || '')).replace(/ OYS\b/g, ` ${esc(st.network.symbol)}`).replace(/0x[0-9a-fA-F]{40}/g, (a) => `<span class="mono paddr">${brief ? short(a) : a}</span>`);
+const isPrivate = (name) => /^private/.test(name || '');
+
+// the whole address and the exact amount of every recipient; a long list scrolls inside its card
+function recipientsHtml(list, single) {
+  if (single) return `<p class="mono pone">${esc(list[0][0])}</p>`;
+  return `<ol class="plist" tabindex="0" aria-label="${list.length} recipients">${list.map(([to, v], i) => `<li><span class="pn">${i + 1}</span><span class="grow"><b>${esc(formatAmount(v))} ${esc(st.network.symbol)}</b><span class="mono">${esc(to)}</span></span></li>`).join('')}</ol>`;
+}
+// everything that stands between the user and the private balance: another network, an account without a key, a
+// service that does not answer, the first use of an account
+function privateGate() {
+  const a = st.accounts[st.selected];
+  const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions', 'To one wallet or many, off the chain')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
+  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'Private transactions run on the Testnet for now.')}</div>`, `${backBtn()}<button class="btn" data-act="pswitch" type="button">Switch to the Testnet</button>`);
+  if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
+  const d = priv.data;
+  if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
+  if (d.keyless) return page(`<div class="card">${empty('key', esc(d.keyless))}</div>`, `${backBtn()}<button class="btn" data-act="go" data-view="accounts" type="button">Choose an account</button>`);
+  if (d.needKey) {
+    return `${top(true)}<div class="pad">
+      ${head('Private transactions', `${esc(a.name)} · OysBio Testnet`)}
+      <ul class="facts">
+        <li>${ic('veil')}<div><b>Off the chain</b><span>A private transfer is in no block and in no explorer.</span></div></li>
+        <li>${ic('key')}<div><b>For the sender and the receiver</b><span>Only the two of them can read it afterwards.</span></div></li>
+        <li>${ic('shield')}<div><b>Checked by the validators</b><span>They check it when it is sent, and two of three must sign it.</span></div></li>
+      </ul>
+      <p class="small muted pfine">Adding and withdrawing are visible transactions. The key that reads your history is made from this account, in this browser, and kept in memory only while the wallet is open.</p>
+      <p class="small muted pfine">What somebody sent you before this moment waits on the validators' servers, and until you open your balance their operators could read it.</p>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${backBtn()}<button class="btn" data-act="popen" type="button"${busy ? ' disabled' : ''}>${busy ? 'Opening…' : 'Open my balance'}</button></div>
+    </div>`;
+  }
+  return '';
+}
+function entryText(e) {
+  const n = e.recipients ? e.recipients.length : 0;
+  const who = e.recipients && n === 1 ? short(e.recipients[0][0]) : '';
+  if (e.kind === 'sent') return { icon: 'send', title: n > 1 ? `Sent to ${n} wallets` : 'Sent', sub: who ? `to ${who}` : '', sign: '-' };
+  if (e.kind === 'received') return { icon: 'receive', title: 'Received', sub: e.from ? `from ${short(e.from)}` : '', sign: '+', plus: true };
+  if (e.kind === 'added') return { icon: 'plus', title: 'Added', sub: 'from the chain', sign: '+', plus: true };
+  if (e.kind === 'withdrawal') return { icon: 'receive', title: 'Withdrawal', sub: who ? `to ${who}` : '', sign: '-' };
+  if (e.kind === 'paid') return { icon: 'check', title: 'Paid out', sub: e.to ? `to ${short(e.to)}` : '', sign: '' };
+  if (e.kind === 'opening') return { icon: 'coins', title: 'Carried over', sub: 'from before', sign: '+', plus: true };
+  return { icon: 'alert', title: 'Entry not readable', sub: '', sign: '' };
+}
+function privateHistoryHtml() {
+  const h = priv.hist;
+  const from = priv.page * privateRows();
+  const more = h && (h.items.length > from + privateRows() || h.next !== null);
+  const pager = h && (priv.page > 0 || more) ? `<span class="ppager"><button data-act="ppage" data-to="-1" type="button" aria-label="Newer"${priv.page > 0 ? '' : ' disabled'}>${ic('back')}</button><span>${priv.page + 1}</span><button data-act="ppage" data-to="1" type="button" aria-label="Older"${more ? '' : ' disabled'}>${ic('next')}</button></span>` : '';
+  const headRow = `<div class="phist-head"><h2>History</h2>${pager}</div>`;
+  if (priv.herr) return `${headRow}<p class="small muted center pnone">${esc(priv.herr)} <button class="link" data-act="phist" type="button">Try again</button></p>`;
+  if (!h) return `${headRow}<div class="skeleton"></div><div class="skeleton"></div>`;
+  if (!h.items.length) return `${headRow}<p class="small muted center pnone">Nothing yet. Add ${esc(st.network.symbol)} to your private balance, or let somebody send you some.</p>`;
+  return headRow + h.items.slice(from, from + privateRows()).map((e, i) => {
+    const t = entryText(e);
+    const when = e.at ? ago(e.at * 1000) : '';
+    return `<button class="item as-btn prow-h" data-act="pentry" data-index="${from + i}" type="button"><span class="fi${e.verified ? (t.plus ? ' in' : '') : ' failed'}">${ic(e.verified ? t.icon : 'alert')}</span><span class="grow"><span>${esc(t.title)}</span><span class="small muted">${e.verified ? esc([t.sub, when].filter(Boolean).join(' · ')) : 'Receipt not confirmed'}</span></span><span class="amount${t.plus ? ' plus' : ''}">${e.amount ? t.sign + esc(units(e.amount, 18, 4)) : '?'}</span></button>`;
+  }).join('');
+}
+const paintHistory = () => { const el = document.getElementById('phist'); if (el) el.innerHTML = privateHistoryHtml(); };
+function loadHistory(before) {
+  if (priv.hloading) return;
+  priv.hloading = true;
+  priv.herr = '';
+  const mine = priv;
+  call('privateHistory', { ...privArgs(), ...(before != null ? { before } : {}) }).then((h) => {
+    if (mine !== priv) return;
+    priv.hist = { items: [...(before != null && priv.hist ? priv.hist.items : []), ...h.items], next: h.next };
+  }).catch((e) => { if (mine === priv) priv.herr = e.message; }).finally(() => { if (mine === priv) { priv.hloading = false; paintHistory(); } });
+}
+// reads the private balance for the screen that needs it; the answer of another account or network is dropped
+function loadPrivate() {
+  const key = `${st.network.key}:${st.accounts[st.selected].address}`;
+  if (priv.key !== key) { privReset(); priv.key = key; }
+  if (st.network.key !== 'testnet' || priv.loading || priv.err) return;
+  if (!priv.data) {
+    priv.loading = true;
+    const mine = priv;
+    call('privateState', privArgs()).then((d) => { if (mine === priv) priv.data = d; }).catch((e) => { if (mine === priv) priv.err = e.message; }).finally(() => {
+      if (mine !== priv) return;
+      priv.loading = false;
+      if (isPrivate(view.name) && !busy) render();
+    });
+  } else if (view.name === 'private' && !priv.data.needKey && !priv.data.keyless && !priv.hist && !priv.herr) loadHistory();
+}
+// the send form as it stands: what is typed, read into view.form
+function privateKeep(f) {
+  if (!f || !view.form) return;
+  const d = new FormData(f);
+  const v = (k) => String(d.get(k) ?? '');
+  if (view.form.mode === 'rows') view.form.rows = d.getAll('to').map((to, i) => ({ to: String(to), amount: String(d.getAll('amount')[i] ?? '') }));
+  else if (view.form.mode === 'list') { view.form.list = v('list'); view.form.same = v('same'); } else { view.form.to = v('to'); view.form.amount = v('amount'); }
+}
+// the recipients of the form: every line with its problem, the good ones counted and added up
+function privateLines() {
+  const f = view.form;
+  const self = st.accounts[st.selected].address;
+  if (f.mode === 'one') {
+    const amount = parseAmount(f.amount);
+    const problem = recipientProblem(f.to, { self }) || amountProblem(amount);
+    return { lines: f.to.trim() || f.amount.trim() ? [{ row: 1, address: f.to.trim(), amount, problem }] : [], good: problem ? 0 : 1, total: problem ? 0n : amount, tooMany: false };
+  }
+  // a row is a line of the list; a comma in an amount is refused as it is there
+  const text = f.mode === 'list' ? f.list : f.rows.map((r) => (r.to.trim() || r.amount.trim() ? `${r.to.trim() || '-'} ${r.amount.trim()}` : '')).join('\n');
+  return parseRecipients(text, { self, ...(f.mode === 'list' && f.same.trim() ? { same: f.same } : {}) });
+}
+function privateSumHtml() {
+  const r = privateLines();
+  if (!r.lines.length) return `<p class="small muted psum-none">${view.form.mode === 'one' ? 'One signature, no network fee.' : `Up to ${PRIVATE_LIMITS.maxRecipients} wallets with one signature, no network fee. All are paid, or none. Each one sees only its own amount.`}</p>`;
+  const bad = r.lines.filter((l) => l.problem);
+  const over = priv.data && r.total > BigInt(priv.data.balance);
+  const sym = esc(st.network.symbol);
+  if (view.form.mode === 'one' && bad.length) return '';
+  return `<div class="psum${bad.length || r.tooMany || over ? ' off' : ''}"><span><b>${r.good}</b> ${r.good === 1 ? 'wallet' : 'wallets'}</span><span><b>${esc(formatAmount(r.total))}</b> ${sym}</span></div>
+    ${r.tooMany ? `<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? `<p class="small bad psum-bad">${bad.slice(0, 2).map((l) => `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`).join('<br>')}${bad.length > 2 ? `<br>and ${bad.length - 2} more` : ''}</p>` : over ? `<p class="small bad psum-bad">More than your private balance.</p>` : ''}`;
+}
 
 // Permit (EIP-2612), Permit2 and Seaport messages in words: who may take which token, how much, until when
 function permitHtml(t) {
@@ -975,13 +1306,19 @@ async function render() {
   let name = view.name;
   if (!st.hasWallet) name = ['create', 'restore', 'import', 'startKey', 'startJson', 'backup'].includes(name) ? name : 'welcome';
   else if (name === 'backup' && view.mnemonic) name = 'backup';
-  else if (!st.unlocked) name = name === 'reset' ? 'reset' : 'unlock';
+  else if (!st.unlocked) {
+    privReset();
+    if (isPrivate(view.name)) view = { name: 'home' };
+    name = name === 'reset' ? 'reset' : 'unlock';
+  }
+  else if (name === 'privateDone' && view.done) name = 'privateDone';
   else if (st.pending.length) name = 'approve';
   else if (approveMode && !st.pending.length) {
     if ((await call('closing')).stay) return render();
     return window.close();
   }
-  else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name)) name = 'home';
+  else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone') name = 'home';
+  if (isPrivate(name) && name !== 'privateDone') loadPrivate();
   app.dataset.screen = name;
   app.innerHTML = screens[name]();
   // the network picker stays open across a redraw of the screen under it (only where the header has the network)
@@ -1036,6 +1373,12 @@ async function render() {
   if (name === 'settings') tick();
   if (name === 'accounts') { const on = app.querySelector('.tag.lime'); if (on) on.closest('.item').scrollIntoView({ block: 'nearest' }); }
   if (name === 'nft' && view.nft) loadMedia([view.nft]);
+  if (name === 'approve' && st.pending[0].kind === 'private') {
+    call('preview', { id: st.pending[0].id }).then((r) => {
+      const el = document.getElementById('pafter');
+      if (el) el.textContent = r.review ? `${formatAmount(r.review.after)} ${st.network.symbol}` : r.reviewError || '—';
+    }).catch(() => {});
+  }
   if (name === 'approve' && st.pending[0].kind === 'tx') {
     call('preview', { id: st.pending[0].id }).then((r) => {
       const el = document.getElementById('fee');
@@ -1139,7 +1482,7 @@ app.addEventListener('click', async (e) => {
       if (key !== st.network.key) {
         await call('setNetwork', { key });
         pf = null; feed = null;
-        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name === 'quantumSend' ? 'quantum' : view.name };
+        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name === 'quantumSend' ? 'quantum' : isPrivate(view.name) ? 'private' : view.name };
       }
       return render();
     }
@@ -1216,6 +1559,91 @@ app.addEventListener('click', async (e) => {
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
       return render();
     }
+    // ---- private transactions (0.8.0) ----
+    if (act === 'pswitch') { await call('setNetwork', { key: 'testnet' }); pf = null; feed = null; return go('private'); }
+    if (act === 'prefresh') { privReset(); return go(view.name === 'private' || !isPrivate(view.name) ? 'private' : view.name); }
+    if (act === 'phist') { priv.herr = ''; loadHistory(); return paintHistory(); }
+    if (act === 'ppage') {
+      const to = priv.page + Number(b.dataset.to);
+      if (to < 0 || !priv.hist) return;
+      if (to * privateRows() < priv.hist.items.length) priv.page = to;
+      // the next page is read before it is needed
+      if ((to + 1) * privateRows() >= priv.hist.items.length && priv.hist.next !== null) loadHistory(priv.hist.next);
+      return paintHistory();
+    }
+    if (act === 'pentry') return go('privateEntry', { entry: priv.hist.items[Number(b.dataset.index)] });
+    if (act === 'popen') {
+      busy = true;
+      await render();
+      await call('privateOpen', privArgs());
+      busy = false;
+      privReset();
+      return go('private');
+    }
+    if (act === 'pmode') {
+      privateKeep(b.closest('form'));
+      const f = view.form;
+      const to = b.dataset.mode;
+      // what is typed goes along: rows into the list and back, one recipient into the first row
+      if (to !== f.mode) {
+        if (to === 'list' && f.mode === 'rows') f.list = f.rows.filter((r) => r.to.trim() || r.amount.trim()).map((r) => `${r.to.trim()}, ${r.amount.trim()}`).join('\n') || f.list;
+        if (to === 'rows' && f.mode === 'list' && f.list.trim()) f.rows = f.list.split(/\r?\n/).filter((x) => x.trim()).slice(0, PRIVATE_LIMITS.maxRecipients).map((x) => { const [to1 = '', ...rest] = x.trim().split(/[\s,;]+/); return { to: to1, amount: rest.join(' ') || f.same }; });
+        if (f.mode === 'one' && f.to.trim() && to === 'rows' && !f.rows.some((r) => r.to.trim())) f.rows[0] = { to: f.to, amount: f.amount };
+        if (f.mode === 'one' && f.to.trim() && to === 'list' && !f.list.trim()) f.list = `${f.to.trim()}, ${f.amount.trim()}`;
+        f.mode = to;
+      }
+      note = null;
+      return render();
+    }
+    if (act === 'prow-add' || act === 'prow-del') {
+      privateKeep(b.closest('form'));
+      if (act === 'prow-add') { if (view.form.rows.length < PRIVATE_LIMITS.maxRecipients) view.form.rows.push({ to: '', amount: '' }); } else view.form.rows.splice(Number(b.dataset.index), 1);
+      note = null;
+      await render();
+      const l = document.getElementById('prow-list');
+      if (l && act === 'prow-add') { l.scrollTop = l.scrollHeight; const last = l.querySelector('.prow:last-child input'); if (last) last.focus(); }
+      return;
+    }
+    if (act === 'pmax') {
+      const form = b.closest('form');
+      const input = document.getElementById('am');
+      const GWEI9 = 10n ** 9n;
+      if (view.name === 'privateAdd') {
+        const r = await call('spendable', { to: PRIVATE_VAULT });
+        const max = BigInt(r.balance) - BigInt(r.reserve);
+        if (max <= 0n) throw new Error(`Not enough ${st.network.symbol} to pay the network fee.`);
+        view = { ...view, amount: formatAmount((max / GWEI9) * GWEI9), quote: null, hint: `Max keeps ${feeText(plain(BigInt(r.reserve), 18))} ${st.network.symbol} for the fee` };
+        note = null;
+        return render();
+      }
+      const max = BigInt(priv.data.balance) - (view.name === 'privateWithdraw' ? PRIVATE_LIMITS.withdrawFee : 0n);
+      input.value = formatAmount(max > 0n ? (max / GWEI9) * GWEI9 : 0n);
+      privateKeep(form);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (act === 'pback') return go(view.plan.kind === 'withdraw' ? 'privateWithdraw' : 'privateSend', { form: view.form });
+    if (act === 'psign') {
+      const p = view.plan;
+      busy = true;
+      await render();
+      const args = { ...privArgs(), from: p.from, kind: p.kind, action: p.action };
+      const r = await call('privateSend', p.kind === 'withdraw' ? { ...args, to: p.recipients[0][0], amount: p.recipients[0][1] } : { ...args, recipients: p.recipients });
+      busy = false;
+      privReset();
+      return go('privateDone', { done: { state: r.state, action: r.action, signers: r.signers || 0, problem: r.problem || '', order: r.order } });
+    }
+    if (act === 'pagain') {
+      busy = true;
+      b.disabled = true;
+      b.textContent = 'Asking…';
+      let r;
+      try { r = await call('privateAgain', privArgs()); } finally { busy = false; }
+      privReset();
+      if (r.state === 'none') return go('private');
+      return go('privateDone', { done: { state: r.state, action: r.action, signers: r.signers || 0, problem: r.problem || '', order: r.order } });
+    }
+    if (act === 'pdone') return go(approveMode ? 'home' : 'private');
     // ---- the quantum vault (0.7.3) ----
     if (act === 'qswitch') { await call('setNetwork', { key: 'testnet' }); pf = null; feed = null; return go('quantum'); }
     if (act === 'qfund') return go('send', { asset: '', to: view.qinfo.address });
@@ -1254,6 +1682,8 @@ app.addEventListener('click', async (e) => {
       const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1' });
       busy = false;
       pf = null; feed = null;
+      // a private send that a site asked for: the user sees the outcome, the site hardly anything
+      if (r.done) { privReset(); return go('privateDone', { done: r.done }); }
       note = r.error ? { kind: 'bad', text: r.error } : null;
       return render();
     }
@@ -1283,6 +1713,13 @@ window.addEventListener('focus', () => holdConfirm(true));
 
 app.addEventListener('input', (e) => {
   if (netSheet && e.target && e.target.id === 'net-q') { netSheet.q = e.target.value; netSheet.menu = null; return paintNets(); }
+  if (note && /^private(Send|Withdraw|Add)$/.test(view.name)) { note = null; for (const n of app.querySelectorAll('.pad > .note[role]')) n.remove(); }
+  if (view.name === 'privateSend' && view.form) {
+    privateKeep(e.target.closest('form'));
+    const el = document.getElementById('psum');
+    if (el) el.innerHTML = privateSumHtml();
+    return;
+  }
   if (view.name !== 'bridge' || !e.target || e.target.id !== 'am') return;
   if (view.routes) { view.routes = null; const r = document.getElementById('br-routes'); if (r) r.innerHTML = ''; const g = document.getElementById('br-go'); if (g) g.textContent = 'Compare routes'; }
 });
@@ -1361,6 +1798,14 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   if (netSheet.menu) { netSheet.menu = null; paintNets(); } else closeNets();
 });
+
+// asks the background what would be signed: checked against the balance, the limits and the state of the service
+async function privateReview(f, args) {
+  const btn = f.querySelector('button[type="submit"]');
+  busy = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  try { return await call('privateReview', { ...privArgs(), ...args }); } finally { busy = false; }
+}
 
 app.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1524,6 +1969,49 @@ app.addEventListener('submit', async (e) => {
         note = { kind: 'ok', text: `${r.kind === 'swap' ? 'Swapped' : r.kind === 'wrap' ? 'Wrapped' : 'Unwrapped'} ${units(r.amountIn, r.fromDecimals)} ${r.fromSymbol} for ${r.kind === 'swap' ? 'about ' : ''}${units(r.amountOut, r.toDecimals)} ${r.toSymbol}. Transaction ${short(r.hash)}` };
         return render();
       }
+      case 'psend': {
+        privateKeep(f);
+        const r = privateLines();
+        const first = r.lines.find((l) => l.problem);
+        if (!r.lines.length) throw new Error('Enter a recipient and an amount.');
+        if (r.tooMany) throw new Error(`At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send.`);
+        if (first) throw new Error(view.form.mode === 'one' ? first.problem : `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${first.row}: ${first.problem}`);
+        const plan = await privateReview(f, { kind: 'send', recipients: r.lines.map((l) => [l.address, l.amount.toString()]) });
+        return go('privateReview', { plan, form: view.form });
+      }
+      case 'pwithdraw': {
+        view.form = { kind: 'withdraw', to: v.to, amount: v.amount };
+        const amount = parseAmount(v.amount);
+        const problem = recipientProblem(v.to) || amountProblem(amount);
+        if (problem) throw new Error(problem);
+        const plan = await privateReview(f, { kind: 'withdraw', to: v.to.trim(), amount: amount.toString() });
+        return go('privateReview', { plan, form: view.form });
+      }
+      case 'padd': {
+        const amount = parseAmount(v.amount);
+        const problem = amountProblem(amount);
+        const reviewed = view.quote && view.amount === v.amount;
+        view = { ...view, amount: v.amount, ...(reviewed ? {} : { quote: null }) };
+        if (problem) throw new Error(problem);
+        const args = { ...privArgs(), amount: amount.toString() };
+        const btn = f.querySelector('button[type="submit"]');
+        busy = true;
+        if (btn) { btn.disabled = true; btn.textContent = reviewed ? 'Sending…' : 'Checking…'; }
+        try {
+          if (!reviewed) view = { ...view, quote: await call('privateAddQuote', args) };
+          else {
+            const r = await call('privateAdd', args);
+            busy = false;
+            privReset();
+            pf = null; feed = null;
+            await go('private');
+            note = { kind: 'ok', text: `On its way: ${formatAmount(amount)} ${st.network.symbol}. It counts after 20 blocks, about a minute. Transaction ${short(r.hash)}` };
+            return render();
+          }
+        } finally { busy = false; }
+        note = null;
+        return render();
+      }
       case 'qsend': {
         // first Review (checks, fee; nothing signed), then "Sign and send" with the reviewed network
         const args = { to: v.to, amount: v.amount, token: v.asset || undefined, network: st.network.key };
@@ -1575,14 +2063,19 @@ app.addEventListener('submit', async (e) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'session' && changes.pending && !busy) render().catch(() => {});
+  if (area === 'session' && changes.vault && changes.vault.newValue === undefined) {
+    // the wallet was locked (its timer, or another window): what was read is dropped and the screen asks for the password
+    privReset();
+    pf = null; feed = null; note = null;
+    if (st && st.unlocked) { view = { name: 'home' }; render().catch(() => {}); }
+  } else if (area === 'session' && changes.pending && !busy) render().catch(() => {});
   // a site switched the network while a confirmation is open: draw it again, so it says so (OYS-217)
   else if (area === 'local' && changes.network && !busy && app.dataset.screen === 'approve') render().catch(() => {});
   // ... or anywhere else in the wallet (a connected site may switch it at any time): drop what was reviewed for the
   // old network and draw the screen again for the new one, so the network shown is always the one used (audit 3 Dec
   // 2026). The recipient and amount typed on Send stay; tokens picked for the old network do not.
   else if (area === 'local' && changes.network && !busy && view && app.dataset.screen !== 'approve') {
-    const was = view.quote || view.q;
+    const was = view.quote || view.q || (isPrivate(view.name) && view.plan);
     const form = document.querySelector('form[data-form="send"], form[data-form="swap"]');
     if (form) {
       const fd = new FormData(form);
@@ -1594,6 +2087,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (['nft', 'addToken'].includes(view.name)) view = { name: 'home' };
     // the vault belongs to a network: its screen is read again for the new one
     if (['quantum', 'quantumSend'].includes(view.name)) view = { name: 'quantum' };
+    // what was reviewed or read for the private balance belongs to the Testnet
+    if (isPrivate(view.name)) view = { name: 'private' };
     if (was) note = { kind: 'bad', text: 'The network changed while you were reviewing. Check the network and review again.' };
     if (view.name === 'approvals') go('approvals').catch(() => {});
     else render().catch(() => {});

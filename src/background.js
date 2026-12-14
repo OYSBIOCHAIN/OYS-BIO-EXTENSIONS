@@ -1,6 +1,6 @@
 import { createPublicClient, createWalletClient, http, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi } from 'viem';
 import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, EXECUTE_SELECTOR, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, signedBy } from './core/quantum.js';
-import { createBox, openBox, resealBox } from './core/vault.js';
+import { createBox, openBox, resealBox, sealWithKey, openWithKey } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
 import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, checkCustomNetwork, checkRpcUrl, MAX_CUSTOM } from './core/networks.js';
@@ -10,6 +10,9 @@ import { privateInfo } from './core/private.js';
 import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
 import { api as mainnetApi } from './core/api.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
+import { privateClient } from './core/private-tx.js';
+import { PRIVATE_NET, isVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
+import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
 import MARKET from './core/market-assets.json';
 
 const L = chrome.storage.local;
@@ -79,6 +82,7 @@ async function broadcast(event, data) {
 
 async function lock() {
   quantumCache.clear();
+  priv.clear();
   await S.remove(['vault', 'keyRaw']);
   await broadcast('accountsChanged', null);
 }
@@ -156,8 +160,17 @@ async function feeQuote(n, tx, from) {
   return { gas: gas.toString(), maxFee: formatEther(maxFee), balance: formatEther(balance), enough: balance >= maxFee + (tx.value || 0n) };
 }
 
+// The address of the private vault belongs to the Testnet's own rules; nobody has a key for it. Coins sent there on any
+// other network, and tokens or NFTs sent there on any network, are lost for good.
+function vaultProblem(n, to, coinOnly) {
+  if (!isVault(to)) return '';
+  if (n.key !== 'testnet') return `That is the address of the private vault, which exists on the OysBio Testnet only. On ${n.name} nobody can use it: what is sent there is lost. Nothing was sent.`;
+  return coinOnly ? '' : 'The private vault holds only the coin of the network. Tokens, NFTs and contract calls sent there are lost. Nothing was sent.';
+}
 async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   if (!isAddress(String(to || ''))) throw new Error('Enter a valid 0x address.');
+  const lost = vaultProblem(n, to, !token && !nft);
+  if (lost) throw new Error(lost);
   if (nft) {
     if (!isAddress(String(nft)) || !/^\d+$/.test(String(tokenId))) throw new Error('Unknown NFT.');
     if (kind === 'ERC-1155') {
@@ -181,7 +194,7 @@ async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   return { to: getAddress(to), value };
 }
 
-function dappTx(t, from) {
+function dappTx(t, from, n) {
   if (!t || typeof t !== 'object') throw new Error('Missing transaction.');
   if (t.from && String(t.from).toLowerCase() !== from.toLowerCase()) throw new Error('The transaction is from an account that is not selected in OysBio Wallet.');
   if (t.to != null && !isAddress(t.to)) throw new Error('Invalid recipient address.');
@@ -193,6 +206,8 @@ function dappTx(t, from) {
     return hexToBigInt(v);
   };
   const tx = { to: t.to ? getAddress(t.to) : undefined, data: data || undefined, value: big(t.value, 'value') || 0n };
+  const lost = n ? vaultProblem(n, tx.to, !data || data === '0x') : '';
+  if (lost) throw new Error(lost);
   const gas = big(t.gas ?? t.gasLimit, 'gas');
   if (gas) tx.gas = gas;
   return tx;
@@ -424,6 +439,133 @@ async function quantumDescribe(n, e) {
   }
   return out;
 }
+
+// ---- Private transactions (0.8.0, Testnet only; core/private-tx.js and core/private-guard.js) ----
+// A private transfer is an order this wallet signs and the validators' service takes in: it never becomes a transaction.
+// The history key is made here from the account, and lives with the opened history in memory only, until the wallet
+// locks. What has to survive a sleeping service worker (an order that is not confirmed yet) is kept in session storage,
+// encrypted with the key of the wallet's own vault: unreadable while the wallet is locked, gone when the browser closes.
+const priv = privateClient({ url: NETWORKS.testnet.rpc, network: PRIVATE_NET });
+const PRIVATE_ONLY = 'Private transactions run on the Testnet for now. Switch to the OysBio Testnet to use them.';
+const PRIVATE_KEYLESS = 'This account has no key in this wallet: it can be watched, but it cannot sign a private transaction or open a private history.';
+const PRIVATE_STORE = 'privateWaiting';
+let privateQueue = Promise.resolve();
+const privateLocked = (fn) => {
+  const run = privateQueue.then(fn, fn);
+  privateQueue = run.catch(() => {});
+  return run;
+};
+// per account: { number: its history key, waiting: { order, signature, at, state }, said: { nonce } }
+async function privateNotes() {
+  const s = await session();
+  const sealed = (await S.get(PRIVATE_STORE))[PRIVATE_STORE];
+  if (!sealed || !s.keyRaw) return {};
+  return openWithKey(s.keyRaw, sealed).catch(() => ({}));
+}
+async function privateNote(address, change) {
+  const s = await session();
+  if (!s.keyRaw) return false; // locked meanwhile: what was sealed before stays as it is
+  const all = await privateNotes();
+  const a = address.toLowerCase();
+  all[a] = { ...(all[a] || {}), ...change };
+  for (const k of Object.keys(all[a])) if (all[a][k] == null) delete all[a][k];
+  await S.set({ [PRIVATE_STORE]: await sealWithKey(s.keyRaw, all) });
+  return true;
+}
+// the account and the network of a private action; signing ones must name both, as the screen showed them
+async function privateContext(args, signing) {
+  const [l0, s0] = await Promise.all([local(), session()]);
+  const a = s0.vault && s0.vault.accounts[Math.min(l0.selected, s0.vault.accounts.length - 1)];
+  if (a && !['hd', 'key'].includes(a.type)) throw new Error(PRIVATE_KEYLESS);
+  const { l, account, address } = await current();
+  if (!account) throw new Error('Unlock the wallet first.');
+  const n = reviewedNet(l, args, signing);
+  if (n.key !== 'testnet') throw new Error(PRIVATE_ONLY);
+  if (signing && !(args && args.from)) throw new Error('Review again: this screen did not say which account it was for. Nothing was signed.');
+  if (args && args.from && !same(args.from, address)) throw new Error('The selected account changed while you were reviewing. Nothing was signed. Review again.');
+  return { n, account, address };
+}
+// what was read is handed out only if the wallet is still open, and still on the same account
+async function privateStillOpen(address) {
+  const c = await current();
+  if (!same(c.address, address)) throw new Error('Unlock the wallet first.');
+}
+const PRIVATE_STATE = {
+  paused: 'Private transactions are paused at the moment. Your private balance stays where it is; nothing was signed.',
+  waiting: 'Fewer than two validators answer at the moment, so nothing can be confirmed. Nothing was signed. Try again in a few minutes.',
+};
+// checks what is to be signed against the balance and the limits; returns the order, not signed yet
+async function privateOrder({ account, address }, args) {
+  const withdraw = args.kind === 'withdraw';
+  const note = (await privateNotes())[address.toLowerCase()] || {};
+  if (note.waiting && note.waiting.order.deadline * 1000 + 60000 > Date.now()) throw new Error('An earlier private order is not confirmed yet. Open the Private screen and press "Check again" before you sign another one.');
+  let plan;
+  if (withdraw) {
+    const to = String(args.to || '').trim();
+    const amount = String(args.amount || '');
+    const problem = recipientProblem(to) || amountProblem(/^\d{1,27}$/.test(amount) ? BigInt(amount) : null);
+    if (problem) throw new Error(problem);
+    plan = { kind: 'withdraw', to, amount };
+  } else plan = { kind: 'send', recipients: checkRecipients(args.recipients, address) };
+  const [b, i] = [await priv.balance(account, note.number || 1), await priv.info()];
+  if (PRIVATE_STATE[b.state]) throw new Error(PRIVATE_STATE[b.state]);
+  if (withdraw && i.fee != null && String(i.fee) !== String(PRIVATE_LIMITS.withdrawFee)) throw new Error('The service asks another fee for a withdrawal than this wallet knows. Nothing was signed. Update OysBio Wallet.');
+  // An order that the service reported as not taken in, or that never got confirmed, had this number. If the number has
+  // moved since, something was taken in after all: look first, so that nothing is paid twice.
+  const before = note.said ? note.said.nonce : note.waiting ? note.waiting.order.nonce : null;
+  if (before !== null && b.nonce > before) {
+    await privateNote(address, { said: null, waiting: null });
+    throw new Error('Nothing was signed. An order of this wallet was taken in since your last try, maybe that one. Look at the history first; if it is not there, review again.');
+  }
+  const order = priv.build(address, plan, b.nonce);
+  const spends = priv.spends(order);
+  if (spends > BigInt(b.balance)) throw new Error(`The private balance is ${formatAmount(b.balance)} OYS, and this needs ${formatAmount(spends)} OYS${withdraw ? ' with the fee' : ''}. Nothing was signed.`);
+  const left = withdraw ? b.today.withdrawals : b.today.orders;
+  if (left === 0) throw new Error(withdraw ? 'This wallet has used its withdrawals of today. The count starts again at 00:00 UTC. Nothing was signed.' : 'This wallet has used its private sends of today. The count starts again at 00:00 UTC. Nothing was signed.');
+  if (!withdraw && b.today.recipients !== null && plan.recipients.length > b.today.recipients) throw new Error(`This wallet can pay ${b.today.recipients} more private recipients today. The count starts again at 00:00 UTC. Nothing was signed.`);
+  if (withdraw && b.today.withdraw !== null && BigInt(plan.amount) > BigInt(b.today.withdraw)) throw new Error(`This wallet can withdraw ${formatAmount(b.today.withdraw)} OYS more today. The count starts again at 00:00 UTC. Nothing was signed.`);
+  return { order, plan, balance: b.balance, after: String(BigInt(b.balance) - spends), spends: spends.toString() };
+}
+// hands an order over and keeps the notes: call inside privateLocked
+async function privateSubmit(address, signed, again) {
+  const was = { order: signed.order, signature: signed.signature, at: signed.at || Date.now(), state: 'waiting' };
+  // the order is written down before it leaves: without that, a lost answer could be paid a second time
+  if (!again && !(await privateNote(address, { waiting: was, said: null }))) throw new Error('Unlock the wallet first. Nothing was sent.');
+  let r;
+  try {
+    r = await priv.submit(signed, { again, tries: again ? 2 : 5 });
+  } catch (e) {
+    // refused before it was taken in: nothing happened, but the number it used is remembered (see privateOrder)
+    await privateNote(address, { waiting: null, said: { nonce: signed.order.nonce } });
+    throw e;
+  }
+  await privateNote(address, r.state === 'final' ? { waiting: null, said: null } : { waiting: { ...was, state: r.state, problem: r.problem || '' } });
+  return r;
+}
+// signs and hands over: `action` is the sentence the screen showed, and must be the one that is signed
+async function privateSend(ctx, args) {
+  return privateLocked(async () => {
+    const { order, plan } = await privateOrder(ctx, args);
+    const action = priv.action(order);
+    if (args.action !== undefined && args.action !== action) throw new Error('What would be signed is not what the screen showed. Nothing was signed. Review again.');
+    await privateStillOpen(ctx.address);
+    const signature = await priv.signOrder(ctx.account, order);
+    const r = await privateSubmit(ctx.address, { order, signature }, false);
+    return { ...r, action, plan, deadline: order.deadline };
+  });
+}
+async function privateAddValue(args) {
+  const amount = String((args && args.amount) || '');
+  const problem = amountProblem(/^\d{1,27}$/.test(amount) ? BigInt(amount) : null);
+  if (problem) throw new Error(problem);
+  const i = await priv.info(true);
+  if (i.state !== 'open') throw new Error(i.state === 'paused' ? 'Private transactions are paused at the moment. Nothing was sent.' : 'Fewer than two validators answer at the moment. Nothing was sent. Try again in a few minutes.');
+  return BigInt(amount);
+}
+const privateShown = (w) => (w ? {
+  state: w.state, problem: w.problem || '', at: w.at, kind: w.order.type === 'withdraw' ? 'withdraw' : 'send', action: priv.action(w.order),
+  count: w.order.type === 'many' ? w.order.recipients.length : 1, order: priv.hash(w.order), expired: w.order.deadline * 1000 < Date.now(),
+} : null);
 
 const mediaCache = new Map();
 const uiActions = {
@@ -854,6 +996,74 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     return portfolio(netOf(l), address, l.tokens[l.network] || []);
   },
+  // ---- private transactions (0.8.0) ----
+  // what the Private screen shows: the balance as the service reports it, what the validators last signed for this
+  // account, withdrawals on their way, and an order that is not confirmed yet
+  async privateState(args) {
+    const [l0, s0] = await Promise.all([local(), session()]);
+    const n0 = netOf(l0);
+    if (n0.key !== 'testnet') return { available: false, networkName: n0.name };
+    const a0 = s0.vault && s0.vault.accounts[Math.min(l0.selected, s0.vault.accounts.length - 1)];
+    if (a0 && !['hd', 'key'].includes(a0.type)) return { available: true, keyless: PRIVATE_KEYLESS };
+    const { account, address } = await privateContext(args, false);
+    const note = (await privateNotes())[address.toLowerCase()] || {};
+    try {
+      const b = await priv.balance(account, note.number || 1);
+      await privateStillOpen(address);
+      return { available: true, address, ...b, waitingOrder: privateShown(note.waiting) };
+    } catch (e) {
+      if (e.code === 'key') return { available: true, address, needKey: true };
+      throw e;
+    }
+  },
+  // first use of an account: its history key is made here and the public half registered
+  async privateOpen(args) {
+    const { account, address } = await privateContext(args, true);
+    const number = await priv.open(account);
+    await privateNote(address, { number });
+    return {};
+  },
+  async privateHistory(args) {
+    const { account, address } = await privateContext(args, false);
+    const note = (await privateNotes())[address.toLowerCase()] || {};
+    const h = await priv.history(account, note.number || 1, { before: args && args.before, limit: 20 });
+    await privateStillOpen(address);
+    const name = (a) => (a ? getAddress(a) : a); // as addresses are written everywhere else in the wallet
+    return { ...h, items: h.items.map((e) => ({ ...e, from: name(e.from), to: name(e.to), ...(e.recipients ? { recipients: e.recipients.map(([a, v]) => [name(a), v]) } : {}) })) };
+  },
+  // everything the confirmation shows; nothing is signed here
+  async privateReview(args) {
+    const ctx = await privateContext(args, true);
+    const { order, plan, balance, after, spends } = await privateOrder(ctx, args || {});
+    const recipients = plan.kind === 'withdraw' ? [[getAddress(order.to), order.amount]] : (order.type === 'many' ? order.recipients : [[order.to, order.amount]]).map(([a, v]) => [getAddress(a), v]);
+    return { kind: plan.kind, action: priv.action(order), recipients, total: recipients.reduce((t, [, v]) => t + BigInt(v), 0n).toString(), fee: order.fee || null, balance, after, spends, from: ctx.address };
+  },
+  async privateSend(args) {
+    if (!args || typeof args.action !== 'string') throw new Error('Review again: this screen did not say what is signed. Nothing was signed.');
+    return privateSend(await privateContext(args, true), args);
+  },
+  // the same signed order once more: it can never pay twice
+  async privateAgain(args) {
+    const { address } = await privateContext(args, true);
+    return privateLocked(async () => {
+      const w = ((await privateNotes())[address.toLowerCase()] || {}).waiting;
+      if (!w) return { state: 'none' };
+      const r = await privateSubmit(address, w, true);
+      return { ...r, action: priv.action(w.order) };
+    });
+  },
+  // OYS into the private balance: an ordinary, visible transaction to the vault. Only while the service is there and its
+  // key is signed by the validators: the vault has no key, so coins sent to it without the service would stay there.
+  async privateAddQuote(args) {
+    const { n, address } = await privateContext(args, true);
+    const value = await privateAddValue(args);
+    return feeQuote(n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }, address);
+  },
+  async privateAdd(args) {
+    const { n, account } = await privateContext(args, true);
+    const value = await privateAddValue(args);
+    return { hash: await sendFrom(account, n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }) };
+  },
   async activityFeed() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
@@ -898,12 +1108,22 @@ const uiActions = {
   async preview({ id }) {
     const { s, address, l } = await current();
     const p = s.pending[id];
+    if (p && p.kind === 'private' && address) {
+      // the same checks as for a send of the wallet itself; what they say is for the user only
+      if (p.payload.network !== l.network) return {};
+      try {
+        const r = await uiActions.privateReview({ kind: 'send', recipients: p.payload.recipients, network: l.network, from: address });
+        return { review: { action: r.action, balance: r.balance, after: r.after } };
+      } catch (e) {
+        return { reviewError: e.message };
+      }
+    }
     if (!p || p.kind !== 'tx' || !address) return {};
     if (p.payload.network !== l.network) return { quoteError: 'The wallet is on another network than this request.' };
     const n = netOf(l);
     let describe = null;
     try {
-      const tx = dappTx(p.payload.tx, address);
+      const tx = dappTx(p.payload.tx, address, n);
       describe = await describeCall(n, tx).catch(() => null);
       return { describe, quote: await feeQuote(n, tx, address) };
     } catch (e) {
@@ -915,9 +1135,10 @@ const uiActions = {
     const p = s.pending[id];
     if (!p) throw new Error('This request is no longer waiting.');
     let out;
+    let told = null; // what only the user is told, when the site gets less
     // a transaction or a token is bound to the network the site asked on: if the wallet is on another one now, nothing
     // is sent or added there (OYS-217). A request without a network (none should exist) is treated the same way.
-    const moved = (p.kind === 'tx' || p.kind === 'watch') && p.payload.network !== l.network;
+    const moved = (p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private') && p.payload.network !== l.network;
     if (!approve) out = E.rejected();
     else if (moved) {
       const was = networkByKey(p.payload.network, l.customNetworks, l.rpcOverrides);
@@ -928,23 +1149,44 @@ const uiActions = {
         // OYS-262: a site signs or sends only with an account it was connected for (the user may have picked another
         // account while the request waited)
         const sites = bindLegacy(l.sites, p.origin, address);
-        if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'tx') && !isAllowed(sites, p.origin, address)) {
+        if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'tx' || p.kind === 'private') && !isAllowed(sites, p.origin, address)) {
           out = E.internal('This site is not connected for the account selected now. Nothing was signed or sent: connect it with this account first.');
         } else if (p.kind === 'connect') {
           // connected for the account selected now, not for every account in the wallet
           l.sites = allow(l.sites, p.origin, address);
           await L.set({ sites: l.sites });
           out = { result: p.payload.permissions ? [{ parentCapability: 'eth_accounts' }] : [address] };
-        } else if ((p.kind === 'sign' || p.kind === 'typed') && p.payload.who && p.payload.who !== address.toLowerCase()) {
+        } else if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'private') && p.payload.who && p.payload.who !== address.toLowerCase()) {
           // asked while locked, or the user picked another account since: never sign with an account the site did not name
           out = E.internal(`This request is for account ${p.payload.who.slice(0, 6)}…${p.payload.who.slice(-4)}, not the account selected now. Nothing was signed.`);
         } else if (p.kind === 'sign') {
-          out = { result: await account.signMessage({ message: { raw: p.payload.data } }) };
+          // asked again here, with the account that signs: the text of the private history is signed for the app only
+          const h = historyTextRequest(p.payload.data, p.origin);
+          if (h && (h.refuse || h.owner !== address.toLowerCase())) out = E.internal(h.refuse || 'This text is for another account. Nothing was signed.');
+          else {
+            out = { result: await account.signMessage({ message: { raw: p.payload.data } }) };
+            if (h) told = { secret: true };
+          }
         } else if (p.kind === 'typed') {
-          const t = p.payload.typed;
+          const v = privateTyped(p.payload.typed, p.origin);
+          if (v && v.refuse) throw new Error(v.refuse);
+          if (v && v.from !== address.toLowerCase()) throw new Error('This order is for another account. Nothing was signed.');
+          if (v && v.kind === 'key' && (await priv.key(account, v.number)).publicKey !== v.key) throw new Error('This is not the history key of this account: whoever made it could read your private history. Nothing was signed.');
+          const t = v ? v.typed : p.payload.typed;
           const types = { ...t.types };
           delete types.EIP712Domain;
           out = { result: await account.signTypedData({ domain: t.domain, types, primaryType: t.primaryType, message: t.message }) };
+        } else if (p.kind === 'private') {
+          // the wallet signs the order, hands it over and checks the receipt. The site learns only that it went through
+          // (or that it did not): no balance, no reason.
+          try {
+            const r = await privateSend({ account, address }, { kind: 'send', recipients: p.payload.recipients });
+            out = { result: { state: r.state === 'final' ? 'final' : 'waiting', order: r.order } };
+            told = { done: { state: r.state, action: r.action, signers: r.signers || 0, problem: r.problem || '', order: r.order } };
+          } catch (e) {
+            out = E.internal('The private transaction was not sent.');
+            told = { error: e.message || 'The private transaction was not sent.' };
+          }
         } else if (p.kind === 'watch') {
           await uiActions.addToken({ address: p.payload.token.address });
           out = { result: true };
@@ -957,7 +1199,7 @@ const uiActions = {
           await uiActions.setNetwork({ key: p.payload.network });
           out = { result: null };
         } else if (p.kind === 'tx') {
-          const tx = dappTx(p.payload.tx, address);
+          const tx = dappTx(p.payload.tx, address, netOf(l));
           const d = await describeCall(netOf(l), tx).catch(() => null);
           out = { result: await sendFrom(account, netOf(l), tx) };
           if (d && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
@@ -976,15 +1218,17 @@ const uiActions = {
     await S.set({ pending: s.pending });
     toRequester(p, { type: 'oys-rpc-result', id: p.reqId, ...out });
     if (approve && p.kind === 'connect' && out.result) toRequester(p, { type: 'oys-event', event: 'accountsChanged', data: null });
-    return { error: out.error ? out.error.message : null, result: out.result || null };
+    if (told && told.secret) return { error: null, result: null }; // the signature that opens the history goes to the app alone
+    return { error: (told && told.error) || (out.error ? out.error.message : null), result: out.result || null, ...(told && told.done ? { done: told.done } : {}) };
   },
   async changePassword({ current: old, next }) {
     const l = await local();
     const { data } = await openBox(String(old || ''), l.box);
     if (typeof next !== 'string' || next.length < 8) throw new Error('Use a new password of at least 8 characters.');
     const { box, keyRaw } = await createBox(next, data);
+    const notes = await privateNotes();
     await L.set({ box });
-    await S.set({ vault: data, keyRaw });
+    await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
     return {};
   },
   async setAutoLock({ minutes }) {
@@ -1041,6 +1285,7 @@ const uiActions = {
       await L.clear();
       await S.clear();
       quantumCache.clear();
+      priv.clear();
       if (Object.keys(keep).length) await L.set(keep);
     });
     await broadcast('accountsChanged', null);
@@ -1079,6 +1324,8 @@ async function ask(kind, origin, tabId, reqId, payload, documentId) {
 }
 
 const READ_ONLY = /^(eth|net|web3)_[A-Za-z]+$/;
+// private_* and oys_...Private...: one of them sends (and always asks), the others would read and are never answered
+const PRIVATE_RPC = /^(private_|oys_\w*private)/i;
 // zero-width, direction marks and overrides, isolates, word joiner, byte-order mark
 const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
 const NEVER = new Set(['eth_sign', 'eth_signTransaction', 'eth_signTypedData', 'eth_signTypedData_v1', 'eth_signTypedData_v3', 'eth_coinbase', 'eth_mining', 'eth_getEncryptionPublicKey', 'eth_decrypt']);
@@ -1106,6 +1353,21 @@ async function handleRpc(msg, sender) {
   }
   const connected = address ? isAllowed(l.sites, origin, address) : isLegacy(l.sites, origin) || siteAccounts(l.sites, origin).length > 0;
   const tabId = sender.tab.id;
+
+  if (PRIVATE_RPC.test(method)) {
+    if (method !== 'oys_sendPrivateTransaction') return rpcError(4200, 'A site cannot read the private balance or the private history through OysBio Wallet: the wallet shows them to you only.');
+    if (!connected) return E.unauthorized();
+    let req;
+    try {
+      req = pagePrivateSend(params[0]);
+    } catch (e) {
+      return E.params(e.message);
+    }
+    if (address && req.from && req.from !== address.toLowerCase()) return E.unauthorized();
+    if (n.key !== 'testnet') return rpcError(4901, 'Private transactions run on the OysBio Testnet for now. Switch the wallet to it first (wallet_switchEthereumChain).');
+    if (address && req.recipients.some(([a]) => same(a, address))) return E.params('That is your own address.');
+    return ask('private', origin, tabId, msg.id, { recipients: req.recipients, network: n.key, who: req.from || (address ? address.toLowerCase() : null) }, sender.documentId);
+  }
 
   switch (method) {
     case 'eth_chainId':
@@ -1173,6 +1435,10 @@ async function handleRpc(msg, sender) {
       if (message.length > 200000) return E.params('The message is too long.');
       const data = isHex(message) ? message : stringToHex(message);
       if (address && isAddress(String(who || '')) && who.toLowerCase() !== address.toLowerCase()) return E.unauthorized();
+      // the text that makes the key of the private history: app.oys.bio only, and only word for word
+      const h = historyTextRequest(data, origin);
+      if (h && h.refuse) return rpcError(4100, h.refuse);
+      if (h && address && h.owner !== address.toLowerCase()) return E.unauthorized();
       let text = null;
       let hidden = false;
       try {
@@ -1183,7 +1449,7 @@ async function handleRpc(msg, sender) {
       } catch {
         text = null;
       }
-      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: isAddress(String(who || '')) ? who.toLowerCase() : null }, sender.documentId);
+      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? { history: true } : {}) }, sender.documentId);
     }
     case 'eth_signTypedData_v4': {
       if (!connected) return E.unauthorized();
@@ -1198,7 +1464,12 @@ async function handleRpc(msg, sender) {
       // the account the site asks to sign with (params[0]) must be this one (audit 3 Dec 2026)
       const signer = isAddress(String(params[0] || '')) ? String(params[0]).toLowerCase() : null;
       if (address && signer && signer !== address.toLowerCase()) return E.unauthorized();
-      return ask('typed', origin, tabId, msg.id, { typed, who: signer }, sender.documentId);
+      // orders of the private book are shown in words, or refused (core/private-guard.js)
+      const v = privateTyped(typed, origin);
+      if (v && v.refuse) return rpcError(v.refuse.startsWith('Only ') ? 4100 : -32602, v.refuse);
+      if (v && address && v.from !== address.toLowerCase()) return E.unauthorized();
+      const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action } : null;
+      return ask('typed', origin, tabId, msg.id, { typed, who: v ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
     }
     case 'eth_sendTransaction': {
       if (!connected) return E.unauthorized();
@@ -1207,7 +1478,7 @@ async function handleRpc(msg, sender) {
       if (chainOfTx != null && chainOfTx !== n.id) return E.params(`The transaction is for chain ${chainOfTx}, but the wallet is on ${n.name} (${n.id}).`);
       if (address) {
         try {
-          dappTx(params[0], address);
+          dappTx(params[0], address, n);
         } catch (e) {
           return E.params(e.message);
         }

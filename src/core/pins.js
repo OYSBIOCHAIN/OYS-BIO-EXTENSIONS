@@ -14,20 +14,24 @@ export const PINS = {
       pool: '0x50031c60d3ecebba9fbd9bce1a9be4eceb3b678f',
       scope: '0x180b4ae84a293bd79cfe156c5ae243c068aac132ad21bb567ca6cb90df0fe115',
     },
-    // router mode since 30 November 2026: deposit addresses swap through the OysBio DeFi pools (no solver inventory)
+    // router mode since 30 November 2026: deposit addresses swap through the OysBio DeFi pools (no solver inventory);
+    // this factory, since 12 December 2026, answers only to the OysBio relayer key
     intents: {
       mode: 'router',
-      deposits: '0x4d07dee542ff60b877c2a182ad5f0252f4d3392e',
+      deposits: '0xa49582aabd5ef4124bc058aa4a7e9d72df6fdd34',
       router: '0xe685e20e8565891f4dd34823c32005df10e7b945',
       wrappedNative: '0x8c26420dc686bd3cc5fc721cf681a7d67e61cc68',
       route: '0xa44cce36aa09a9a077709e0b7562807c53d9dfe5',
       destination: 11155111,
     },
-    // earlier deployments (solver mode, 29 November 2026): their deposit addresses are still the depositors of what
-    // they shielded, so the page recognises them when a deposit is taken back
+    // earlier deployments (solver mode, 29 November 2026; router mode, 30 November to 12 December 2026): their deposit
+    // addresses are still the depositors of what they shielded, so the page recognises them when a deposit is taken back
     intentsLegacy: [
       { verifier: '0x6d46e0a38282fa3051221d63fd9216891cf17ea1', deposits: '0x9f6800c77850b4b4454d4dae5568ceb006311aa5' },
+      { mode: 'router', router: '0xe685e20e8565891f4dd34823c32005df10e7b945', wrappedNative: '0x8c26420dc686bd3cc5fc721cf681a7d67e61cc68', deposits: '0x4d07dee542ff60b877c2a182ad5f0252f4d3392e' },
     ],
+    // the ordinary address that holds the coins of off-chain transfers (private-balance/), since 14 December 2026
+    privateBalance: { house: '0x390c872728abc558e618526c79caf02b518faf5c' },
   },
   // Mainnet, since 30 November 2026: the private bridge between other chains through NEAR Intents 1Click (not into or
   // out of OysBio Chain yet). The page checks every quote with 1Click itself against these values: the service, the
@@ -113,7 +117,7 @@ const lc = (v) => (typeof v === 'string' ? v.toLowerCase() : v);
  */
 export function pinMismatch(chainId, section, got, pins = PINS, keys = null) {
   const want = pins && pins[Number(chainId)] && pins[Number(chainId)][section];
-  if (!want) return `this page has no ${section === 'intents' ? 'OysBio Intents' : 'privacy pool'} contracts for chain ${chainId}`;
+  if (!want) return section === 'privateBalance' ? `this page has no address of the private balance for chain ${chainId}` : `this page has no ${section === 'intents' ? 'OysBio Intents' : 'privacy pool'} contracts for chain ${chainId}`;
   for (const k of keys || Object.keys(want)) {
     if (!(k in want) || lc((got || {})[k]) !== lc(want[k])) return `the ${k} the server named is not the one this page knows`;
   }

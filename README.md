@@ -68,6 +68,14 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
 
+**Private transactions (testnet)**
+- Keep a private balance and send from it to one wallet, or to as many as 200 with one signature and no network fee.
+  The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards.
+  OysBio's validators check it when it is sent. Adding to the private balance and withdrawing from it are ordinary,
+  visible transactions.
+- The wallet shows "sent" only with a receipt that two of the three validators signed. The key that reads the history is
+  made in the wallet, stays in memory while it is unlocked, and no site can read the balance or the history through it.
+
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
   phrase: the same words give the same vault on any computer. Each transfer is signed by a new key, and a key never
@@ -108,7 +116,7 @@ permissions scan and Swap are on OysBio Chain.
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
 | **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history, and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (with private transactions on the Testnet also the orders you sign, encrypted to the validators' service), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 
@@ -118,15 +126,15 @@ Node.js 22.13 or later.
 
 ```bash
 npm ci
-npm test              # unit tests: vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge
+npm test              # unit tests: vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge, private transactions
 npm run build         # the extension in dist/ (load it with "Load unpacked" to develop)
 npm run build:store   # the Chrome Web Store build
 ```
 
 | Path | Content |
 | :-- | :-- |
-| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, quantum vault), icons and font |
-| [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`), none are stored |
+| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), icons and font |
+| [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
 | [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
 
 Changes per version are in [CHANGELOG.md](CHANGELOG.md).

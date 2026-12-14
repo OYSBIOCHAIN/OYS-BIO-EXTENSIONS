@@ -1,0 +1,474 @@
+{
+  "note": "Throwaway keys: never use them. Test attestors, not the ones of the Testnet.",
+  "network": {
+    "chainId": 69798,
+    "vault": "0x4f797342696f2070726976617465207661756c74",
+    "threshold": 2,
+    "attestors": [
+      "0xae72a48c1a36bd18af168541c53037965d26e4a8",
+      "0x62f94e9ac9349bccc61bfe66ddade6292702ecb6",
+      "0x0d8e461687b7d06f86ec348e0c270b0f279855f0"
+    ]
+  },
+  "accounts": {
+    "alice": {
+      "privateKey": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "address": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A"
+    },
+    "bob": {
+      "privateKey": "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "address": "0x1563915e194D8CfBA1943570603F7606A3115508"
+    },
+    "carol": {
+      "address": "0x5CbDd86a2FA8Dc4bDdd8a8f69dBa48572EeC07FB"
+    }
+  },
+  "historyKey": {
+    "text": "app.oys.bio wants you to sign in with your Ethereum account:\n0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A\n\nOpen my private OYS history. This signature makes the key that reads it, so sign it only on app.oys.bio or in the OysBio Wallet. It pays nothing.\n\nURI: https://app.oys.bio/testnet/private\nVersion: 1\nChain ID: 69798\nNonce: oysbioprivatekey1\nIssued At: 2026-12-14T00:00:00Z",
+    "hash": "0xbd256ab08cb377e40cc2122380e8a0df48866d761c343bc1951561387baf712e",
+    "signature": "0x7b590d24d5efff0de04e2598e2ec875781fb0a6d59c5ec0e4bf7215371db31042d1dd4bbc52fe235423f043823159aa22f908cfcd3874a3e2def25484a1f69171c",
+    "privateKey": "0x4da0e4fe7e14cb6c27d25a372c58e1c0247e369d13d62ca97f8279e7942a6e96",
+    "publicKey": "0x9d2116eb811d69b0020956557fd2cf8e321956cf502f7ee25241418841b4d30f"
+  },
+  "register": {
+    "order": {
+      "type": "key",
+      "owner": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "key": "0x9d2116eb811d69b0020956557fd2cf8e321956cf502f7ee25241418841b4d30f",
+      "number": 1,
+      "time": 1766000000
+    },
+    "typedData": {
+      "types": {
+        "EIP712Domain": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "string"
+          },
+          {
+            "name": "chainId",
+            "type": "uint256"
+          },
+          {
+            "name": "verifyingContract",
+            "type": "address"
+          }
+        ],
+        "PrivateHistoryKey": [
+          {
+            "name": "action",
+            "type": "string"
+          },
+          {
+            "name": "owner",
+            "type": "address"
+          },
+          {
+            "name": "key",
+            "type": "bytes32"
+          },
+          {
+            "name": "number",
+            "type": "uint32"
+          },
+          {
+            "name": "time",
+            "type": "uint64"
+          }
+        ]
+      },
+      "primaryType": "PrivateHistoryKey",
+      "domain": {
+        "name": "OysBio Private Transactions",
+        "version": "1",
+        "chainId": 69798,
+        "verifyingContract": "0x4f797342696f2070726976617465207661756c74"
+      },
+      "message": {
+        "action": "Let this key open the private history of this wallet. It pays nothing.",
+        "owner": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        "key": "0x9d2116eb811d69b0020956557fd2cf8e321956cf502f7ee25241418841b4d30f",
+        "number": "1",
+        "time": "1766000000"
+      }
+    },
+    "hash": "0xaa0932a9a9a94a14dae24aa5f83c38f614ce273780a4bd6c4a9347180736d94c",
+    "signature": "0x395926ad1d3b7cd99a2639f816bdfa65f3dc8312aa05cc48bd4011224afcb21b14c1a7fe5d8b9b81756dbb08a7e74a0cfa506a727dac78cc6d7bbe64d5863cf41b"
+  },
+  "sendOne": {
+    "order": {
+      "type": "one",
+      "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "to": "0x1563915e194d8cfba1943570603f7606a3115508",
+      "amount": "12500000000000000000",
+      "nonce": 0,
+      "deadline": 1766000600,
+      "salt": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    },
+    "typedData": {
+      "types": {
+        "EIP712Domain": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "string"
+          },
+          {
+            "name": "chainId",
+            "type": "uint256"
+          },
+          {
+            "name": "verifyingContract",
+            "type": "address"
+          }
+        ],
+        "PrivateSend": [
+          {
+            "name": "action",
+            "type": "string"
+          },
+          {
+            "name": "from",
+            "type": "address"
+          },
+          {
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "name": "amount",
+            "type": "uint256"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32"
+          }
+        ]
+      },
+      "primaryType": "PrivateSend",
+      "domain": {
+        "name": "OysBio Private Transactions",
+        "version": "1",
+        "chainId": 69798,
+        "verifyingContract": "0x4f797342696f2070726976617465207661756c74"
+      },
+      "message": {
+        "action": "Send 12.5 OYS privately to 0x1563915e194D8CfBA1943570603F7606A3115508",
+        "from": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        "to": "0x1563915e194D8CfBA1943570603F7606A3115508",
+        "amount": "12500000000000000000",
+        "nonce": "0",
+        "deadline": "1766000600",
+        "salt": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      }
+    },
+    "hash": "0x7fc8593feeffd914fa71b8321b8dbd4d2b727bfa379c4fa7c5531f1e1ebbfaf0",
+    "signature": "0xeed6c81ec36d9129d2e2c091a755359338ddf28436677b6ce33aeb51f45ce3ea2b17fedd199d998afc3a8eb90bd7a8dc8f85c15e4acc14377af5d0b133dbeab71b"
+  },
+  "sendMany": {
+    "order": {
+      "type": "many",
+      "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "recipients": [
+        [
+          "0x1563915e194d8cfba1943570603f7606a3115508",
+          "1500000000000000000"
+        ],
+        [
+          "0x5cbdd86a2fa8dc4bddd8a8f69dba48572eec07fb",
+          "2250000000000000000"
+        ]
+      ],
+      "nonce": 1,
+      "deadline": 1766000600,
+      "salt": "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+    },
+    "typedData": {
+      "types": {
+        "EIP712Domain": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "string"
+          },
+          {
+            "name": "chainId",
+            "type": "uint256"
+          },
+          {
+            "name": "verifyingContract",
+            "type": "address"
+          }
+        ],
+        "PrivateSendMany": [
+          {
+            "name": "action",
+            "type": "string"
+          },
+          {
+            "name": "from",
+            "type": "address"
+          },
+          {
+            "name": "recipients",
+            "type": "uint32"
+          },
+          {
+            "name": "total",
+            "type": "uint256"
+          },
+          {
+            "name": "list",
+            "type": "bytes32"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32"
+          }
+        ]
+      },
+      "primaryType": "PrivateSendMany",
+      "domain": {
+        "name": "OysBio Private Transactions",
+        "version": "1",
+        "chainId": 69798,
+        "verifyingContract": "0x4f797342696f2070726976617465207661756c74"
+      },
+      "message": {
+        "action": "Send 3.75 OYS privately to 2 wallets",
+        "from": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        "recipients": "2",
+        "total": "3750000000000000000",
+        "list": "0x66bfddaae0dbeb5914e010c79146dd3b7f8e6f43b0b721aecbb15944488d1a28",
+        "nonce": "1",
+        "deadline": "1766000600",
+        "salt": "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+      }
+    },
+    "hash": "0x0680e7241826246ce96a8e4bc277506edecb0bfb42af10a7a0c96eb3fcb0d1df",
+    "signature": "0x014d22ddc584c24adeac811b5961b34b056a7fe792dbcc8f88b7116d18788e0e548f1d5d5cfed0366d0183e7c59a81dc065ad460c0b0e12499fa344c0fa560e11c",
+    "listHash": "0x66bfddaae0dbeb5914e010c79146dd3b7f8e6f43b0b721aecbb15944488d1a28"
+  },
+  "withdraw": {
+    "order": {
+      "type": "withdraw",
+      "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "to": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "amount": "3000000000000000000",
+      "fee": "1000000000000000",
+      "nonce": 2,
+      "deadline": 1766000600,
+      "salt": "0xa3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"
+    },
+    "typedData": {
+      "types": {
+        "EIP712Domain": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "string"
+          },
+          {
+            "name": "chainId",
+            "type": "uint256"
+          },
+          {
+            "name": "verifyingContract",
+            "type": "address"
+          }
+        ],
+        "PrivateWithdrawal": [
+          {
+            "name": "action",
+            "type": "string"
+          },
+          {
+            "name": "from",
+            "type": "address"
+          },
+          {
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "name": "amount",
+            "type": "uint256"
+          },
+          {
+            "name": "fee",
+            "type": "uint256"
+          },
+          {
+            "name": "nonce",
+            "type": "uint64"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32"
+          }
+        ]
+      },
+      "primaryType": "PrivateWithdrawal",
+      "domain": {
+        "name": "OysBio Private Transactions",
+        "version": "1",
+        "chainId": 69798,
+        "verifyingContract": "0x4f797342696f2070726976617465207661756c74"
+      },
+      "message": {
+        "action": "Withdraw 3 OYS to 0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A, fee 0.001 OYS",
+        "from": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        "to": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        "amount": "3000000000000000000",
+        "fee": "1000000000000000",
+        "nonce": "2",
+        "deadline": "1766000600",
+        "salt": "0xa3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"
+      }
+    },
+    "hash": "0x6dac7d5287ce434062fa30c9b2dae4a113fdaed5104fa55f12eedc0d2db8db2f",
+    "signature": "0xa8bbaf38383e4c73ca5156eea355eb23d93851971a0d85b3f94fe391201d09b7718adde0532600fe5a7ae4e537f4b06cf956358464f0a2ae6d5168e13ec235341c"
+  },
+  "receipt": {
+    "head": "0x08d16c7c376ba4f39cac5ad61516b1aa2479f3d4795fe44c54849af94bc0fc84",
+    "sender": {
+      "v": 1,
+      "chainId": 69798,
+      "at": 1766000005,
+      "order": "0x0680e7241826246ce96a8e4bc277506edecb0bfb42af10a7a0c96eb3fcb0d1df",
+      "rest": "0xabababababababababababababababababababababababababababababababab",
+      "lines": "0x2847de9e08a410d1986be8e243c15bc013a849215212451aaf2f1f94a8c42a8a",
+      "signatures": [
+        "0xc952d2da9719f80cc7a8ab919e34308b2cb4d7f24ed080cc0035704d0df95f3c21d0fd56dcb95f41b95bec7d7ed28f83ab6221eb72ee22448c95d874776872341c",
+        "0x98a1b0da1c29e3fcbd0f270039f128d659f84b4064e0bb1c76134b93f644fdbf646822f201e4a18ed204ce743944ad358431198f534744d91ab8610309d637b31c"
+      ]
+    },
+    "recipient": {
+      "v": 1,
+      "chainId": 69798,
+      "at": 1766000005,
+      "order": "0x0680e7241826246ce96a8e4bc277506edecb0bfb42af10a7a0c96eb3fcb0d1df",
+      "rest": "0xabababababababababababababababababababababababababababababababab",
+      "lines": "0x2847de9e08a410d1986be8e243c15bc013a849215212451aaf2f1f94a8c42a8a",
+      "line": {
+        "index": 0,
+        "salt": "0x3dbae613b591c89aea447b90229deb2efc60752e092394140f96800b868378be",
+        "kind": 1,
+        "account": "0x1563915e194d8cfba1943570603f7606a3115508",
+        "other": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+        "amount": "1500000000000000000",
+        "ref": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "path": [
+          "0x026f4560c7f670ac8016a5638c00616400cf36f98139049ea2e486c9fb200d1f",
+          "0x45078a8a6a9516545e7ff04c44d1d879c84066a14cac560aecb45ec7c4d5c5f2",
+          "0x9a2ce32d9cf238aa55a0969c6651aa90a628353277a165d673defc0bb2aa34b2",
+          "0x63645537bafeca8893705ef7088048a451efe70706cf6b3e109506041f0308f2",
+          "0xf8e27ed7ae66ed00979903b985416d7dd965c82136bc9d9c6f18974ce47ec1ae",
+          "0x1e02863ebae9b8e98fcdbd61dd4ea608a5e013d47bb5b681404958bd872f36dd",
+          "0x8dca407e83a4485b41bc09ec0ed3e872183df73373146c4b4d6b576a2983733d",
+          "0x9bef1b71805d9d355d4937fb618fa2c3f2084c0d52ae0a3a26e2013e7b137181"
+        ]
+      },
+      "signatures": [
+        "0xc952d2da9719f80cc7a8ab919e34308b2cb4d7f24ed080cc0035704d0df95f3c21d0fd56dcb95f41b95bec7d7ed28f83ab6221eb72ee22448c95d874776872341c",
+        "0x98a1b0da1c29e3fcbd0f270039f128d659f84b4064e0bb1c76134b93f644fdbf646822f201e4a18ed204ce743944ad358431198f534744d91ab8610309d637b31c"
+      ]
+    }
+  },
+  "envelope": {
+    "owner": "0x1563915e194D8CfBA1943570603F7606A3115508",
+    "historyPrivateKey": "0xf159b4297b6dfb56d849e44ce3b1ca2fa8121ed5880c867a4a76d01df05a9abe",
+    "box": "rsJxnhTngH0xZifGM2ML-MyE7K6Tvg4GbM39MdQvu0rBwLFahLD0CQD9qIJZZHnRZ4jdWPpOq8Xf5_hpFI_raXg5ohpgDwbjtQ6gF5_UNrZGHNySGPQrBO1ws7UFdx5KnPZtB5V6TqZkT8HxWeywwIaRpk0jLUXYEFtaKX9oEteuJbZ4aWvnhxFXm9ub02IhtxcIIQIQYhecYoj4tmNDwr8p4yiizhbYfemgHzyW5-LZ7ZQk8wyMWGuvVJnLPKfeQQPeAg0IQCb6eQTCJeYYbe4LBp_jEvFV8eOlRwwG5OnLnEZx6pvUT8wL_Kdrz9X6f27G27jfkkv6zbvBulkobJEMx1yF-QGGfVX_PjUsiFuCzoC2ZCXuT2KVK4elM7HdxgrvKMhquCzoBwyx8LwJjHzEVHQ7xpXfvkVUL09kch5IzP7iUjBFeTy2K0GK3d_WJ5Z1XcXszmwGb6LMrVTHTFWLRbXhFOHRWYlruoUfK3xDm_Eerx1tY1GKtSX-QtK8GwrwMMpskJFmnKDW0xbx4tjuUWoesdinSXCUDokEDYbSXlFb-fTl_-BsiKBbyPg6GQS87xIqJEzGmvRaSwBEaaC5ZttgrZwFx7ESFmTyUuA6kN9Fe13z9_FWsR67PyzS6Zfjycf7NBkZvM7GBc1htwdymbCJflmLGS-Hp1UhPlsbs_6zT_rrPCMW3z9QrHoZ8Ejz04k4SvYLk5tAhslxdEVWtmAkhpcU13n0bcIBpNnI9IozCgR99Nm3r2awJc6I36-Q28G8D_tC_CE36Q6z_B_ZOpIOSjv5yWgoFZyp6PyNpbUly3YFDhEICdB7bPdNhiJHLDXQZJeJpP2U9mGoQE1vL5UZV2UjqZdxrpcEhxpy6dDKeYLC2zNmLsC3Qcizy4ooyrXjjzE7OKVsKgN5Vt85osOVdg4hlKvsM2TvtS5jo4qatZ9qew8VfguKasokkVjqtMC9lksFLo18_E-H156mGY24Kr0sxBT2lsjs1nqWxNhXa_R2N8uKbq4xAu4RCCMjORtWRpGGcEkGoSigY17Hml5OJPPRjKV5pcrpyt9VA4YEv73_CQwwji_zD5w4AiBLANHURxdPxVIBJvB8J7ZJMs9VaTE3RmGLEU0vc-C0VLO9iK1PvPOUeERRMVy_zWs1HNFpi9Yk6AN0pvbx7WT_5AuX1z3BHRrRB0QGzfLzIU8BvfVF4VTXS-XevtXeYQvGlIPmggSRFR6m81r1LPMKxPY16pEVG1FpTApgnrI0Gy2svxJSMa_s6ug1jiBZ1LPDQO0PARM1AOlxg2tMO7rhzOjW-MAzN3_FBSLwEkSRuoAI4Ck8Ymm-Jy-o6Jm3vq2WcNFxo2X6GvHcGVo9EropR7GZCWjDvk_uwlXsKOJWVa9Q9hNmO0asXTV50B2Qwl_l7eFDTG_-S-9tivBDSx00Yqcr3YowkKcCQq1fmnPI-MiZTkzpvN8CPMA9FKN2mVIBtaPd6NVf5UdJQT9S8qKh63ifFV28J2QFsN2RgOTkll06n06jLAZZ33ymyLU9YYvDHtWS-e2-EGK71N2EdVTtur_sYQgiFFrq4aBV9bqiFVswXke4HlG-t1HdbVI1t4tFkwzDOPjatZou0BiOii8utRPc9_afsQQV-DYo09BGVT8XbPGQyuP8Ljv7BU9GVrlmTt_MDH_iP4a0QXMhhDsRaKlcX6l-dKTFH1xMpnyxVUbu6QVoAcbQgfm29AaIxMOO8WB4bfktyPh8B6E7bnJBQSY2NZVKQF9EgtaFdckaT9mJ6GfjxDpVMgnbZM0q-ECtag4KMERQeVOjj9dPB-w2rm7mWNWmwWAfUb9HhUxugXvCWjJAn0-nYj0XrCiKVBQU0IpyjV7tLDHSxEpacorGBAf-uYkz12ItTNrkxLjKDPW3irdFDTJGmRe5IQIIgVaDj6ikt1LFKcaXlcYek5TxLlQLz7eWEY26LeR_gf7mUf0rfDIe4B4Fx9_tXydF5ag0mckxB9qV4ghAtIpwwAAQ7WcKV1J2Im40bx4fULUi98JkMs2ZSECwCUzdFzD54EAIJ4n_UKstBhAWRwK8DIjkhxhOWBV6O03CyDF8MEruXWsXqaiByfgALWCVZ0BxW-5PFsJef9X9Sd2hBs4UGOTkOnTLh3nEfVo5MOT7gkSZbxVuZs3b0vqK_xd4i-pqnrqbmW1HLMvehgPUEIzlWPSyBJKT4HVMVlrx-4hPf4MfCMxCYbTx9jBdZU6sWrUMta6eWAPQhQvd08b7dvFUP2Xri16cTEioy4XjHTcgs0NRyJgzI9BtQ7uYd3WsMbKoyScYSf2jG70uRflZNkDEYiANnMAWjdUTbGYnVDJtersVDlqwLPkd2hZH0q0GuWMh4tr3zsYwE-Wg-_KaaiuP2heMMoo5ie3HSaMrSoeQ6I5QNIu-4MnIu-J3CGsHvQyVGxJRGkEBPfdTv4XcfujHkeghakVu5IPbvyJD78uMIexB4HMvK6EVHGy8iDJrWYWFoF5XYKg9SoTP618qUCHxFLrF15U6gWIqgXqcpmETF3M7Zws0NLXieszLIj58tW5T0mPSNs-s7wOO5JagfN8x8W18Rlbd7F3P6n9ilajw5deJ_UOzoOqM_byc6xqySKyyEifJTyH4FRQ5HPQbOrpQ1tpTdmWIzsAkTAJ9YHxrKQq1MgKo5ZQL-SX_PYiKiOWuSkffxLKZwb3EjtT9tXgNQSHXzcIZaaWa3neInwEGF81TBKyxXiPVPZZC3cgxXwwaIeTxh_X034Dx_cOKBf4IfK9Sg8OY710godcZC-Bw0G8_6Q6SAnUcT4lmj8Yqrl3OMjuyK1N0jbkCsTncv3ysTt5vSZYqQPHEFYI7FZUwz3SAoi-cEuOpvSDq8InaKBDX7yOjE_G_QsTHSP7zYJMNB3CX6eOat_XMJG5SVmK1mjfILAoCWQIuYAzCf0yj2a1BdTUh8cFkK8wrEHA8k9qWVil-vs_AnWMZu6jNjKSVC7uJrEvyOFd8ZRvXH36fuJOyNqC2Ass3nSLjqrJdregVKDtbdAmicrMUzjV26TrBSBgEp4p_JG2kbQD4fYJWT4INlhG47_CuiObAxCWX1EaeIIKfi9wpPm-SjaUA8zPnKit75l_WYeg1FMunib91omlsUfaIvXdM3_m66gHv3NHN81UM99QonSi_0ySDa0qpcWLt-ZkOWsaCO9_YQdkAuAqqI2BAxn39KDhGUNM-_O-lsdrjwgJngpqKMyVZwVHK8MWVQZwtIYmyNKCAaRAOZY5p3HSJEDZ0rkydvUYmY8dSODEWdKT1UsaZ4QcoiX7tuMEKCQ1hwWTxxeS6MsZ0hkkcvJO3pCceT1htrKx9R2JWuvCUF05HBlhkS2XFqkcvREKR8CcCyP7o7xQVu6kC3IsNdCVsub0gPaqNzubo49-E51_VquuJU8mbHv3C5uNt4QlL01fTRhrKnIUsyhBHXVVHNGSiVBJNXLxPJBRTlR5qo_frc-G-pzA2lZDaQBwkQAIKvoLqCDe7zbt8zCBdYW0eRd18epvloRUFJVXCnifuuy9aiBKes82OzwjFzhdNnm11DSVt-iRbSQM0frFgYZyF5O1B_rvUT1UEajBrwu5EPoj0yBwTRcM4b3qSUzsFCxiUIVkh6re3gBVQ4_Xe1U0m7QDDRuBqbuTSFvya77Q4d7-83yQ-rkOmwNiFC334wXknR1ljzWqof5NkH9G2-IBbe48O14q01MrOy1MG1Ql-qDOF8ygeNNCp4WrlyRBP0pmPrGt3dE5N0XmtkrpSUeKlPnNxNC5pTMk7Xl5KQyNM6W3vNNL3U72FFzkfo6WecOIkbJCV5nXhPHEYH5bdNMVYlHry9Q47Pu9PTzBJxwEzAmEOwW2TcWrDCuNB-nKGJTEyvzmM68RamiPtWmdEeMCieNjMhK2ZesIXbgMGeepeK7imbfNKPI3UD3P7O9pwwLSj0Mcm58b1-vj0b54esow6mmSZtclwMa5kDO1jpNcvcvlKEE0aWcL9Suavejym9rabyrSlh829_vLSlCyP7I2-ISIqgs1vuNerlTyhdB1wrDBMt4k6to18uCMhLVcu3lUdzt-Z-i9KHOzFgDJ3d7gpYHdJCKF3Rf7sfaH6stfpE9cAcuxxe3Qr9LmscQXN4tdxK3uyd4JEV8xIuk470pEcvOkJYrR8KFi11mvaLvMKry1TX0JdIIHbCuL8M7fbPSFAk61Sm77xlpXRcn7RNGf_8TfWsdDOfwzsi0adAkNcCOrnfrUxXdc4eh2nayfYeB8iBcGz8FoTFgC47lEsBttyVuoWHz0PMXi3YdWNV6akhfoScwVk-rqLPGEIiAvgemD-o3jQgylvEC5Z8a63yGN3e96kbEwHwX4akloyANpfISIaq7jq87FbU8brz4ZHisQECjWQMMXTL-kI5GvvWFfu0o2aOlcy-HVhNAHGaJIc98AEK-em97PwiHoDmSdXjj6q_gUbbT52J_2Vh0Dt-cePSxUZhvKR0iwzbO1SRJID1uP8C8HGC-VV95AFAAD6ENTg48IJ5SLY4Sq9Fe_pqlrXMMqx8KD0ASztu3C1KjS-dqZ0RGjCwicVj965_0UxPNiB0vLl7f6eLUqixUV6Qn5MY46Akxuvirzfwi2YbYVCyBToUYVJY4FvzESUk8LWdHWopYXlWpYWHekHk2brNryL4JtDcxOrvLEAnlJphwmF2m5d5Fozqb9dBxZDpS0MB0S7Wt0ZGvD7x5mIoAqL9Mikk7aQVy9y0xfED1WbzTQBA7rlWI7ik6Rmkrj6eSwuE38sQBNFWqTRzvj_gLx17MOpmeGiQO2btfYrT2q5Hiio04EuQfKaH7OxoXtuhkCfHCgNKTtO15wySoAPa1wymsWD_5tXlDHUy8vXltG8zQVNodxZA9HiOOG_ZdDkUOVN-wd9x83HybGrtYc1C-MkHaPdoII7Y645jIAfGM6UBQqw5KyUvelVC3d7tapywPfDSfAKBBk6NsYqEsVZ9F57vJpZx7zwWC8UdgHZR7qseyUSGbZqksgVL9TyvGmKURJARYpBQW3gZhKFfSaXuQDl5ka2fxKM7O79HpSsmLAGmKs9ftxA8LV6P7Wow73MZS5WnLczKCg3c7EuSr_Hl_hhUWfA3RJUd3lIPdDKmNa1OMxMXbcOA6PQqDuz3PiFsmRYD-OEnMUBvMMf5N11OKnGaDi_VKZGSepjD7wlqxD5cNVtjWpY5FAxJCGgXLeT1PC4u4MhDNQZtojpJr00y620nncoNPdMnUMHAgFdjF2vUmlBr4_7Q8epyvLZ3BvFX8gYLnYeRlnHkBDPNp0ZrTvtdrinatwAKLK7gzPgbUqSciQfpUCQL4MmkzQhipnNTBfVd4adAhMoEg9N1eIohzkdD1VhJJcyguKIFBqamDh9pfo7WqZDTtFA7EJ3tRNezVEnZoZNh_N6G6qDMXhtfAWQBW5xPXSvfha5XRhIn3LcJr4j0raKjFyLghZVuB1WdG09cv4Un_7_Mr_VAHMmblI9E3LjKEQeTKLNtOFgFxdek420mw",
+    "entry": {
+      "v": 1,
+      "kind": "received",
+      "at": 1766000005,
+      "amount": "1500000000000000000",
+      "from": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "receipt": {
+        "v": 1,
+        "chainId": 69798,
+        "at": 1766000005,
+        "order": "0x0680e7241826246ce96a8e4bc277506edecb0bfb42af10a7a0c96eb3fcb0d1df",
+        "rest": "0xabababababababababababababababababababababababababababababababab",
+        "lines": "0x2847de9e08a410d1986be8e243c15bc013a849215212451aaf2f1f94a8c42a8a",
+        "line": {
+          "index": 0,
+          "salt": "0x3dbae613b591c89aea447b90229deb2efc60752e092394140f96800b868378be",
+          "kind": 1,
+          "account": "0x1563915e194d8cfba1943570603f7606a3115508",
+          "other": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+          "amount": "1500000000000000000",
+          "ref": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "path": [
+            "0x026f4560c7f670ac8016a5638c00616400cf36f98139049ea2e486c9fb200d1f",
+            "0x45078a8a6a9516545e7ff04c44d1d879c84066a14cac560aecb45ec7c4d5c5f2",
+            "0x9a2ce32d9cf238aa55a0969c6651aa90a628353277a165d673defc0bb2aa34b2",
+            "0x63645537bafeca8893705ef7088048a451efe70706cf6b3e109506041f0308f2",
+            "0xf8e27ed7ae66ed00979903b985416d7dd965c82136bc9d9c6f18974ce47ec1ae",
+            "0x1e02863ebae9b8e98fcdbd61dd4ea608a5e013d47bb5b681404958bd872f36dd",
+            "0x8dca407e83a4485b41bc09ec0ed3e872183df73373146c4b4d6b576a2983733d",
+            "0x9bef1b71805d9d355d4937fb618fa2c3f2084c0d52ae0a3a26e2013e7b137181"
+          ]
+        },
+        "signatures": [
+          "0xc952d2da9719f80cc7a8ab919e34308b2cb4d7f24ed080cc0035704d0df95f3c21d0fd56dcb95f41b95bec7d7ed28f83ab6221eb72ee22448c95d874776872341c",
+          "0x98a1b0da1c29e3fcbd0f270039f128d659f84b4064e0bb1c76134b93f644fdbf646822f201e4a18ed204ce743944ad358431198f534744d91ab8610309d637b31c"
+        ]
+      }
+    }
+  },
+  "serviceKey": {
+    "privateKey": "0x5555555555555555555555555555555555555555555555555555555555555555",
+    "key": "0x38ab664bd86f77d7e66bdd9ae0792913a94fd8b33a1260027e4b46c1f4884c67",
+    "hash": "0x588dfd652b410832bb4a117639c767fa51e8cf8703400e41c248556514b2ba8e",
+    "signatures": [
+      "0xf07c4121073ce325484ce2d75088dcbdd1d6de3c2ad65dfb84ca9c816b7198f30b0f3fe9cd42d55e0eedeec56dad73f464e7416becc82458c728254c0c21d5121b",
+      "0x713af92568d8ba1d3271277236b65883ec497233a48654d53311a7b02a3e2b363df58836ce91fefb190000456feb8111bc309f15bd669161a4f316ce6bc6873c1c"
+    ]
+  },
+  "readRequest": {
+    "box": "SlYFsyklDnmzvhYNjVZJQODEsjtxBb59W5gt0yuarSxI3EFgHHUAG3sqBmp1-nvs8lvIdPLO_lqrIYQKwdAHHHsrMa2z77Osl4GsG_B1_eEJIFW-kC0dKO75VPaaBR2fIDOeOUdsxhdenlPVrpyRMTeF8TaeubJYsQ1Snz6W6IMLena_OsPnbRcN55PkTTD4Kr_yy5ttbUg6ZfbtmJDjtuvYUu0RlqdnNpyNXqtHhrQkKylgi8aunXPVN1V_zmzK40MNeklcy1UJO9Kd74diQwpqpnJXHOFir4JOtpRi8VlC1pUm4X1m1k2kTTZ6wAdk4oACEjWcAVifSHrg-yhZDjzXPKStYlPj2UQmUQK54VupxLW0_raex4dVgqnlX5ePR3m_DPfj5WoyBGusRs6O_rtn8uASzID8z5jylwLbYuaTH4P2R4T0QAsBXA41WxCEoEbjeySJftL4D1XyBWKbEogYb-eNnWFa1vJiisoT9pCFTctnv-164ElYwo3WDgTFHzGUx49OJmu6KRVvwjOXVsJQF8rZhaz3qDCMDCumZqqiT7D6hqz-fyvnHX4sckRwpr_9vcst5aMjjOl1e9lm02HCZttmDVpN6uy4GWuGPxOQIExXCDQdkpd7A7dFOWYIs5U9REokdWjt9yIQt5KYbVL-qwktP3GCmm39t6JCGP8YvDIXU7bhfBs-KfOPtrrVv3M864BIW4y5B_kgZjhmkCRZjfZsSNmRflcKh_L1EX35qriyA-etBxons-EA6fIK92dzqGJlpS1P4dYTx7SmE9KCCAFfZWQjsH3QosdZj5bZ5eVTnuulwP5egIi-ULBvCwzQd3g61L8UX9xzqNGQ3uZvco_fNJCHSy9gOt-ZmgVEhj6B26-BopXntbpJckBnC_E6qWCN-D2q3a1SLxLfBWRQIIvfVU8q6fA-jUM9KgWmIy4ZfdXes5gQsWww5I8j0SDZNrVa7kDTi7juJ5GtX2osWmIWv18LLWq6xBswpxmmLQrzNO-r0HZQKlzTDrSraeZW3j9zRvWvGiCJPvhsKJYQuiu8HBObkSIv46_axv2nLy0zh1h-t5J--8XAi9t_T4oFa3hOHcldwS7s66PauHyLBmpJWJ5undK8M85dH7gQCpxOUthpOPeqJGomczU_pVJXKejZ98G7N5XHlAX8XfSboc1dYUp4vxKqxNSxAEbI8pPMPj_MWgjBwER7W1XI7sbCCKNkpBusoNPPstMI2nEBc3wRdDiRqDFxUf4TeYRs5dIeB1cv4Yinvk9GdRNocJ_px66uul7lksTJDFhvZZjZ-h0IQtRxV_-Q9yOofITYG1uXvBVR2_0rqPW6nWX2JBJljDWeOENicbZgRRi6_DzaTagP-BvlZMgZL6RA40XxfmtM1klq8Lbsxk1m9Kbt5Fsa_0TeupDA3yJekximcA",
+    "body": {
+      "limit": 20,
+      "method": "history",
+      "owner": "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a",
+      "number": 1,
+      "time": 1766000000,
+      "code": "0xf18b7f10d20a702d303f4c6c6f77c9d11dcf6b2fd22a40e03cfe5698f8457564"
+    }
+  }
+}

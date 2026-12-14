@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0 — 2026-12-14
+
+Private transactions, on the OysBio Testnet.
+
+- A new Private screen: a private balance, a private send to one wallet or to as many as 200 with one signature and no
+  network fee, adding to the private balance, withdrawing from it, and the private history in pages. Recipients are
+  typed in rows or pasted as a list ("address, amount"); wrong lines are named, and the number of wallets and the total
+  are shown before you sign.
+- The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards.
+  OysBio's validators check it when it is sent. Adding and withdrawing are ordinary, visible transactions.
+- What you sign is shown in words: every recipient with its whole address, every amount, the total, the fee, and that
+  it cannot be undone.
+- "Sent privately" appears only after the wallet has checked a receipt that two of the three validators signed for
+  exactly that order; their addresses are built into the wallet. Without it the wallet says "Not confirmed", keeps the
+  order, and asks again with the same one, which can never pay twice.
+- The key that reads your private history is made in the wallet from your account and kept in memory only while the
+  wallet is unlocked. The text whose signature makes that key is signed for https://app.oys.bio only, and only word for
+  word; from any other site it is refused, in any spelling or encoding.
+- A site cannot read the private balance or the private history through the wallet. It can ask for a private send with
+  `oys_sendPrivateTransaction`; the wallet always asks you first, and the site learns only whether it went through.
+- Orders that a site asks you to sign are shown in words, and refused when they would stay valid for longer than
+  15 minutes or when their recipients are hidden.
+- The address of the private vault is refused as a recipient on every other network, and for tokens and NFTs.
+- No new permission. On the Mainnet the Private screen only says that private transactions run on the Testnet for now.
+
 ## 0.7.5 — 2026-12-12
 
 Sites are connected per account (security review OYS-262).
