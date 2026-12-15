@@ -10,7 +10,18 @@
 //    very same hash from the fields it shows, so the screen says what is signed. The order that registers a history key
 //    is signed only for app.oys.bio and only for the key this wallet makes itself: any other key would let its holder
 //    read the history.
-import { hexToBytes, hashTypedData } from 'viem/utils';
+// 3. The text that makes the keys of the private balance of version 2 ("Open my private OYS balance", the page
+//    app.oys.bio/testnet/shielded; explorer/web/src/lib/shielded-core.js keyText). Its signature can SPEND that balance. The
+//    same rule as for the history text: only https://app.oys.bio, only the exact text for the account in use; every other
+//    request that contains it is refused in any form, from the app as well.
+// 4. The registration of a private address of version 2 (typed data PrivateAddress): payments to the account go to the keys
+//    in it. Only the app may ask (it is the page that has the signature of the text above anyway), and the wallet signs its
+//    own object, rebuilt from the fields with the fixed sentence.
+// 5. The text that takes a balance of version 1 (shielded/ledger/ledger.js claimText). Whoever has the signature can carry it out, so only
+//    the app may ask, only on the Testnet, and only for the way back to the same address: with a private address in the text the balance
+//    would go to whoever holds its keys, and the wallet could not say who that is. (The page never asks for that: a private address that is
+//    registered gets the balance by itself.)
+import { hexToBytes, hashTypedData, getAddress } from 'viem/utils';
 import { VAULT, NETWORKS, LIMITS, historyKeyText, checkOrder, typedData, orderHash, formatAmount, recipientProblem, amountProblem } from './private-tx-core.js';
 
 export const PRIVATE_CHAIN = 69798;
@@ -20,6 +31,12 @@ export const isVault = (a) => String(a ?? '').toLowerCase() === VAULT;
 const MAX_AHEAD = 900 + 60; // seconds; a minute for a clock that is off
 const REFUSE_TEXT = `Only ${PRIVATE_ORIGIN} may ask for the text that opens the private OYS history. Nothing was signed.`;
 const REFUSE_FORM = 'This is not the text OysBio Wallet knows for opening the private OYS history. Nothing was signed.';
+const REFUSE_TEXT_V2 = `Only ${PRIVATE_ORIGIN} may ask for the text that opens the private OYS balance: its signature can spend that balance. Nothing was signed.`;
+const REFUSE_FORM_V2 = 'This is not the text OysBio Wallet knows for opening the private OYS balance. Nothing was signed.';
+const REFUSE_ADDRESS = `Only ${PRIVATE_ORIGIN} may register the private address of this account: payments to it would go to whoever made its keys. Nothing was signed.`;
+const REFUSE_CLAIM = `Only ${PRIVATE_ORIGIN} may ask for the text that takes the version 1 balance of this account out of the private transactions. Nothing was signed.`;
+const REFUSE_CLAIM_FORM = 'This is not the text OysBio Wallet knows for taking back a version 1 balance. Nothing was signed.';
+const REFUSE_CLAIM_TO = 'OysBio Wallet signs this only for a withdrawal back to the same address. With another destination in it the version 1 balance could go to somebody else. Nothing was signed.';
 const REFUSE_ORDER = 'This is not an order of the private book that OysBio Wallet can read. Nothing was signed.';
 
 // letters of other scripts that look like Latin ones
@@ -27,7 +44,30 @@ const LOOKS = { а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', �
 /** Letters and digits only, lower case, look-alikes as Latin: spacing, punctuation and hidden characters do not count. */
 export const squash = (s) => String(s ?? '').normalize('NFKD').toLowerCase().replace(/[^\x00-\x7f]/g, (c) => LOOKS[c] || '').replace(/[^a-z0-9]/g, '');
 const MARKS = ['openmyprivateoyshistory', 'thissignaturemakesthekeythatreadsit', 'oysbioprivatekey'];
-const marked = (s) => { const t = squash(s); return MARKS.some((m) => t.includes(m)); };
+const MARKS_V2 = ['openmyprivateoysbalance', 'thissignaturecanspendmyprivatebalance', 'oysbioshieldedkey'];
+const MARK_CLAIM = 'movemybalanceofversion1to';
+const markedClaim = (s) => squash(s).includes(MARK_CLAIM);
+const marked = (s) => { const t = squash(s); return MARKS.some((m) => t.includes(m)) || MARKS_V2.some((m) => t.includes(m)); };
+const markedV2 = (s) => { const t = squash(s); return MARKS_V2.some((m) => t.includes(m)); };
+
+// The text of version 2, word for word as the page asks for it (shielded-core.js keyText; a test compares the two).
+// The URI is the page of the network; other networks have no text.
+const SHIELDED_URI = { 69798: 'https://app.oys.bio/testnet/shielded', 69797: 'https://app.oys.bio/shielded' };
+export const shieldedKeyText = (owner, chainId, number = 1) => [
+  'app.oys.bio wants you to sign in with your Ethereum account:',
+  getAddress(owner),
+  '',
+  'Open my private OYS balance. This signature can spend my private balance. Sign it only on app.oys.bio or in the OysBio Wallet.',
+  '',
+  `URI: ${SHIELDED_URI[chainId] ?? (() => { throw new Error('There are no private transactions on this network.'); })()}`,
+  'Version: 1',
+  `Chain ID: ${chainId}`,
+  `Nonce: oysbioshieldedkey${number}`,
+  'Issued At: 2026-12-15T00:00:00Z',
+].join('\n');
+
+// The text that takes the version 1 balance back, word for word (shielded-core.js claimText with CLAIM_OUT; a test compares the two).
+export const claimBackText = (until) => `OysBio private transactions, version 2\nMove my balance of version 1 to: the same address, as a public withdrawal\nNetwork: ${PRIVATE_CHAIN}\nValid until: ${until}`;
 
 const utf8 = (bytes) => new TextDecoder('utf-8').decode(bytes);
 function bytesOfHex(s) {
@@ -44,35 +84,54 @@ const unescapeText = (s) => s
   .replace(/&#x([0-9a-f]{1,6});?/gi, (m, h) => { const n = parseInt(h, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
   .replace(/&#(\d{1,7});?/g, (m, d) => (Number(d) <= 0x10ffff ? String.fromCodePoint(Number(d)) : ''))
   .replace(/%([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16)));
-/** Does this text, or anything it plainly encodes, contain the text of the history key? */
-export function readsAsHistoryText(text, depth = 0) {
+function reads(text, test, depth) {
   const s = String(text ?? '');
-  if (marked(s)) return true;
+  if (test(s)) return true;
   if (depth >= 4 || s.length > 20000) return false;
   const inner = [bytesOfHex(s), bytesOfBase64(s)].filter(Boolean).map(utf8);
   const plain = unescapeText(s);
   if (plain !== s) inner.push(plain);
-  return inner.some((x) => readsAsHistoryText(x, depth + 1));
+  return inner.some((x) => reads(x, test, depth + 1));
 }
+/** Does this text, or anything it plainly encodes, contain the text of the history key or the key text of version 2? */
+export const readsAsHistoryText = (text) => reads(text, marked, 0);
+/** The same, for the key text of version 2 only (its signature can spend). */
+export const readsAsShieldedText = (text) => reads(text, markedV2, 0);
+
+/** The same, for the text that takes a balance of version 1. */
+export const readsAsClaimText = (text) => reads(text, markedClaim, 0);
 
 /**
  * A personal_sign request, as the bytes that would be signed (hex). Returns null when it has nothing to do with the
- * history key, { refuse } when it must not be signed, { owner, number } when it is the exact text asked by the app.
+ * private keys, { refuse } when it must not be signed, { owner, number } when it is the exact history text asked by the
+ * app, { owner, number, shielded: true } when it is the exact key text of version 2 asked by the app, { claim: true,
+ * until } when it is the exact text that takes the version 1 balance of the signing account back to the same address.
  */
-export function historyTextRequest(data, origin) {
+export function historyTextRequest(data, origin, now = Math.floor(Date.now() / 1000)) {
   let bytes;
   try { bytes = hexToBytes(data); } catch { return null; }
   const text = utf8(bytes);
-  if (!readsAsHistoryText(text)) return null;
-  if (origin !== PRIVATE_ORIGIN) return { refuse: REFUSE_TEXT };
-  const m = /\n(0x[0-9a-fA-F]{40})\n[\s\S]*\nNonce: oysbioprivatekey([1-9]\d{0,2})\n/.exec(text);
+  if (!readsAsHistoryText(text)) return readsAsClaimText(text) ? claimRequest(text, bytes, origin, now) : null;
+  const v2 = readsAsShieldedText(text);
+  if (origin !== PRIVATE_ORIGIN) return { refuse: v2 ? REFUSE_TEXT_V2 : REFUSE_TEXT };
+  const m = /\n(0x[0-9a-fA-F]{40})\n[\s\S]*\nNonce: oysbio(private|shielded)key([1-9]\d{0,2})\n/.exec(text);
   if (m) {
     try {
-      const want = new TextEncoder().encode(historyKeyText(m[1], PRIVATE_CHAIN, Number(m[2])));
-      if (want.length === bytes.length && want.every((b, i) => b === bytes[i])) return { owner: m[1].toLowerCase(), number: Number(m[2]) };
+      const shielded = m[2] === 'shielded', number = Number(m[3]);
+      const want = new TextEncoder().encode((shielded ? shieldedKeyText : historyKeyText)(m[1], PRIVATE_CHAIN, number));
+      if (want.length === bytes.length && want.every((b, i) => b === bytes[i])) return { owner: m[1].toLowerCase(), number, ...(shielded ? { shielded: true } : {}) };
     } catch { /* not an address: not the exact text */ }
   }
-  return { refuse: REFUSE_FORM };
+  return { refuse: v2 ? REFUSE_FORM_V2 : REFUSE_FORM };
+}
+
+function claimRequest(text, bytes, origin, now) {
+  if (origin !== PRIVATE_ORIGIN) return { refuse: REFUSE_CLAIM };
+  const until = Number((/\nValid until: (\d{10})$/.exec(text) || [])[1] ?? 0);
+  const want = new TextEncoder().encode(claimBackText(until));
+  if (!until || want.length !== bytes.length || !want.every((b, i) => b === bytes[i])) return { refuse: /\nMove my balance of version 1 to: (?!the same address, as a public withdrawal\n)/.test(text) ? REFUSE_CLAIM_TO : REFUSE_CLAIM_FORM };
+  if (until > now + MAX_AHEAD) return { refuse: 'This text would stay valid for longer than 15 minutes: a site could keep it and use it later. Nothing was signed.' };
+  return { claim: true, until };
 }
 
 const strings = (v, out = [], depth = 0) => {
@@ -87,14 +146,19 @@ const count = (v) => (/^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger
 
 /**
  * Typed data asked by a page. Returns null when it has nothing to do with private transactions, { refuse } when it must
- * not be signed, or what is signed, for the screen: { kind: 'one' | 'many' | 'withdraw' | 'key', from, recipients,
+ * not be signed, or what is signed, for the screen: { kind: 'one' | 'many' | 'withdraw' | 'key' | 'address', from, recipients,
  * count, total, fee, number, key, action, typed }. `typed` is the wallet's own object with the same hash: that one is
  * signed. recipients is null when the page sent a list of recipients only as its hash. An order that stays valid for
  * longer than the 15 minutes the service allows is refused: a page could keep its signature and use it on a later day.
  */
 export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
   const all = strings(t && { m: t.message, d: t.domain, p: t.primaryType, r: t.recipients });
-  if (all.some((s) => readsAsHistoryText(s)) || marked(all.join('')) || marked(strings(Object.values((t && t.message) || {}).map((v) => (typeof v === 'object' ? '' : v))).join(''))) return { refuse: origin === PRIVATE_ORIGIN ? REFUSE_FORM : REFUSE_TEXT };
+  const flat = strings(Object.values((t && t.message) || {}).map((v) => (typeof v === 'object' ? '' : v))).join('');
+  if (all.some((s) => readsAsHistoryText(s)) || marked(all.join('')) || marked(flat)) {
+    const v2 = all.some((s) => readsAsShieldedText(s)) || markedV2(all.join('')) || markedV2(flat);
+    return { refuse: origin === PRIVATE_ORIGIN ? (v2 ? REFUSE_FORM_V2 : REFUSE_FORM) : v2 ? REFUSE_TEXT_V2 : REFUSE_TEXT };
+  }
+  if (all.some((s) => readsAsClaimText(s)) || markedClaim(all.join('')) || markedClaim(flat)) return { refuse: origin === PRIVATE_ORIGIN ? REFUSE_CLAIM_FORM : REFUSE_CLAIM };
   const d = (t && t.domain) || {};
   if (!isVault(d.verifyingContract) && squash(d.name) !== 'oysbioprivatetransactions') return null;
   try {
@@ -102,6 +166,15 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
     const tail = { nonce: count(m.nonce), deadline: count(m.deadline), salt: lc(m.salt) };
     const { EIP712Domain, ...types } = t.types;
     const asked = hashTypedData({ domain: t.domain, types, primaryType: t.primaryType, message: m });
+    if (t.primaryType === 'PrivateAddress') {
+      if (origin !== PRIVATE_ORIGIN) return { refuse: REFUSE_ADDRESS };
+      const fields = { owner: lc(m.owner), payKey: lc(m.payKey), viewKey: lc(m.viewKey), fromKey: lc(m.fromKey), number: count(m.number), time: count(m.time) };
+      const typed = registrationTyped(fields);
+      if (!typed) return { refuse: REFUSE_ORDER };
+      const { EIP712Domain: own, ...mine } = typed.types;
+      if (hashTypedData({ ...typed, types: mine }) !== asked) return { refuse: REFUSE_ORDER };
+      return { kind: 'address', from: fields.owner, recipients: null, count: 0, total: null, fee: null, number: fields.number, action: typed.message.action, typed };
+    }
     if (tail.deadline > now + MAX_AHEAD) return { refuse: 'This order would stay valid for longer than 15 minutes: a site could keep it and use it later. Nothing was signed.' };
     const is = (order) => { checkOrder(order); return orderHash(order, PRIVATE_CHAIN) === asked; };
     if (t.primaryType === 'PrivateSend' || t.primaryType === 'PrivateWithdrawal') {
@@ -138,6 +211,20 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
     }
   } catch { /* not readable */ }
   return { refuse: REFUSE_ORDER };
+}
+
+// The registration of a private address of version 2, as the page builds it (shielded-core.js registrationData), or null.
+const fieldsOf = (list) => list.map(([name, type]) => ({ name, type }));
+const REGISTRATION = fieldsOf([['action', 'string'], ['owner', 'address'], ['payKey', 'bytes32'], ['viewKey', 'bytes32'], ['fromKey', 'bytes32'], ['number', 'uint32'], ['time', 'uint64']]);
+const DOMAIN_FIELDS = fieldsOf([['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]);
+function registrationTyped({ owner, payKey, viewKey, fromKey, number, time }) {
+  const word = (h) => /^0x[0-9a-f]{64}$/.test(h);
+  if (!/^0x[0-9a-f]{40}$/.test(owner) || ![payKey, viewKey, fromKey].every(word) || !(number >= 1 && number <= 0xffffffff) || !Number.isSafeInteger(time)) return null;
+  return {
+    types: { EIP712Domain: DOMAIN_FIELDS, PrivateAddress: REGISTRATION }, primaryType: 'PrivateAddress',
+    domain: { name: 'OysBio Private Transactions', version: '2', chainId: PRIVATE_CHAIN, verifyingContract: VAULT },
+    message: { action: 'Let others pay this wallet privately. This pays nothing and opens nothing.', owner: getAddress(owner), payKey, viewKey, fromKey, number: String(number), time: String(time) },
+  };
 }
 
 /**

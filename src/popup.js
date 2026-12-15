@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { V2_PAGE } from './core/private-v2.js';
 import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -1053,6 +1054,16 @@ const screens = {
       title = 'Send this privately?';
       body = `<section class="card prev"><div class="pbal">${esc(formatAmount(total))}<small>${sym}</small></div><p class="small muted center">${list.length === 1 ? 'to one wallet' : `in total, to ${list.length} wallets`}, no network fee</p>${recipientsHtml(list, list.length === 1)}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Left after</dt><dd id="pafter">…</dd></dl><div class="note warn">This cannot be undone. Not on the chain, but this site knows the recipients and the amounts.</div>`;
       yes = busy ? 'Waiting for 2 validators…' : 'Sign and send';
+    } else if (p.kind === 'sign' && p.payload.shielded) {
+      // the key text of version 2: its signature can spend the private balance (core/private-guard.js; app.oys.bio only)
+      title = 'Open your private balance on this site?';
+      body = `<div class="card"><p>This page gets the keys of the private balance (version 2) of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">Whoever has this signature can spend that balance. OysBio Wallet gives it to app.oys.bio only.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      yes = 'Open the balance';
+    } else if (p.kind === 'sign' && p.payload.claim) {
+      // the text that takes the version 1 balance back to the same address (core/private-guard.js; app.oys.bio only)
+      title = 'Take back your version 1 balance?';
+      body = `<div class="card"><p>The whole version 1 balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) goes back to this same address on the OysBio Testnet.</p><p class="small muted">This withdrawal is public: everybody sees the address and the amount. The site shows the amount afterwards. It cannot be undone.</p></div><dl class="card kv"><dt>Valid until</dt><dd>${esc(new Date(p.payload.claim.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</dd></dl><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      yes = 'Sign';
     } else if (p.kind === 'sign' && p.payload.history) {
       title = 'Open your private history on this site?';
       body = `<div class="card"><p>This page gets the key that reads the private balance and every private transaction of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">It cannot spend anything with it. OysBio Wallet shows the same history itself: open Private in the wallet.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
@@ -1060,7 +1071,10 @@ const screens = {
     } else if (p.kind === 'typed' && p.payload.priv) {
       const v = p.payload.priv;
       const sym = esc(st.network.symbol);
-      if (v.kind === 'key') {
+      if (v.kind === 'address') {
+        title = 'Register your private address?';
+        body = `<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
+      } else if (v.kind === 'key') {
         title = 'Register the key of your private history?';
         body = `<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
       } else {
@@ -1129,6 +1143,20 @@ function privateGate() {
   if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
   const d = priv.data;
   if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
+  // version 2 is open: the screens of version 1 would only offer what nobody takes in any more
+  if (d.ended) {
+    return `${top(true)}<div class="pad">
+      ${head('Private transactions', 'Version 2 runs in the OysBio App')}
+      <ul class="facts" id="private-ended">
+        <li>${ic('clock')}<div><b>Version 1 has ended</b><span>Nothing is sent, added or withdrawn on this screen any more.</span></div></li>
+        <li>${ic('coins')}<div><b>Every balance was moved</b><span>Only its own address can take it, in the app: as a private balance, or back to the address on the chain, in public.</span></div></li>
+        <li>${ic('shield')}<div><b>Version 2 works with proofs</b><span>The app makes the proof in your browser, and this wallet signs. The validators do not see who pays whom or how much.</span></div></li>
+      </ul>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${backBtn()}<a class="btn" id="private-v2" href="${V2_PAGE}" target="_blank" rel="noreferrer">Open version 2</a></div>
+    </div>`;
+  }
   if (d.keyless) return page(`<div class="card">${empty('key', esc(d.keyless))}</div>`, `${backBtn()}<button class="btn" data-act="go" data-view="accounts" type="button">Choose an account</button>`);
   if (d.needKey) {
     return `${top(true)}<div class="pad">
@@ -1197,7 +1225,7 @@ function loadPrivate() {
       priv.loading = false;
       if (isPrivate(view.name) && !busy) render();
     });
-  } else if (view.name === 'private' && !priv.data.needKey && !priv.data.keyless && !priv.hist && !priv.herr) loadHistory();
+  } else if (view.name === 'private' && !priv.data.ended && !priv.data.needKey && !priv.data.keyless && !priv.hist && !priv.herr) loadHistory();
 }
 // the send form as it stands: what is typed, read into view.form
 function privateKeep(f) {

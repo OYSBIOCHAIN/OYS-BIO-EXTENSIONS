@@ -69,12 +69,11 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Lists the permissions you gave to contracts and revokes them.
 
 **Private transactions (testnet)**
-- Keep a private balance and send from it to one wallet, or to as many as 200 with one signature and no network fee.
-  The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards.
-  OysBio's validators check it when it is sent. Adding to the private balance and withdrawing from it are ordinary,
-  visible transactions.
-- The wallet shows "sent" only with a receipt that two of the three validators signed. The key that reads the history is
-  made in the wallet, stays in memory while it is unlocked, and no site can read the balance or the history through it.
+- Transfers with zero-knowledge proofs run in the [OysBio App](https://app.oys.bio/testnet/shielded); the wallet signs.
+  Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
+  transfer when the law requires it. Not independently audited.
+- The text that opens the private balance can spend it, so it is signed for app.oys.bio only, word for word. Every other
+  site is refused.
 
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
@@ -116,7 +115,7 @@ permissions scan and Swap are on OysBio Chain.
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
 | **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (with private transactions on the Testnet also the orders you sign, encrypted to the validators' service), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (private transfers on the Testnet are made by the OysBio App, not by the extension), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 

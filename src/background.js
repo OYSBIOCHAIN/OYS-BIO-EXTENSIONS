@@ -11,6 +11,7 @@ import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, 
 import { api as mainnetApi } from './core/api.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import { privateClient } from './core/private-tx.js';
+import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
 import { PRIVATE_NET, isVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
 import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
 import MARKET from './core/market-assets.json';
@@ -455,6 +456,8 @@ async function quantumDescribe(n, e) {
 // locks. What has to survive a sleeping service worker (an order that is not confirmed yet) is kept in session storage,
 // encrypted with the key of the wallet's own vault: unreadable while the wallet is locked, gone when the browser closes.
 const priv = privateClient({ url: NETWORKS.testnet.rpc, network: PRIVATE_NET });
+// Is version 2 open? Then nothing of version 1 is signed here any more. What is remembered is that one yes, nothing of the user.
+const privateEnded = switchWatch({ explorer: NETWORKS.testnet.explorer, keep: { get: async () => (await L.get('privateV2')).privateV2, set: (yes) => (yes ? L.set({ privateV2: true }) : L.remove('privateV2')) } });
 const PRIVATE_ONLY = 'Private transactions run on the Testnet for now. Switch to the OysBio Testnet to use them.';
 const PRIVATE_KEYLESS = 'This account has no key in this wallet: it can be watched, but it cannot sign a private transaction or open a private history.';
 const PRIVATE_STORE = 'privateWaiting';
@@ -483,6 +486,7 @@ async function privateNote(address, change) {
 }
 // the account and the network of a private action; signing ones must name both, as the screen showed them
 async function privateContext(args, signing) {
+  if (signing && (await privateEnded())) throw new Error(PRIVATE_ENDED);
   const [l0, s0] = await Promise.all([local(), session()]);
   const a = s0.vault && s0.vault.accounts[Math.min(l0.selected, s0.vault.accounts.length - 1)];
   if (a && !['hd', 'key'].includes(a.type)) throw new Error(PRIVATE_KEYLESS);
@@ -1020,6 +1024,7 @@ const uiActions = {
     const [l0, s0] = await Promise.all([local(), session()]);
     const n0 = netOf(l0);
     if (n0.key !== 'testnet') return { available: false, networkName: n0.name };
+    if (await privateEnded()) return { available: true, ended: true };
     const a0 = s0.vault && s0.vault.accounts[Math.min(l0.selected, s0.vault.accounts.length - 1)];
     if (a0 && !['hd', 'key'].includes(a0.type)) return { available: true, keyless: PRIVATE_KEYLESS };
     const { account, address } = await privateContext(args, false);
@@ -1179,10 +1184,10 @@ const uiActions = {
         } else if (p.kind === 'sign') {
           // asked again here, with the account that signs: the text of the private history is signed for the app only
           const h = historyTextRequest(p.payload.data, p.origin);
-          if (h && (h.refuse || h.owner !== address.toLowerCase())) out = E.internal(h.refuse || 'This text is for another account. Nothing was signed.');
+          if (h && (h.refuse || (!h.claim && h.owner !== address.toLowerCase()))) out = E.internal(h.refuse || 'This text is for another account. Nothing was signed.');
           else {
             out = { result: await account.signMessage({ message: { raw: p.payload.data } }) };
-            if (h) told = { secret: true };
+            if (h && !h.claim) told = { secret: true };
           }
         } else if (p.kind === 'typed') {
           const v = privateTyped(p.payload.typed, p.origin);
@@ -1383,6 +1388,7 @@ async function handleRpc(msg, sender) {
     if (address && req.from && req.from !== address.toLowerCase()) return E.unauthorized();
     if (n.key !== 'testnet') return rpcError(4901, 'Private transactions run on the OysBio Testnet for now. Switch the wallet to it first (wallet_switchEthereumChain).');
     if (address && req.recipients.some(([a]) => same(a, address))) return E.params('That is your own address.');
+    if (await privateEnded()) return rpcError(4200, PRIVATE_ENDED);
     return ask('private', origin, tabId, msg.id, { recipients: req.recipients, network: n.key, who: req.from || (address ? address.toLowerCase() : null) }, sender.documentId);
   }
 
@@ -1452,10 +1458,12 @@ async function handleRpc(msg, sender) {
       if (message.length > 200000) return E.params('The message is too long.');
       const data = isHex(message) ? message : stringToHex(message);
       if (address && isAddress(String(who || '')) && who.toLowerCase() !== address.toLowerCase()) return E.unauthorized();
-      // the text that makes the key of the private history: app.oys.bio only, and only word for word
+      // the text that makes the key of the private history or the keys of the private balance of version 2, and the one that takes a
+      // version 1 balance back (it names no account: the account in the request signs): app.oys.bio only, and only word for word
       const h = historyTextRequest(data, origin);
       if (h && h.refuse) return rpcError(4100, h.refuse);
-      if (h && address && h.owner !== address.toLowerCase()) return E.unauthorized();
+      if (h && !h.claim && address && h.owner !== address.toLowerCase()) return E.unauthorized();
+      if (h && h.claim && !isAddress(String(who || ''))) return E.params('personal_sign needs the account of this text.');
       let text = null;
       let hidden = false;
       try {
@@ -1466,7 +1474,7 @@ async function handleRpc(msg, sender) {
       } catch {
         text = null;
       }
-      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? { history: true } : {}) }, sender.documentId);
+      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true } : { history: true }) : {}) }, sender.documentId);
     }
     case 'eth_signTypedData_v4': {
       if (!connected) return E.unauthorized();

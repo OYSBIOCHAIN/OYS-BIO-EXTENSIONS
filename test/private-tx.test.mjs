@@ -5,12 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { privateKeyToAccount } from 'viem/accounts';
-import { stringToHex, bytesToHex, hexToBytes } from 'viem';
+import { stringToHex, bytesToHex, hexToBytes, hashTypedData } from 'viem';
 import * as C from '../src/core/private-tx-core.js';
 import { privateClient } from '../src/core/private-tx.js';
-import { historyTextRequest, privateTyped, pagePrivateSend, checkRecipients, readsAsHistoryText, PRIVATE_ORIGIN, PRIVATE_NET } from '../src/core/private-guard.js';
+import { historyTextRequest, privateTyped, pagePrivateSend, checkRecipients, readsAsHistoryText, readsAsShieldedText, readsAsClaimText, shieldedKeyText, claimBackText, PRIVATE_ORIGIN, PRIVATE_NET } from '../src/core/private-guard.js';
+import { V2_PAGE, opened, switchWatch, versionTwo } from '../src/core/private-v2.js';
 import { sealWithKey, openWithKey, createBox } from '../src/core/vault.js';
 import { NETWORKS } from '../src/core/networks.js';
 import { privateMock, TEST_NET, ATTESTORS, STRANGER } from './private-mock.mjs';
@@ -654,6 +655,106 @@ test('typed data: registering a history key is for the app only; the history tex
   assert.equal(privateTyped(note({ text: 'hello' }, { primaryType: 'PrivateSend', types: { PrivateSend: [{ name: 'text', type: 'string' }] } }), EVIL), null);
 });
 
+// ---- version 2 (app.oys.bio/testnet/shielded): the text that makes the keys of the private balance, whose signature can spend it,
+// and the registration of a private address
+const SH = shieldedKeyText(alice.address, 69798);
+const PAGE_CORE = path.join(HERE, '..', '..', 'explorer', 'web', 'src', 'lib', 'shielded-core.js');
+const ORIGINS = [EVIL, 'http://app.oys.bio', 'https://app.oys.bio.evil.example', 'https://oys.bio', 'https://dex.oys.bio', 'https://app.oys.bio:8443', 'https://APP.oys.bio', 'https://app-oys.bio', 'https://xn--pp-oys-bio.example', 'chrome-extension://abc', 'null', '', undefined];
+
+test('the key text of version 2 is the page\'s own text, word for word (full project only)', async (t) => {
+  if (!fs.existsSync(PAGE_CORE)) return t.skip('explorer not in this checkout');
+  const page = await import(pathToFileURL(PAGE_CORE));
+  assert.equal(SH, page.keyText(alice.address, 69798, 1));
+  assert.equal(shieldedKeyText(bob.address.toLowerCase(), 69798, 7), page.keyText(bob.address.toLowerCase(), 69798, 7));
+  assert.equal(shieldedKeyText(alice.address, 69797), page.keyText(alice.address, 69797));
+  for (const id of [1, 0, 69799, 31337, undefined, null]) {
+    assert.throws(() => page.keyText(alice.address, id), /no private transactions on this network/, String(id));
+    assert.throws(() => shieldedKeyText(alice.address, id), /no private transactions on this network/, String(id));
+  }
+  // and the registration the page asks for has the hash of the object the wallet signs
+  const entry = { owner: alice.address.toLowerCase(), pk: 12345678901234567890n, E: hexToBytes(`0x${'ab'.repeat(32)}`), F: hexToBytes(`0x${'cd'.repeat(32)}`), number: 2, time: 1797000000 };
+  const asked = JSON.parse(JSON.stringify(page.registrationData(entry, 69798)));
+  const v = privateTyped(asked, PRIVATE_ORIGIN);
+  assert.equal(v.kind, 'address');
+  const strip = ({ types: { EIP712Domain, ...types }, ...rest }) => ({ ...rest, types });
+  assert.equal(hashTypedData(strip(v.typed)), page.registrationHash(entry, 69798));
+});
+
+test('the key text of version 2: the app gets exactly it, every other site is refused, in any form', () => {
+  assert.ok(SH.startsWith('app.oys.bio wants you to sign in with your Ethereum account:\n'));
+  assert.ok(SH.includes('This signature can spend my private balance. Sign it only on app.oys.bio'));
+  // the URI is the page of the network: never the page of version 1, never the page of the other network
+  assert.ok(SH.includes('\nURI: https://app.oys.bio/testnet/shielded\nVersion: 1\nChain ID: 69798\n'));
+  assert.ok(shieldedKeyText(alice.address, 69797).includes('\nURI: https://app.oys.bio/shielded\nVersion: 1\nChain ID: 69797\n'));
+  assert.equal(shieldedKeyText(alice.address, 69797).replace('https://app.oys.bio/shielded', 'https://app.oys.bio/testnet/shielded').replace('Chain ID: 69797', 'Chain ID: 69798'), SH);
+  assert.throws(() => shieldedKeyText(alice.address, 1), /no private transactions on this network/);
+  assert.deepEqual(historyTextRequest(stringToHex(SH), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1, shielded: true });
+  assert.deepEqual(historyTextRequest(stringToHex(shieldedKeyText(alice.address, 69798, 12)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 12, shielded: true });
+  for (const o of ORIGINS) assert.match(historyTextRequest(stringToHex(SH), o).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance: its signature can spend/, String(o));
+  // each mark alone is enough
+  const lines = SH.split('\n');
+  for (const keepOnly of [lines[3], 'This signature can spend my private balance', 'Open my private OYS balance', lines[8]]) {
+    assert.ok(readsAsShieldedText(keepOnly) && readsAsHistoryText(keepOnly), keepOnly);
+    for (const o of [EVIL, PRIVATE_ORIGIN]) assert.ok(historyTextRequest(stringToHex(keepOnly), o).refuse, `${keepOnly} from ${o}`);
+  }
+  const b = new TextEncoder().encode(SH), hex = bytesToHex(b);
+  const variants = {
+    'a word changed': SH.replace('Sign it only on app.oys.bio', 'Sign it only on evil.example'),
+    'another site': SH.replace('app.oys.bio wants you', 'evil.example wants you'),
+    'another URI': SH.replace('https://app.oys.bio/testnet/shielded', 'https://evil.example/shielded'),
+    'the URI of version 1': SH.replace('https://app.oys.bio/testnet/shielded', 'https://app.oys.bio/testnet/private'),
+    'the URI of the mainnet': SH.replace('https://app.oys.bio/testnet/shielded', 'https://app.oys.bio/shielded'),
+    'another day': SH.replace('2026-12-15', '2026-12-16'),
+    'the mainnet': shieldedKeyText(alice.address, 69797),
+    'address in lower case': SH.replace(alice.address, alice.address.toLowerCase()),
+    'number with a zero': SH.replace('oysbioshieldedkey1', 'oysbioshieldedkey01'),
+    'upper case': SH.toUpperCase(),
+    'double spaces': SH.replace(/ /g, '  '),
+    'windows lines': SH.replace(/\n/g, '\r\n'),
+    'text before it': `Welcome!\n\n${SH}`,
+    'zero-width characters': SH.split('').join('​'),
+    'Cyrillic letters': SH.replace(/o/g, 'о').replace(/e/g, 'е').replace(/a/g, 'а'),
+    'full width': [...SH].map((c) => (c > ' ' && c < '\x7f' ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c)).join(''),
+    'hex as text': hex,
+    'hex with spaces': hex.slice(2).match(/../g).join(' '),
+    'base64': Buffer.from(b).toString('base64'),
+    'base64url': Buffer.from(b).toString('base64url'),
+    'percent encoding': encodeURIComponent(SH),
+    'JSON escapes': [...SH].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''),
+    'HTML entities': [...SH].map((c) => `&#${c.charCodeAt(0)};`).join(''),
+    'the history text and this one': `${TEXT}\n${SH}`,
+  };
+  for (const [name, v] of Object.entries(variants)) {
+    assert.match(historyTextRequest(stringToHex(v), PRIVATE_ORIGIN).refuse, /private OYS balance/, `${name} from the app`);
+    assert.match(historyTextRequest(stringToHex(v), EVIL).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance/, `${name} from another site`);
+  }
+  assert.ok(historyTextRequest(bytesToHex(Uint8Array.of(0xef, 0xbb, 0xbf, ...b)), PRIVATE_ORIGIN).refuse, 'byte order mark');
+  // the history text of version 1 keeps its own answer
+  assert.deepEqual(historyTextRequest(stringToHex(TEXT), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1 });
+  for (const ok of ['hello', 'Open my private notes', 'my private balance is fine']) assert.equal(historyTextRequest(stringToHex(ok), EVIL), null, ok);
+});
+
+test('typed data of version 2: a private address is registered for the app only, word for word; the key text inside typed data is refused', () => {
+  const fields = { owner: alice.address, payKey: `0x${'01'.repeat(32)}`, viewKey: `0x${'ab'.repeat(32)}`, fromKey: `0x${'cd'.repeat(32)}`, number: '1', time: '1797000000' };
+  const reg = (more = {}, domain = {}) => ({
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PrivateAddress: [['action', 'string'], ['owner', 'address'], ['payKey', 'bytes32'], ['viewKey', 'bytes32'], ['fromKey', 'bytes32'], ['number', 'uint32'], ['time', 'uint64']].map(([name, type]) => ({ name, type })) },
+    primaryType: 'PrivateAddress',
+    domain: { name: 'OysBio Private Transactions', version: '2', chainId: 69798, verifyingContract: C.VAULT, ...domain },
+    message: { action: 'Let others pay this wallet privately. This pays nothing and opens nothing.', ...fields, ...more },
+  });
+  const v = privateTyped(reg(), PRIVATE_ORIGIN);
+  assert.deepEqual([v.kind, v.from, v.number, v.action], ['address', alice.address.toLowerCase(), 1, 'Let others pay this wallet privately. This pays nothing and opens nothing.']);
+  for (const o of ORIGINS) assert.match(privateTyped(reg(), o).refuse, /^Only https:\/\/app\.oys\.bio may register the private address/, String(o));
+  for (const bad of [reg({ action: 'Let others pay this wallet privately.' }), reg({ payKey: '0x01' }), reg({ number: '0' }), reg({ number: 'x' }), reg({ time: '-1' }), reg({}, { version: '1' }), reg({}, { chainId: 69797 }), reg({}, { verifyingContract: `0x${'12'.repeat(20)}` })]) {
+    assert.ok(privateTyped(bad, PRIVATE_ORIGIN)?.refuse, JSON.stringify(bad.message).slice(0, 80) + JSON.stringify(bad.domain));
+  }
+  const note = (message) => ({ domain: { name: 'Note', chainId: 69798 }, types: { EIP712Domain: [], Note: [{ name: 'text', type: 'string' }] }, primaryType: 'Note', message });
+  for (const m of [{ text: SH }, { text: stringToHex(SH) }, { a: 'Open my private ', b: 'OYS balance' }, { deep: [{ x: { y: 'this signature CAN spend my private-balance' } }] }, { 'oysbio shielded key 1': 'x' }]) {
+    assert.match(privateTyped(note(m), EVIL).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance/, JSON.stringify(m).slice(0, 60));
+    assert.match(privateTyped(note(m), PRIVATE_ORIGIN).refuse, /private OYS balance/, JSON.stringify(m).slice(0, 60));
+  }
+});
+
 test('a private send asked by a page: exact amounts in wei, real addresses, no double ones', () => {
   assert.deepEqual(pagePrivateSend({ to: bob.address, amount: oys('1') }), { from: null, recipients: [[bob.address, oys('1')]] });
   assert.equal(pagePrivateSend({ from: alice.address, recipients: [[bob.address, oys('1')], [carol, oys('2')]] }).recipients.length, 2);
@@ -664,7 +765,7 @@ test('a private send asked by a page: exact amounts in wei, real addresses, no d
 });
 
 test('the sources write nothing private: no console, no local storage in the private files; the signature is not returned', () => {
-  for (const f of ['private-tx.js', 'private-guard.js', 'private-tx-core.js']) {
+  for (const f of ['private-tx.js', 'private-guard.js', 'private-tx-core.js', 'private-v2.js']) {
     const s = fs.readFileSync(path.join(HERE, '..', 'src', 'core', f), 'utf8').replace(/\/\/.*$/gm, '');
     assert.equal(/console\.|localStorage|chrome\.|setBadge/.test(s), false, f);
   }
@@ -672,4 +773,103 @@ test('the sources write nothing private: no console, no local storage in the pri
   assert.equal(/console\./.test(bg), false);
   assert.equal(/L\.set\([^;]*(PRIVATE_STORE|privateWaiting)/.test(bg), false);
   assert.ok(hexToBytes('0x00'));
+});
+
+// ---- version 2 takes the place of version 1: when, and what the wallet goes by
+const OPEN = { chainId: 69798, open: true, final: 1, claims: { total: '1', entries: 0 } };
+test('version 2 is open with a first step that two validators signed, and not before; the same rule as in the app', async () => {
+  const cases = [[OPEN, true], [{ ...OPEN, final: 90_000, claims: null }, true], [{ ...OPEN, final: 0 }, false], [{ ...OPEN, open: false }, false], [{ ...OPEN, open: 'yes' }, false], [{ ...OPEN, final: '1' }, false], [{ ...OPEN, chainId: 69797 }, false], [{ available: false, open: false }, false], [{}, false], [null, false], [undefined, false]];
+  for (const [info, yes] of cases) assert.equal(opened(info), yes, JSON.stringify(info));
+  const app = path.join(HERE, '..', '..', 'explorer', 'web', 'src', 'lib', 'private-switch.js');
+  if (fs.existsSync(app)) { const its = await import(pathToFileURL(app)); for (const [info, yes] of cases) assert.equal(its.opened(info), yes, JSON.stringify(info)); }
+  assert.equal(V2_PAGE, 'https://app.oys.bio/testnet/shielded');
+});
+test('the question whether version 2 is open names nobody, and an answer that cannot be read says nothing', async () => {
+  const seen = [];
+  const with_ = (r) => versionTwo({ explorer: 'https://explorer-testnet.oys.bio', fetchImpl: async (u, o) => { seen.push([u, o]); if (r instanceof Error) throw r; return r; } });
+  assert.equal(await with_(Response.json(OPEN)), true);
+  assert.equal(await with_(Response.json({ available: false, open: false })), false);
+  assert.equal(await with_(Response.json({ error: { code: 'busy' } }, { status: 503 })), null);
+  assert.equal(await with_(new Response('<!doctype html>')), null);
+  assert.equal(await with_(Response.json({})), null);
+  assert.equal(await with_(new Error('offline')), null);
+  for (const [u, o] of seen) { assert.equal(u, 'https://explorer-testnet.oys.bio/api/shielded/info'); assert.equal(o.credentials, 'omit'); assert.equal(o.redirect, 'error'); assert.equal(o.method, undefined); assert.equal(o.body, undefined); }
+});
+test('what the wallet goes by: the answer, kept for a minute when it is no; without one what it saw last', async () => {
+  let t = 1_000_000, says = { available: false, open: false }, kept, asked = 0;
+  const keep = { get: async () => kept, set: async (yes) => { kept = yes || undefined; } };
+  const make = () => switchWatch({ explorer: 'x', keep, now: () => t, fetchImpl: async () => { asked++; if (!says) throw new Error('offline'); return Response.json(says); } });
+  let ended = make();
+  assert.equal(await ended(), false);
+  assert.equal(await ended(), false);
+  assert.equal(asked, 1);
+  says = OPEN;
+  t += 59_000; assert.equal(await ended(), false);
+  t += 2_000; assert.equal(await ended(), true);
+  assert.equal(kept, true);
+  assert.equal(asked, 2);
+  // a new worker while the explorer does not answer: what was seen last counts
+  says = null; ended = make();
+  assert.equal(await ended(), true);
+  // no answer is never kept as a no, and is asked again at once
+  kept = undefined; ended = make();
+  assert.equal(await ended(), false);
+  says = OPEN;
+  assert.equal(await ended(), true);
+  // the explorer says itself that there is no version 2 (a new test chain): version 1 is back
+  says = { available: false, open: false }; ended = make();
+  assert.equal(await ended(), false);
+  assert.equal(kept, undefined);
+});
+
+// ---- version 2: the text that takes a version 1 balance back to the same address (a public withdrawal)
+const SOON = Math.floor(Date.now() / 1000) + 840;
+const BACK = claimBackText(SOON);
+
+test('the claim text: word for word the one of the page', { skip: fs.existsSync(PAGE_CORE) ? false : 'the page is not in this copy' }, async () => {
+  const page = await import(pathToFileURL(PAGE_CORE).href);
+  assert.equal(BACK, page.claimText({ chainId: 69798, to: page.CLAIM_OUT, until: SOON }));
+});
+
+test('the claim text: only the app, only the way back to the same address, only for minutes', () => {
+  assert.equal(BACK, `OysBio private transactions, version 2\nMove my balance of version 1 to: the same address, as a public withdrawal\nNetwork: 69798\nValid until: ${SOON}`);
+  assert.deepEqual(historyTextRequest(stringToHex(BACK), PRIVATE_ORIGIN), { claim: true, until: SOON });
+  for (const o of ORIGINS) assert.match(historyTextRequest(stringToHex(BACK), o).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that takes the version 1 balance/, String(o));
+  // the sentence alone, in any form, is refused from every site
+  for (const part of ['Move my balance of version 1 to', 'move MY balance-of version 1 to:', 'Mоve my bаlance of version 1 to', 'M\u200bove my balance of version 1 to', encodeURIComponent('Move my balance of version 1 to: x'), stringToHex('Move my balance of version 1 to: x'), Buffer.from('Move my balance of version 1 to: x').toString('base64')]) {
+    assert.ok(readsAsClaimText(part), part);
+    for (const o of [EVIL, PRIVATE_ORIGIN]) assert.ok(historyTextRequest(stringToHex(part), o)?.refuse, `${part} from ${o}`);
+  }
+  // another destination: said in its own words
+  const key = 'oyst' + '1'.repeat(103);
+  for (const to of [key, EVIL, bob.address, `${key}, the same address, as a public withdrawal`, 'the same address']) {
+    assert.match(historyTextRequest(stringToHex(BACK.replace('the same address, as a public withdrawal', to)), PRIVATE_ORIGIN).refuse, /only for a withdrawal back to the same address/, to);
+  }
+  // one thing changed: refused from the app too
+  const bytes = new TextEncoder().encode(BACK);
+  const changed = {
+    'the mainnet': BACK.replace('Network: 69798', 'Network: 69797'), 'another network': BACK.replace('Network: 69798', 'Network: 1'),
+    'no time': BACK.replace(/\nValid until: \d+$/, ''), 'a word for the time': BACK.replace(/\d+$/, 'NaN'), 'a time with a sign': BACK.replace(/until: /, 'until: +'), 'a zero': BACK.replace(/\d+$/, '0000000000'),
+    'a line more': `${BACK}\n`, 'a space': BACK.replace(':', ': '), 'other lines first': `Hello\n${BACK}`, 'windows lines': BACK.replace(/\n/g, '\r\n'), 'capitals': BACK.toUpperCase(), 'a look-alike letter': BACK.replace('o', 'о'),
+    'a hidden character': BACK.replace('balance', 'bal\u200bance'),
+  };
+  for (const [name, v] of Object.entries(changed)) {
+    assert.ok(historyTextRequest(stringToHex(v), PRIVATE_ORIGIN).refuse, `${name} from the app`);
+    assert.match(historyTextRequest(stringToHex(v), EVIL).refuse, /^Only https:\/\/app\.oys\.bio/, `${name} from another site`);
+  }
+  assert.ok(historyTextRequest(bytesToHex(Uint8Array.of(0xef, 0xbb, 0xbf, ...bytes)), PRIVATE_ORIGIN).refuse, 'byte order mark');
+  // a signature that a site could keep for a later day
+  assert.deepEqual(historyTextRequest(stringToHex(claimBackText(2000000900)), PRIVATE_ORIGIN, 2000000000), { claim: true, until: 2000000900 });
+  assert.match(historyTextRequest(stringToHex(claimBackText(2000003600)), PRIVATE_ORIGIN, 2000000000).refuse, /longer than 15 minutes/);
+  for (const ok of ['Move my balance', 'version 1 to 2', 'OysBio private transactions, version 2']) assert.equal(historyTextRequest(stringToHex(ok), EVIL), null, ok);
+});
+
+test('the claim text inside typed data: refused from every site, the app included', () => {
+  const note = (message) => ({ domain: { name: 'x' }, types: { EIP712Domain: [{ name: 'name', type: 'string' }], Note: [{ name: 'text', type: 'string' }] }, primaryType: 'Note', message });
+  for (const m of [{ text: BACK }, { text: stringToHex(BACK) }, { a: 'Move my balance of ', b: 'version 1 to' }, { deep: [{ x: { y: 'move my balance of version-1 to' } }] }, { 'move my balance of version 1 to': 1 }]) {
+    assert.match(privateTyped(note(m), EVIL).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that takes the version 1 balance/, JSON.stringify(m).slice(0, 60));
+    assert.match(privateTyped(note(m), PRIVATE_ORIGIN).refuse, /taking back a version 1 balance/, JSON.stringify(m).slice(0, 60));
+  }
+  // the order types of version 1 are still read: their domain name and version do not count as this text
+  assert.equal(privateTyped(typedOf(C.sendOrder({ from: alice.address, to: bob.address, amount: oys('1'), nonce: 3, now: Math.floor(Date.now() / 1000) })), PRIVATE_ORIGIN).kind, 'one');
 });
