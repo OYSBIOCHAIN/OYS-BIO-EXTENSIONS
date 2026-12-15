@@ -2,8 +2,10 @@
 // private-tx-core.js, the same file the app and the service use (audit/private-tx-20261214/API.md).
 //
 // What this file keeps apart:
-//   - requests go out only as boxes encrypted to a service key that two of the three validators signed; nothing is
-//     encrypted to any other key;
+//   - requests go out only as boxes encrypted to a service key of today: one that two of the three pinned validators
+//     signed together with its first and its last second, and whose time has not run out. Nothing is encrypted to any
+//     other key, and nothing at all while the clock of this device and the one of the service differ by more than 15
+//     minutes. A key whose time is over is loaded again before the next request;
 //   - "final" counts only with a receipt of exactly this order that two of the three validators signed. Anything else
 //     is "not confirmed", never "sent";
 //   - the signature that makes the history key is made here, turned into the key and dropped. Keys live in this object
@@ -11,13 +13,22 @@
 //   - nothing is written anywhere and nothing is logged.
 import {
   checkServiceKey, request, readRequest, historyKeyText, historyKey, historyKeyOrder, sendOrder, sendManyOrder, withdrawOrder, checkOrder, typedData, orderHash, orderSigned,
-  checkReceipt, openEntry, checkStatement, checkBalanceProof, totalOf, LIMITS,
+  checkReceipt, openEntry, checkStatement, checkBalanceProof, totalOf, formatAmount, LIMITS,
 } from './private-tx-core.js';
 
 const KINDS = ['sent', 'received', 'added', 'withdrawal', 'paid', 'opening'];
+const STATES = ['open', 'waiting', 'paused', 'stopped'];
+const stateOf = (s) => (STATES.includes(s) ? s : 'waiting');
 const MAX_KEY_NUMBER = 999;
+const CLOCK = 900; // seconds the clock of this device and the one of the service may differ
 // the only answers that end an order which may already have been taken in: it was not, and cannot be any more
 const FIRM = new Set(['order', 'signature', 'expired', 'nonce', 'balance', 'contract', 'key']);
+// the answer got lost, or says itself that it does not know: the order can be in the book, so it is asked again as it is
+const LOST = new Set(['offline', 'answer', 'unknown']);
+// A small amount to an address that has no private balance yet is refused by the service (API.md, section 5). The
+// wallet cannot know that before; it says it in its own words, the same as the app.
+const FIRST_ONE = `The first amount for an address without a private balance is at least ${formatAmount(LIMITS.firstAmount)} OYS.`;
+const FIRST_MANY = `At least one of these addresses has no private balance yet. The first amount for it is at least ${formatAmount(LIMITS.firstAmount)} OYS.`;
 // texts of the service are shown as plain text, one line, not longer than this
 const clean = (s, max = 220) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, ' ').trim().slice(0, max);
 const isWei = (v) => typeof v === 'string' && /^\d{1,30}$/.test(v);
@@ -36,7 +47,9 @@ const OFFLINE = 'The private service does not answer right now. Your private bal
 
 export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a), now = () => Date.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const chainId = network.chainId;
-  const sec = () => Math.floor(now() / 1000);
+  const local = () => Math.floor(now() / 1000);
+  let offset = 0; // a device whose clock is a little wrong goes by the clock of the service (never by more than CLOCK)
+  const sec = () => local() + offset;
   const keys = new Map(); // `${owner}|${number}` -> the history key
   let epoch = 0; // goes up with clear(): what was started before a lock keeps nothing after it
   let svc = null;
@@ -61,24 +74,39 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
     return j.result;
   }
 
-  // what the service says about itself, kept for a minute; the key in it must carry the signatures of two validators
+  // What the service says about itself, kept for a minute, and never past the last second of its key. Its time must be
+  // within 15 minutes of this device's clock: with another time than the real one a service could get an order that it
+  // can hold back for hours. The key must be in force and carry the signatures of two pinned validators; when there is
+  // none yet (the second validator has not signed today's), key is null and nothing can be sent.
   async function info(fresh = false) {
-    if (!fresh && svc && now() - svc.at < 60000) return svc.info;
+    if (!fresh && svc && svc.info.key && now() - svc.at < 60000 && sec() <= svc.info.until) return svc.info;
+    svc = null; // what fails to be read again is not used in its place
     const i = await rpc('oys_privateInfo', []);
-    if (!i || i.chainId !== chainId || String(i.vault).toLowerCase() !== network.vault) throw new PrivateError('The private service is not the one of the OysBio Testnet. Nothing was sent to it.', 'service');
-    try {
-      checkServiceKey(i.serviceKey, network);
-    } catch {
-      throw new PrivateError('The key of the private service does not carry the signatures of two validators. Nothing was sent to it.', 'service');
+    if (!i || typeof i !== 'object' || i.chainId !== chainId || String(i.vault).toLowerCase() !== network.vault) throw new PrivateError('The private service is not the one of the OysBio Testnet. Nothing was sent to it.', 'service');
+    const d = typeof i.time === 'number' ? i.time - local() : NaN;
+    if (!Number.isFinite(d) || Math.abs(d) > CLOCK) throw new PrivateError('The clock of this device and the one of the private service differ by more than 15 minutes. Let your device set its time by itself, then try again. Nothing was sent.', 'clock');
+    offset = Math.abs(d) > 5 ? Math.trunc(d) : 0;
+    let key = null;
+    let until = 0;
+    if (i.serviceKey != null) {
+      try {
+        key = checkServiceKey(i.serviceKey, network, sec());
+        until = i.serviceKey.until;
+      } catch {
+        throw new PrivateError('The key of the private service is not signed by two validators, or it is out of date. Nothing was sent to it.', 'service');
+      }
     }
-    svc = { at: now(), info: { key: i.serviceKey.key, state: ['open', 'waiting', 'paused'].includes(i.state) ? i.state : 'waiting', fee: i.limits && i.limits.withdrawFee, confirmations: Number.isSafeInteger(i.confirmations) ? i.confirmations : 20 } };
+    const l = i.limits && typeof i.limits === 'object' ? i.limits : {};
+    svc = { at: now(), info: { key, until, state: stateOf(i.state), fee: l.withdrawFee, minDeposit: isWei(l.minDeposit) ? l.minDeposit : null, confirmations: Number.isSafeInteger(i.confirmations) ? i.confirmations : 20 } };
     return svc.info;
   }
 
-  // one sealed request and its answer; when the service cannot read the box, once more with its present key
+  // One sealed request and its answer. When the service cannot read the box (it has a new key), or says that the clocks
+  // differ, once more after `info` was read again.
   async function exchange(method, make) {
     for (let fresh = false; ; fresh = true) {
       const i = await info(fresh);
+      if (!i.key) throw new PrivateError('Two validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.', 'waiting');
       const q = make(i.key);
       let a;
       try {
@@ -94,6 +122,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
         throw new PrivateError('The answer of the private service cannot be read.', 'answer');
       }
       if (!out || typeof out !== 'object') throw new PrivateError('The answer of the private service cannot be read.', 'answer');
+      if (out.error && out.error.code === 'time' && !fresh) continue;
       return out;
     }
   }
@@ -123,7 +152,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
   // the balance, and what the validators last signed that they owe this account
   async function balance(account, number = 1) {
     const b = await read(account, 'balance', number);
-    if (!isWei(b.balance) || !Number.isSafeInteger(b.nonce) || b.nonce < 0) throw new PrivateError('The answer of the private service cannot be read.', 'answer');
+    if (String(b.owner ?? '').toLowerCase() !== account.address.toLowerCase() || !isWei(b.balance) || !Number.isSafeInteger(b.nonce) || b.nonce < 0) throw new PrivateError('The answer of the private service cannot be read.', 'answer');
     let listed = null;
     let listProblem = '';
     if (b.proof && b.statement) {
@@ -137,7 +166,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
     const t = b.today && typeof b.today === 'object' ? b.today : {};
     const left = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
     return {
-      balance: b.balance, nonce: b.nonce, state: ['open', 'waiting', 'paused'].includes(b.state) ? b.state : 'waiting', listed, listProblem,
+      balance: b.balance, nonce: b.nonce, state: stateOf(b.state), listed, listProblem, account: b.account === true,
       open: (Array.isArray(b.open) ? b.open : []).filter((o) => o && isWei(o.left) && isAddr(o.to)).slice(0, 20).map((o) => ({ to: o.to, left: o.left })),
       today: { orders: left(t.orders), recipients: left(t.recipients), withdrawals: left(t.withdrawals), withdraw: isWei(t.withdraw) ? t.withdraw : null },
     };
@@ -210,8 +239,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
         if (a.error) throw refused(a.error);
       } catch (e) {
         if (!(e instanceof PrivateError)) throw e;
-        const lost = e.code === 'offline' || e.code === 'answer';
-        if (unsure ? FIRM.has(e.code) : !lost) throw e;
+        if (unsure ? FIRM.has(e.code) : !LOST.has(e.code)) throw e.code === 'first' ? new PrivateError(order.type === 'many' ? FIRST_MANY : FIRST_ONE, 'first') : e;
         unsure = true;
         continue;
       }
@@ -231,6 +259,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
 
   // registers the history key; returns its number (a newer one when the owner has replaced it on another device)
   async function open(account, number = 1) {
+    await info(); // the time in the order is the one of the service
     for (let i = 0, n = number; i < 6; i++) {
       const order = historyKeyOrder({ owner: account.address, key: (await key(account, n)).publicKey, number: n, now: sec() });
       const signature = await signOrder(account, order);
@@ -246,5 +275,6 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
     throw new PrivateError('Two validators have to take in the key, and only one answered so far. Try again in a moment.', 'waiting');
   }
 
-  return { info, key, balance, history, build, spends, signOrder, submit, open, action: (order) => typedData(order, chainId).message.action, hash: (order) => orderHash(order, chainId), clear: () => { epoch++; keys.clear(); svc = null; } };
+  // time: unix seconds by the clock of the service, as far as it was last read (orders are made with it)
+  return { info, key, balance, history, build, spends, signOrder, submit, open, time: sec, action: (order) => typedData(order, chainId).message.action, hash: (order) => orderHash(order, chainId), clear: () => { epoch++; keys.clear(); svc = null; } };
 }

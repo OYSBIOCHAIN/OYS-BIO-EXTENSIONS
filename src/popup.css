@@ -534,6 +534,8 @@ textarea.plist-in { min-height: 95px; height: 95px; padding: 9px; resize: none; 
 .psum.off { background: var(--bad-bg); }
 .psum-bad { margin: 6px 4px 0; font-size: 11px; line-height: 1.4; }
 .psum-none { margin: 0 4px; }
+.psum-first { margin: 6px 4px 0; font-size: 11px; line-height: 1.4; }
+.padd-min { margin: 6px 2px 0; }
 input.pto { padding-left: 11px; padding-right: 11px; font-size: 12px; letter-spacing: -.02em; line-height: 20px; }
 /* what is signed: whole addresses, exact amounts */
 .prev { padding: 14px 14px 12px; }

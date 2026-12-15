@@ -22,7 +22,11 @@ Private transactions, on the OysBio Testnet.
   `oys_sendPrivateTransaction`; the wallet always asks you first, and the site learns only whether it went through.
 - Orders that a site asks you to sign are shown in words, and refused when they would stay valid for longer than
   15 minutes or when their recipients are hidden.
-- The address of the private vault is refused as a recipient on every other network, and for tokens and NFTs.
+- The address of the private vault is refused as a recipient on every other network, and for tokens and NFTs. On the
+  Testnet less than 1 tOYS to the vault is refused too, because the validators do not count it, and so is a transfer to
+  it from the quantum vault.
+- Requests are encrypted only to the service key of the day that two validators signed with its times, and nothing is
+  sent while the clock of the device and the one of the service differ by more than 15 minutes.
 - No new permission. On the Mainnet the Private screen only says that private transactions run on the Testnet for now.
 
 ## 0.7.5 — 2026-12-12

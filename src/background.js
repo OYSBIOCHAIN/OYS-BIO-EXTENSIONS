@@ -161,15 +161,21 @@ async function feeQuote(n, tx, from) {
 }
 
 // The address of the private vault belongs to the Testnet's own rules; nobody has a key for it. Coins sent there on any
-// other network, and tokens or NFTs sent there on any network, are lost for good.
-function vaultProblem(n, to, coinOnly) {
+// other network, and tokens or NFTs sent there on any network, are lost for good. On the Testnet less than the smallest
+// deposit (LIMITS.minDeposit, 1 tOYS) is credited to nobody: the validators' service does not count it, and nobody can
+// take it out again. value: the coins that would go there (wei), when it is known.
+function vaultProblem(n, to, coinOnly, value) {
   if (!isVault(to)) return '';
   if (n.key !== 'testnet') return `That is the address of the private vault, which exists on the OysBio Testnet only. On ${n.name} nobody can use it: what is sent there is lost. Nothing was sent.`;
-  return coinOnly ? '' : 'The private vault holds only the coin of the network. Tokens, NFTs and contract calls sent there are lost. Nothing was sent.';
+  if (!coinOnly) return 'The private vault holds only the coin of the network. Tokens, NFTs and contract calls sent there are lost. Nothing was sent.';
+  if (value !== undefined && BigInt(value) < PRIVATE_LIMITS.minDeposit) return `Less than ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${n.symbol} sent to the private vault is credited to nobody and is lost. Nothing was sent.`;
+  return '';
 }
 async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   if (!isAddress(String(to || ''))) throw new Error('Enter a valid 0x address.');
-  const lost = vaultProblem(n, to, !token && !nft);
+  const coin = !token && !nft;
+  const typed = String(amount ?? '').trim();
+  const lost = vaultProblem(n, to, coin, coin && /^\d+(\.\d+)?$/.test(typed) ? parseEther(typed) : undefined);
   if (lost) throw new Error(lost);
   if (nft) {
     if (!isAddress(String(nft)) || !/^\d+$/.test(String(tokenId))) throw new Error('Unknown NFT.');
@@ -206,7 +212,7 @@ function dappTx(t, from, n) {
     return hexToBigInt(v);
   };
   const tx = { to: t.to ? getAddress(t.to) : undefined, data: data || undefined, value: big(t.value, 'value') || 0n };
-  const lost = n ? vaultProblem(n, tx.to, !data || data === '0x') : '';
+  const lost = n ? vaultProblem(n, tx.to, !data || data === '0x', tx.value) : '';
   if (lost) throw new Error(lost);
   const gas = big(t.gas ?? t.gasLimit, 'gas');
   if (gas) tx.gas = gas;
@@ -370,6 +376,9 @@ async function quantumStillWaiting(c, hash) {
 // the call must go through when made from the vault (an eth_call from its address: no signature is involved)
 async function quantumCall(ctx, args) {
   const { n, v, c } = ctx;
+  // the validators' service counts only transactions that go to the private vault themselves; coins that a contract
+  // passes on to it (the quantum vault is one) belong to nobody there
+  if (isVault(args.to)) throw new Error('Coins that the quantum vault sends to the private vault are credited to nobody and are lost: only a transaction from your own account counts. Nothing was signed.');
   const tx = await buildSend(n, v.address, { to: args.to, amount: args.amount, token: args.token || undefined });
   const value = tx.value || 0n;
   const data = tx.data || '0x';
@@ -493,12 +502,13 @@ async function privateStillOpen(address) {
 const PRIVATE_STATE = {
   paused: 'Private transactions are paused at the moment. Your private balance stays where it is; nothing was signed.',
   waiting: 'Fewer than two validators answer at the moment, so nothing can be confirmed. Nothing was signed. Try again in a few minutes.',
+  stopped: 'The validators have stopped and an operator has to look. Your private balance is kept; nothing was signed.',
 };
 // checks what is to be signed against the balance and the limits; returns the order, not signed yet
 async function privateOrder({ account, address }, args) {
   const withdraw = args.kind === 'withdraw';
   const note = (await privateNotes())[address.toLowerCase()] || {};
-  if (note.waiting && note.waiting.order.deadline * 1000 + 60000 > Date.now()) throw new Error('An earlier private order is not confirmed yet. Open the Private screen and press "Check again" before you sign another one.');
+  if (note.waiting && note.waiting.order.deadline + 60 > priv.time()) throw new Error('An earlier private order is not confirmed yet. Open the Private screen and press "Check again" before you sign another one.');
   let plan;
   if (withdraw) {
     const to = String(args.to || '').trim();
@@ -554,17 +564,24 @@ async function privateSend(ctx, args) {
     return { ...r, action, plan, deadline: order.deadline };
   });
 }
+// Less than the smallest deposit lies in the vault and belongs to nobody. The wallet goes by its own number, or by the
+// service's when that one is larger.
+const addSmallest = (i) => (i && i.minDeposit !== null && BigInt(i.minDeposit) > PRIVATE_LIMITS.minDeposit ? BigInt(i.minDeposit) : PRIVATE_LIMITS.minDeposit);
+const addTooSmall = (least) => `Smallest amount to add: ${formatAmount(least)} ${NETWORKS.testnet.symbol}. Less than that is credited to nobody. Nothing was sent.`;
 async function privateAddValue(args) {
   const amount = String((args && args.amount) || '');
   const problem = amountProblem(/^\d{1,27}$/.test(amount) ? BigInt(amount) : null);
   if (problem) throw new Error(problem);
+  if (BigInt(amount) < PRIVATE_LIMITS.minDeposit) throw new Error(addTooSmall(PRIVATE_LIMITS.minDeposit));
   const i = await priv.info(true);
-  if (i.state !== 'open') throw new Error(i.state === 'paused' ? 'Private transactions are paused at the moment. Nothing was sent.' : 'Fewer than two validators answer at the moment. Nothing was sent. Try again in a few minutes.');
+  if (i.state !== 'open') throw new Error(i.state === 'paused' ? 'Private transactions are paused at the moment. Nothing was sent.' : i.state === 'stopped' ? 'The validators have stopped and an operator has to look. Nothing was sent.' : 'Fewer than two validators answer at the moment. Nothing was sent. Try again in a few minutes.');
+  if (!i.key) throw new Error('Two validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.');
+  if (BigInt(amount) < addSmallest(i)) throw new Error(addTooSmall(addSmallest(i)));
   return BigInt(amount);
 }
 const privateShown = (w) => (w ? {
   state: w.state, problem: w.problem || '', at: w.at, kind: w.order.type === 'withdraw' ? 'withdraw' : 'send', action: priv.action(w.order),
-  count: w.order.type === 'many' ? w.order.recipients.length : 1, order: priv.hash(w.order), expired: w.order.deadline * 1000 < Date.now(),
+  count: w.order.type === 'many' ? w.order.recipients.length : 1, order: priv.hash(w.order), expired: w.order.deadline < priv.time(),
 } : null);
 
 const mediaCache = new Map();

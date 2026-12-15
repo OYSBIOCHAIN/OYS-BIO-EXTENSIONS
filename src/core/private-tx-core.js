@@ -1,6 +1,6 @@
 // Private transactions of OysBio Chain (Testnet): everything a wallet or a page needs, without a page around it. It builds
-// what a wallet signs, encrypts requests, opens the own history and checks what the validators signed. The service
-// (private-tx/) uses this same file. The format is described in audit/private-tx-20261214/API.md.
+// what a wallet signs, encrypts requests, opens the own history and checks what the validators signed. The validators'
+// service uses this same file. How to use it: https://docs.oys.bio/private-transactions
 // No network, no storage, no async: plain functions over @noble and viem's pure helpers.
 import { x25519 } from '@noble/curves/ed25519';
 import { secp256k1 } from '@noble/curves/secp256k1';
@@ -14,10 +14,12 @@ import { getAddress, hashTypedData, isAddress } from 'viem/utils';
 export const VAULT = '0x4f797342696f2070726976617465207661756c74'; // the ASCII text "OysBio private vault"
 // What is fixed for each network: who signs, and where the service is. The mainnet has no entry.
 export const NETWORKS = {
-  69798: { chainId: 69798, vault: VAULT, attestors: ['0x8aeae45474eeaf762eba0e8c2b05cd2f7db41fdf', '0xe3576956a049b5b24bc5458a7477e51c662026af', '0xe5b69fbc46078769dd267170e64d175866bf7f73'], threshold: 2, api: 'https://app.oys.bio/testnet/api/private', rpc: 'https://testnet-rpc.oys.bio' },
+  69798: { chainId: 69798, vault: VAULT, attestors: ['0x8aeae45474eeaf762eba0e8c2b05cd2f7db41fdf', '0xe3576956a049b5b24bc5458a7477e51c662026af', '0xe5b69fbc46078769dd267170e64d175866bf7f73'], threshold: 2, api: 'https://explorer-testnet.oys.bio/api/private', rpc: 'https://testnet-rpc.oys.bio' },
 };
 export const LIMITS = {
-  minAmount: 10n ** 16n, // 0.01 OYS: a send, a withdrawal, a deposit
+  minAmount: 10n ** 16n, // 0.01 OYS: a send, a withdrawal
+  minDeposit: 10n ** 18n, // 1 OYS: adding coins. A smaller transfer to the vault is not counted, and nobody can get it back
+  firstAmount: 10n ** 18n, // 1 OYS: a send to an address that has no private balance yet
   maxRecipients: 200,
   maxValid: 900, // seconds an order may be valid
   withdrawFee: 10n ** 15n, // 0.001 OYS
@@ -171,18 +173,29 @@ export const historyKeyOrder = ({ owner, key, number = 1, now }) => ({ type: 'ke
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const isCount = (v, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(v) && v >= 0 && v <= max;
 const isWei = (v) => typeof v === 'string' && /^(0|[1-9]\d{0,26})$/.test(v);
+// A history key must be one that can be used: the only written form of a point (below 2^255 - 19), and not one of the few
+// points that give everybody the same secret. Otherwise nothing could be sealed to it.
+const P25519 = 2n ** 255n - 19n;
+export function historyKeyProblem(key) {
+  let v = 0n;
+  for (const x of fromHex(key, 32).reverse()) v = (v << 8n) | BigInt(x); // little endian
+  if (v >= P25519) return 'This history key cannot be used.';
+  try { x25519.getSharedSecret(new Uint8Array(32).fill(9), fromHex(key, 32)); return ''; } catch { return 'This history key cannot be used.'; }
+}
+const PARTS = { one: 'type,from,to,amount,nonce,deadline,salt', many: 'type,from,recipients,nonce,deadline,salt', withdraw: 'type,from,to,amount,fee,nonce,deadline,salt', key: 'type,owner,key,number,time' };
+const isText = (form, v) => typeof v === 'string' && form.test(v); // a list with one text in it looks like the text to a pattern
 export function checkOrder(order) {
   const bad = (text, line) => { throw Object.assign(new Error(text), { code: 'order', ...(line === undefined ? {} : { line }) }); };
-  if (!order || typeof order !== 'object') bad('This order cannot be read.');
-  const want = { one: 'type,from,to,amount,nonce,deadline,salt', many: 'type,from,recipients,nonce,deadline,salt', withdraw: 'type,from,to,amount,fee,nonce,deadline,salt', key: 'type,owner,key,number,time' }[order.type];
-  if (!want || Object.keys(order).sort().join() !== want.split(',').sort().join()) bad('This order cannot be read.');
+  if (!order || typeof order !== 'object' || Array.isArray(order) || typeof order.type !== 'string' || !Object.hasOwn(PARTS, order.type)) bad('This order cannot be read.');
+  if (Object.keys(order).sort().join() !== PARTS[order.type].split(',').sort().join()) bad('This order cannot be read.');
   if (order.type === 'key') {
-    if (!ADDRESS.test(order.owner) || !/^0x[0-9a-f]{64}$/.test(order.key) || !isCount(order.number, 0xffffffff) || order.number < 1 || !isCount(order.time)) bad('This order cannot be read.');
+    if (!isText(ADDRESS, order.owner) || !isText(/^0x[0-9a-f]{64}$/, order.key) || !isCount(order.number, 0xffffffff) || order.number < 1 || !isCount(order.time)) bad('This order cannot be read.');
+    if (historyKeyProblem(order.key)) bad(historyKeyProblem(order.key));
     return order;
   }
-  if (!ADDRESS.test(order.from) || !isCount(order.nonce) || !isCount(order.deadline) || !/^0x[0-9a-f]{64}$/.test(order.salt)) bad('This order cannot be read.');
+  if (!isText(ADDRESS, order.from) || !isCount(order.nonce) || !isCount(order.deadline) || !isText(/^0x[0-9a-f]{64}$/, order.salt)) bad('This order cannot be read.');
   const line = (to, amount, i, self) => {
-    if (typeof to !== 'string' || !ADDRESS.test(to) || !isWei(amount)) bad('This order cannot be read.', i);
+    if (!isText(ADDRESS, to) || !isWei(amount)) bad('This order cannot be read.', i);
     const p = recipientProblem(to, { self }) || amountProblem(BigInt(amount));
     if (p) bad(p, i);
   };
@@ -258,22 +271,39 @@ export function historyKey({ owner, chainId, number = 1, signature }) {
 const boxKey = (shared, eph, pub, use) => hkdf(sha256, shared, concat(eph, pub), enc.encode(`OysBio private box v1|${use}`), 44);
 // the text is filled up with spaces, so its length says little about what is inside
 const SIZES = [1024, 4096, 16384, 65536, 262144];
-function pad(text) {
-  const b = enc.encode(text);
+export function pad(text) {
+  const b = typeof text === 'string' ? enc.encode(text) : text;
   const size = SIZES.find((s) => s >= b.length);
   if (!size) throw new Error('too long');
   const out = new Uint8Array(size).fill(32);
   out.set(b);
   return out;
 }
+// The entries of the histories stay on the servers for good, and most of what is in them are hashes and signatures. So every run of
+// 16 to 510 hexadecimal digits in the text of an entry stands as bytes: the byte 1, their number, and the bytes. JSON never holds a
+// byte 1, so the text comes back exactly as it was, and a text without one is read as ever.
+export function packed(text) {
+  const parts = [];
+  let from = 0;
+  for (const m of text.matchAll(/(?:[0-9a-f]{2}){8,255}/g)) {
+    parts.push(text.slice(from, m.index), Uint8Array.of(1, m[0].length / 2), fromHex('0x' + m[0]));
+    from = m.index + m[0].length;
+  }
+  return concat(...parts, text.slice(from));
+}
+export function unpacked(b) {
+  let text = '', from = 0;
+  for (let i; (i = b.indexOf(1, from)) >= 0; from = i + 2 + b[i + 1]) text += dec.decode(b.subarray(from, i)) + toHex(b.subarray(i + 2, i + 2 + b[i + 1])).slice(2);
+  return text + dec.decode(b.subarray(from));
+}
 export const boxKeyPair = (privateKey = randomBytes(32)) => ({ privateKey, publicKey: toHex(x25519.getPublicKey(privateKey)) });
-export function sealBox(publicKey, value, use) {
+export function sealBox(publicKey, value, use, form = (text) => text) {
   const pub = fromHex(publicKey, 32);
   const e = randomBytes(32);
   const eph = x25519.getPublicKey(e);
   const shared = x25519.getSharedSecret(e, pub);
   const k = boxKey(shared, eph, pub, use);
-  return { box: toBase64(concat(eph, gcm(k.slice(0, 32), k.slice(32)).encrypt(pad(JSON.stringify(value))))), eph: toHex(eph), shared };
+  return { box: toBase64(concat(eph, gcm(k.slice(0, 32), k.slice(32)).encrypt(pad(form(JSON.stringify(value)))))), eph: toHex(eph), shared };
 }
 export function openBox(privateKey, box, use) { // throws when it was not made for this key and this use
   const b = fromBase64(box);
@@ -281,7 +311,7 @@ export function openBox(privateKey, box, use) { // throws when it was not made f
   const eph = b.slice(0, 32);
   const shared = x25519.getSharedSecret(privateKey, eph);
   const k = boxKey(shared, eph, x25519.getPublicKey(privateKey), use);
-  return { value: JSON.parse(dec.decode(gcm(k.slice(0, 32), k.slice(32)).decrypt(b.slice(32)))), eph: toHex(eph), shared };
+  return { value: JSON.parse(unpacked(gcm(k.slice(0, 32), k.slice(32)).decrypt(b.slice(32)))), eph: toHex(eph), shared };
 }
 // The answer to a request, under the secret the request already made: random 12 bytes | encrypted text.
 const answerKey = (shared, eph) => hkdf(sha256, shared, fromHex(eph, 32), enc.encode('OysBio private answer v1'), 32);
@@ -334,32 +364,40 @@ export function checkAttestors(hash, signatures, { attestors, threshold }) {
   if (who.size < threshold || who.size !== signatures.length) throw new Error('Not enough validators have signed this.');
   return [...who];
 }
-// The key that requests are encrypted to. It is signed by the attestors, so nobody in between can put another one there.
-export const serviceKeyHash = (chainId, key) => keccak('\x19OysBio private service key v1\n', ...netBytes(chainId), fromHex(key, 32));
-export function checkServiceKey({ key, signatures }, network) {
-  checkAttestors(serviceKeyHash(network.chainId, key), signatures, network);
-  return key;
+// The key that requests are encrypted to: { key, from, until, signatures }. The service makes a new one every day and forgets
+// the old one, so what was recorded on the way cannot be opened later. The attestors sign it with its times, so nobody in
+// between can put another one there, and an old one is worth nothing. now: unix seconds, by a clock that is right.
+export const KEY_TIMES = { longest: 172800, early: 900 }; // at most two days from its first to its last second
+export const serviceKeyHash = (chainId, { key, from, until }) => keccak('\x19OysBio private service key v2\n', ...netBytes(chainId), fromHex(key, 32), num(from, 8), num(until, 8));
+export function checkServiceKey(k, network, now) {
+  if (!isCount(now)) throw new Error('The time is missing.');
+  if (!k || !isCount(k.from) || !isCount(k.until) || k.until - k.from > KEY_TIMES.longest || now > k.until || now < k.from - KEY_TIMES.early) throw new Error('The key of the private service is out of date.');
+  checkAttestors(serviceKeyHash(network.chainId, k), k.signatures, network);
+  return k.key;
 }
 
 // A receipt. Every order is one step of the book; the validators sign the "head" after it:
 //   head = keccak256(mark | chain ID 32 | vault 20 | rest 32 | at 8 | order 32 | lines 32)
 // rest hides everything else (the step before, the state after). lines is the root of a tree with always 256 leaves, one
-// for each account the step gave something to, the others empty: a receipt shows its own line only, and nobody can see how
-// many lines there were.
+// for each account the step gave something to, the others empty, all in random places: a receipt shows its own line only, and
+// neither how many lines there were nor which place in the list it had. order is the same in every receipt of one step:
+// two recipients who compare their receipts see that they were paid by the same order.
 export const LINE_KINDS = { transfer: 1, deposit: 2, payout: 3, opening: 4 };
-const LINES = 256;
+export const LINES = 256;
 const ZERO32 = new Uint8Array(32);
 export const headHash = ({ chainId, rest, at, order, lines }) => keccak(MARK, ...netBytes(chainId), fromHex(rest, 32), num(at, 8), fromHex(order, 32), fromHex(lines, 32));
 export const lineHash = ({ salt, kind, account, other, amount, ref }) => keccak(Uint8Array.of(0), fromHex(salt, 32), Uint8Array.of(kind), fromHex(account, 20), fromHex(other, 20), num(amount, 16), fromHex(ref, 32));
 const nodeHash = (a, b) => keccak(Uint8Array.of(1), fromHex(a, 32), fromHex(b, 32));
-// lines: [{ kind, account, other, amount, ref }]; saltAt(i): 32 bytes nobody can guess. Returns { root, receiptLine(i) }.
-export function lineTree(lines, saltAt) {
-  if (lines.length > LINES) throw new Error('too many lines');
+// lines: [{ kind, account, other, amount, ref }]; saltAt(place): 32 bytes nobody can guess; placeAt(i): the leaf of line i,
+// a different one for each. Returns { root, receiptLine(i) }.
+export function lineTree(lines, saltAt, placeAt = (i) => i) {
+  const at = new Map(lines.map((l, i) => [placeAt(i), l]));
+  if (lines.length > LINES || at.size !== lines.length) throw new Error('too many lines');
   const none = { kind: 0, account: '0x' + '00'.repeat(20), other: '0x' + '00'.repeat(20), amount: 0n, ref: toHex(ZERO32) };
-  const all = Array.from({ length: LINES }, (_, i) => ({ ...(lines[i] || none), salt: toHex(saltAt(i)) }));
+  const all = Array.from({ length: LINES }, (_, i) => ({ ...(at.get(i) || none), salt: toHex(saltAt(i)) }));
   const rows = [all.map(lineHash)];
   while (rows.at(-1).length > 1) rows.push(rows.at(-1).reduce((out, h, i, row) => (i % 2 ? out : [...out, nodeHash(h, row[i + 1])]), []));
-  const receiptLine = (i) => ({ index: i, salt: all[i].salt, kind: all[i].kind, account: all[i].account, other: all[i].other, amount: String(all[i].amount), ref: all[i].ref, path: rows.slice(0, -1).map((row, d) => row[(i >> d) ^ 1]) });
+  const receiptLine = (line) => { const i = placeAt(line); return { index: i, salt: all[i].salt, kind: all[i].kind, account: all[i].account, other: all[i].other, amount: String(all[i].amount), ref: all[i].ref, path: rows.slice(0, -1).map((row, d) => row[(i >> d) ^ 1]) }; };
   return { root: rows.at(-1)[0], receiptLine };
 }
 // Checks a receipt { v, chainId, at, order, rest, lines, line?, signatures }. Returns { head, signers }; throws with a text.
@@ -379,7 +417,7 @@ export function checkReceipt(r, network) {
 // ---- the history: one envelope for each entry, sealed to the history key of its owner ----
 // entry.kind: 'sent', 'received', 'added' (a deposit), 'withdrawal' (the order), 'paid' (coins of a withdrawal left the
 // vault), 'opening' (a balance from before this service).
-export const sealEntry = (publicKey, entry) => sealBox(publicKey, entry, 'history').box;
+export const sealEntry = (publicKey, entry) => sealBox(publicKey, entry, 'history', packed).box;
 // Opens an entry and checks that the receipt in it says the same as the entry. Throws when it is not for this key;
 // returns { ...entry, verified: true } or { ...entry, verified: false, problem }.
 export function openEntry(key, box, { owner, network }) {
@@ -416,12 +454,14 @@ export function checkStatement(s, network) {
 }
 // An account is listed under a number that hides its address; the blind lets its owner, and nobody else, check it.
 export const accountId = (owner, blind) => keccak(Uint8Array.of(2), fromHex(blind, 32), fromHex(owner.toLowerCase(), 20));
-export const balanceLeaf = (salt, id, wei) => keccak(Uint8Array.of(3), fromHex(salt, 32), fromHex(id, 32), num(wei, 32));
-export const balanceNode = nodeHash;
+// SHA-256 here: the validators make this tree new for every list, with other salts and other places each time, so that nobody
+// can see from his own path that an account beside his has moved.
+export const balanceLeaf = (salt, id, wei) => toHex(sha256(concat(Uint8Array.of(3), fromHex(salt, 32), fromHex(id, 32), num(wei, 32))));
+export const balanceNode = (a, b) => toHex(sha256(concat(Uint8Array.of(4), fromHex(a, 32), fromHex(b, 32))));
 // proof: { blind, salt, amount, index, path }. Returns the amount (wei) the signed list owes the owner.
 export function checkBalanceProof(proof, statement, owner) {
   let at = balanceLeaf(proof.salt, accountId(owner, proof.blind), proof.amount);
-  proof.path.forEach((h, d) => { at = Math.floor(proof.index / 2 ** d) % 2 ? nodeHash(h, at) : nodeHash(at, h); });
+  proof.path.forEach((h, d) => { at = Math.floor(proof.index / 2 ** d) % 2 ? balanceNode(h, at) : balanceNode(at, h); });
   if (at !== statement.root) throw new Error('This balance is not in the list the validators signed.');
   return BigInt(proof.amount);
 }

@@ -830,7 +830,7 @@ const screens = {
         <button class="action" data-act="go" data-view="privateAdd" type="button"${off ? ' disabled' : ''}><span class="fi">${ic('plus')}</span>Add</button>
         <button class="action" data-act="go" data-view="privateWithdraw" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('receive')}</span>Withdraw</button>
       </div>
-      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Fewer than two validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : ''}
+      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Fewer than two validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : d.state === 'stopped' ? '<div class="note warn">The validators have stopped and an operator has to look. Your private balance is kept, and you can still read it.</div>' : ''}
       ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Its time is over: check once more, then look at the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
       ${noteHtml()}
       <section class="card list phist" id="phist">${privateHistoryHtml()}</section>
@@ -949,7 +949,8 @@ const screens = {
       ${head('Add to private balance', 'From this account on the Testnet', 'private')}
       <div class="card field-group">
         <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="pmax" type="button">Max</button></div>
-        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p></div>
+        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
+        <p class="small muted padd-min" id="padd-min">${esc(addMinimum())}</p></div>
       </div>
       ${q ? `<dl class="card kv"><dt>Goes to</dt><dd>the private vault <span class="mono">${esc(short(PRIVATE_VAULT))}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${sym}</dd><dt>Counts after</dt><dd>20 blocks, about a minute</dd></dl>${q.enough ? '' : `<div class="note bad">Not enough ${sym} for the amount plus the fee.</div>`}` : ''}
       <p class="small muted pfine">Adding is an ordinary transaction: the amount and this address are visible on the chain. What you send from the private balance afterwards is not.</p>
@@ -1098,6 +1099,10 @@ const screens = {
 };
 
 // ---- private transactions: what the screens share (0.8.0) ----
+// the two smallest amounts, in the app's words: less than the first lies in the vault and belongs to nobody; the second is
+// for an address that has no private balance yet (only the service knows which ones those are)
+const addMinimum = () => `Smallest amount to add: ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${st.network.symbol}. Less than that is credited to nobody.`;
+const firstMinimum = () => `The first amount for an address without a private balance is at least ${formatAmount(PRIVATE_LIMITS.firstAmount)} ${st.network.symbol}.`;
 const PRIVACY = 'The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards. OysBio\'s validators check it when it is sent.';
 // as many history rows as fit under the card without scrolling: one less for a withdrawal on its way, two for a notice
 const privateRows = () => {
@@ -1222,8 +1227,10 @@ function privateSumHtml() {
   const over = priv.data && r.total > BigInt(priv.data.balance);
   const sym = esc(st.network.symbol);
   if (view.form.mode === 'one' && bad.length) return '';
+  // below the first amount: fine for an address that has a private balance already, refused for one that has none
+  const small = !note && r.lines.some((l) => !l.problem && l.amount < PRIVATE_LIMITS.firstAmount); // a refusal says it already
   return `<div class="psum${bad.length || r.tooMany || over ? ' off' : ''}"><span><b>${r.good}</b> ${r.good === 1 ? 'wallet' : 'wallets'}</span><span><b>${esc(formatAmount(r.total))}</b> ${sym}</span></div>
-    ${r.tooMany ? `<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? `<p class="small bad psum-bad">${bad.slice(0, 2).map((l) => `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`).join('<br>')}${bad.length > 2 ? `<br>and ${bad.length - 2} more` : ''}</p>` : over ? `<p class="small bad psum-bad">More than your private balance.</p>` : ''}`;
+    ${r.tooMany ? `<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? `<p class="small bad psum-bad">${bad.slice(0, 2).map((l) => `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`).join('<br>')}${bad.length > 2 ? `<br>and ${bad.length - 2} more` : ''}</p>` : over ? `<p class="small bad psum-bad">More than your private balance.</p>` : small ? `<p class="small muted psum-first">${esc(firstMinimum())}</p>` : ''}`;
 }
 
 // Permit (EIP-2612), Permit2 and Seaport messages in words: who may take which token, how much, until when
@@ -1628,7 +1635,18 @@ app.addEventListener('click', async (e) => {
       busy = true;
       await render();
       const args = { ...privArgs(), from: p.from, kind: p.kind, action: p.action };
-      const r = await call('privateSend', p.kind === 'withdraw' ? { ...args, to: p.recipients[0][0], amount: p.recipients[0][1] } : { ...args, recipients: p.recipients });
+      let r;
+      try {
+        r = await call('privateSend', p.kind === 'withdraw' ? { ...args, to: p.recipients[0][0], amount: p.recipients[0][1] } : { ...args, recipients: p.recipients });
+      } catch (e) {
+        // refused, or nothing was signed: back to the form as it was typed, with the reason above its buttons; Review
+        // reads the balance and its number again before anything else is signed
+        busy = false;
+        privReset();
+        view = { name: p.kind === 'withdraw' ? 'privateWithdraw' : 'privateSend', form: view.form };
+        note = { kind: 'bad', text: e.message || String(e) };
+        return render();
+      }
       busy = false;
       privReset();
       return go('privateDone', { done: { state: r.state, action: r.action, signers: r.signers || 0, problem: r.problem || '', order: r.order } });
@@ -1989,7 +2007,7 @@ app.addEventListener('submit', async (e) => {
       }
       case 'padd': {
         const amount = parseAmount(v.amount);
-        const problem = amountProblem(amount);
+        const problem = amountProblem(amount) || (amount < PRIVATE_LIMITS.minDeposit ? addMinimum() : '');
         const reviewed = view.quote && view.amount === v.amount;
         view = { ...view, amount: v.amount, ...(reviewed ? {} : { quote: null }) };
         if (problem) throw new Error(problem);

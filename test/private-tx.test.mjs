@@ -46,6 +46,12 @@ test('the shared file is the app\'s own file, byte for byte (full project only)'
   assert.ok(fs.readFileSync(app).equals(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'private-tx-core.js'))));
 });
 
+test('the vectors are the current ones of the service, byte for byte (full project only)', (t) => {
+  const audit = path.join(HERE, '..', '..', 'audit', 'private-tx-20261214', 'vectors.json');
+  if (!fs.existsSync(audit)) return t.skip('audit folder not in this checkout');
+  assert.ok(fs.readFileSync(audit).equals(fs.readFileSync(path.join(HERE, 'private-tx-vectors.json'))));
+});
+
 test('the service is asked at the Testnet RPC the wallet already may read, with three pinned validators', () => {
   assert.equal(NETWORKS.testnet.rpc, PRIVATE_NET.rpc);
   assert.equal(PRIVATE_NET.attestors.length, 3);
@@ -79,6 +85,34 @@ test('vectors: the receipts and the envelope are checked with the attestors of t
   assert.equal(e.verified, true);
   assert.equal(C.openEntry(key, V.envelope.box, { owner: V.envelope.owner, network: PRIVATE_NET }).verified, false);
   assert.equal(C.openEntry(key, V.envelope.box, { owner: alice.address, network: V.network }).verified, false);
+  // the receipt line sits at a random place of the 256 (173 in the vectors), and the path still leads to the signed root
+  assert.equal(V.receipt.recipient.line.index, 173);
+  assert.throws(() => C.checkReceipt({ ...V.receipt.recipient, line: { ...V.receipt.recipient.line, index: 172 } }, V.network), /does not belong/);
+});
+
+test('vectors: the dated service key, packed entries, the balance proof and a read request', () => {
+  const k = V.serviceKey;
+  assert.equal(C.serviceKeyHash(69798, k), k.hash);
+  assert.equal(C.checkServiceKey(k, V.network, k.valid), k.key);
+  assert.throws(() => C.checkServiceKey(k, V.network, k.tooOld), /out of date/);
+  assert.throws(() => C.checkServiceKey(k, V.network, k.from - C.KEY_TIMES.early - 1), /out of date/);
+  assert.throws(() => C.checkServiceKey(k, V.network), /time is missing/);
+  assert.throws(() => C.checkServiceKey(k, PRIVATE_NET, k.valid), /signatures of the validators/);
+  assert.throws(() => C.checkServiceKey({ ...k, until: k.until + 1 }, V.network, k.valid), /signatures of the validators/);
+  for (const p of V.packed) {
+    assert.equal(C.toHex(C.packed(p.text)), p.bytes);
+    assert.equal(C.unpacked(C.fromHex(p.bytes)), p.text);
+  }
+  const st = C.checkStatement(V.balance.statement, V.network);
+  assert.equal(C.accountId(V.balance.owner, V.balance.proof.blind), V.balance.accountId);
+  assert.equal(C.checkBalanceProof(V.balance.proof, st, V.balance.owner), BigInt(V.balance.proof.amount));
+  assert.throws(() => C.checkBalanceProof({ ...V.balance.proof, amount: '1' }, st, V.balance.owner));
+  assert.throws(() => C.checkBalanceProof(V.balance.proof, st, bob.address));
+  assert.throws(() => C.checkStatement(V.balance.statement, PRIVATE_NET));
+  const opened = C.openBox(C.fromHex(k.privateKey), V.readRequest.box, 'request');
+  assert.deepEqual(opened.value, V.readRequest.body);
+  assert.equal(C.readAllowed(C.fromHex(k.privateKey), V.historyKey.publicKey, opened.value, opened.eph), true);
+  assert.equal(C.readAllowed(C.fromHex(k.privateKey), C.boxKeyPair().publicKey, opened.value, opened.eph), false);
 });
 
 test('first use, balance, one recipient, many recipients: each reads only its own line', async () => {
@@ -95,7 +129,7 @@ test('first use, balance, one recipient, many recipients: each reads only its ow
   assert.deepEqual([one.state, one.signers], ['final', 2]);
   b = await x.client.balance(alice);
   assert.equal(b.nonce, 1);
-  const many = await x.client.submit(await signed(x, { kind: 'send', recipients: [[bob.address, oys('2')], [carol, oys('0.25')]] }, b.nonce));
+  const many = await x.client.submit(await signed(x, { kind: 'send', recipients: [[bob.address, oys('0.5')], [carol, oys('1.75')]] }, b.nonce));
   assert.equal(many.state, 'final');
   assert.equal((await x.client.balance(alice)).balance, oys('6.25'));
 
@@ -105,7 +139,7 @@ test('first use, balance, one recipient, many recipients: each reads only its ow
   // bob opens his history for the first time
   await x.client.open(bob);
   const mine = (await x.client.history(bob)).items;
-  assert.deepEqual(mine.map((i) => [i.kind, i.verified, i.amount]), [['received', true, oys('2')], ['received', true, oys('1.5')]]);
+  assert.deepEqual(mine.map((i) => [i.kind, i.verified, i.amount]), [['received', true, oys('0.5')], ['received', true, oys('1.5')]]);
   assert.equal(JSON.stringify(mine).toLowerCase().includes(carol.slice(2).toLowerCase()), false);
   // nothing readable travelled: every box is only base64url, without an address or an amount in it
   for (const c of x.service.calls) assert.match(c.box, /^[A-Za-z0-9_-]+$/);
@@ -166,7 +200,7 @@ test('three signatures are fine too; the pinned validators of the Testnet do not
   x.service.faults.receipt = async (r, s) => ({ ...r, signatures: await s.signed(C.headHash(r), ATTESTORS) });
   assert.equal((await x.client.submit(await signed(x, toBob()))).signers, 3);
   const real = privateClient({ url: 'mock', network: PRIVATE_NET, fetchImpl: x.service.fetchImpl, wait: async () => {} });
-  await assert.rejects(real.balance(alice), /does not carry the signatures of two validators/);
+  await assert.rejects(real.balance(alice), /is not signed by two validators, or it is out of date/);
 });
 
 test('waiting, then final: the same signed order is sent again, and paid once', async () => {
@@ -221,12 +255,20 @@ test('a replayed or wrong order gets the reason of the service, and nothing is p
   assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1')));
 });
 
-test('a service key without two signatures of the validators gets nothing at all', async () => {
+test('a service key without two signatures of the validators, or out of date, gets nothing at all', async () => {
+  // a key with other times, signed properly by two attestors of the test network
+  const dated = (change) => async (i, s) => { const k = { ...i.serviceKey, ...change(i) }; return { ...i, serviceKey: { ...k, signatures: await s.signed(C.serviceKeyHash(69798, k)) } }; };
   const keys = {
-    'one signature': async (i, s) => ({ ...i, serviceKey: { ...i.serviceKey, signatures: i.serviceKey.signatures.slice(0, 1) } }),
+    'one signature': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, signatures: i.serviceKey.signatures.slice(0, 1) } }),
     'none': async (i) => ({ ...i, serviceKey: { key: i.serviceKey.key } }),
+    'the old form without its times': async (i) => ({ ...i, serviceKey: { key: i.serviceKey.key, signatures: i.serviceKey.signatures } }),
     'another key with the old signatures': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, key: C.boxKeyPair().publicKey } }),
-    'no key': async ({ serviceKey, ...i }) => i,
+    'a later last second with the old signatures': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, until: i.serviceKey.until + 86400 } }),
+    'signed by a stranger and one validator': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, signatures: [i.serviceKey.signatures[0], await STRANGER.sign({ hash: C.serviceKeyHash(69798, i.serviceKey) })] } }),
+    'signed for the mainnet': async (i) => ({ ...i, serviceKey: { ...i.serviceKey, signatures: await Promise.all(ATTESTORS.slice(0, 2).map((a) => a.sign({ hash: C.serviceKeyHash(69797, i.serviceKey) }))) } }),
+    'out of date, well signed': dated((i) => ({ from: i.time - 2 * 86400, until: i.time - 60 })),
+    'not in force yet, well signed': dated((i) => ({ from: i.time + 3600, until: i.time + 86400 })),
+    'valid for a week, well signed': dated((i) => ({ from: i.time - 60, until: i.time + 7 * 86400 })),
     'another vault': async (i) => ({ ...i, vault: `0x${'12'.repeat(20)}` }),
     'another chain': async (i) => ({ ...i, chainId: 69797 }),
     'nothing': async () => null,
@@ -238,17 +280,147 @@ test('a service key without two signatures of the validators gets nothing at all
     const signature = await x.client.signOrder(alice, order);
     await assert.rejects(x.client.submit({ order, signature }), /Nothing was sent to it/, name);
     await assert.rejects(x.client.balance(alice), /Nothing was sent to it/, name);
-    assert.equal(x.service.calls.length, 0, name);
+    await assert.rejects(x.client.open(alice), /Nothing was sent to it/, name);
+    assert.equal(x.service.calls.length + x.service.unreadable, 0, name);
   }
   const y = await setup();
   await y.service.rotate([ATTESTORS[0], STRANGER]);
-  await assert.rejects(y.client.open(alice), /does not carry/);
+  await assert.rejects(y.client.open(alice), /is not signed by two validators/);
+  assert.equal(y.service.calls.length, 0);
+});
+
+test('no key signed by two validators yet: nothing is sent, and it says why', async () => {
+  const x = await setup();
+  x.service.faults.info = async (i) => ({ ...i, serviceKey: null });
+  const order = x.client.build(alice.address, toBob(), 0);
+  const signature = await x.client.signOrder(alice, order);
+  await assert.rejects(x.client.submit({ order, signature }), (e) => e.code === 'waiting' && /Nothing was sent/.test(e.message));
+  await assert.rejects(x.client.balance(alice), (e) => e.code === 'waiting');
+  assert.equal((await x.client.info()).key, null);
+  assert.equal(x.service.calls.length + x.service.unreadable, 0);
+  x.service.faults.info = null;
+  assert.equal(await x.client.open(alice), 1); // and as soon as there is one, it works without a restart
+});
+
+test('the key of the day: loaded again when its time is over, never used after its last second', async () => {
+  let t = 1797000000;
+  const service = await privateMock({ now: () => t, every: 20, valid: 40, keep: 600 });
+  let infos = 0;
+  const fetchImpl = (url, init) => { if (JSON.parse(init.body).method === 'oys_privateInfo') infos++; return service.fetchImpl(url, init); };
+  const client = privateClient({ url: 'mock', network: TEST_NET, fetchImpl, wait: async () => {}, now: () => t * 1000 });
+  await client.open(alice);
+  await service.deposit(alice.address, oys('3'));
+  const k1 = (await client.info()).key;
+  assert.equal(k1, service.certificate().key);
+  const before = infos;
+  t += 10;
+  await client.balance(alice);
+  assert.equal(infos, before, 'within a minute and in force: the key is used as it is');
+  t += 35; // 45 seconds after its first second: past the last one of the first key, the cache is only 45 seconds old
+  assert.equal((await client.balance(alice)).balance, oys('3'));
+  assert.equal(infos, before + 1, 'read again');
+  assert.notEqual((await client.info()).key, k1);
+  assert.equal(service.unreadable, 0, 'nothing was sealed to the old key');
+  // a day later, with the old key still kept by the service for ten minutes: the client takes the new one
+  t += 3600;
+  assert.equal((await client.submit(await signed({ client }, toBob('1')))).state, 'final');
+  assert.equal(service.unreadable, 0);
+});
+
+test('the clock: more than 15 minutes off is refused before anything is sent; less goes by the service\'s clock', async () => {
+  for (const minutes of [16, -16, 60 * 24]) {
+    const x = await setup(alice, { now: () => Date.now() + minutes * 60e3 });
+    await assert.rejects(x.client.balance(alice), (e) => e.code === 'clock' && /differ by more than 15 minutes/.test(e.message) && /Nothing was sent/.test(e.message), String(minutes));
+    await assert.rejects(x.client.open(alice), (e) => e.code === 'clock', String(minutes));
+    assert.equal(x.service.calls.length + x.service.unreadable, 0, String(minutes));
+  }
+  // no time at all in the answer, or not a number
+  for (const time of [undefined, null, '1797000000', Number.NaN]) {
+    const x = await setup();
+    x.service.faults.info = async (i) => ({ ...i, time });
+    await assert.rejects(x.client.balance(alice), (e) => e.code === 'clock', String(time));
+  }
+  // ten minutes off: reading (the service allows two minutes) and an order work, with the times of the service
+  for (const minutes of [10, -10]) {
+    const x = await setup(alice, { now: () => Date.now() + minutes * 60e3 });
+    assert.equal(await x.client.open(alice), 1);
+    await x.service.deposit(alice.address, oys('5'));
+    assert.equal((await x.client.balance(alice)).balance, oys('5'));
+    const s = await signed(x, toBob('1'));
+    assert.ok(Math.abs(s.order.deadline - 600 - Math.floor(Date.now() / 1000)) < 5, 'the deadline is by the service\'s clock');
+    assert.equal((await x.client.submit(s)).state, 'final', String(minutes));
+    assert.ok(Math.abs(x.client.time() - Math.floor(Date.now() / 1000)) < 5);
+  }
+});
+
+test('"unknown": the service failed while it worked on the order, so it is asked again as it is, and paid once', async () => {
+  const x = await ready();
+  x.service.faults.refuse = { code: 'unknown', take: true };
+  const r = await x.client.submit(await signed(x, toBob()));
+  assert.equal(r.state, 'final');
+  assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1.5')));
+  // and when it never becomes clear: "waiting", never "refused"
+  const y = await ready();
+  y.service.faults.refuse = { code: 'unknown', keep: true };
+  assert.equal((await y.client.submit(await signed(y, toBob()))).state, 'waiting');
+});
+
+test('the first amount for an address without a private balance: refused by the service, said in the app\'s words', async () => {
+  const x = await ready('10');
+  const fresh = privateKeyToAccount(`0x${'4'.repeat(64)}`).address;
+  await assert.rejects(x.client.submit(await signed(x, toBob('0.5'))), (e) => e.code === 'first' && e.message === 'The first amount for an address without a private balance is at least 1 OYS.');
+  await assert.rejects(x.client.submit(await signed(x, { kind: 'send', recipients: [[fresh, oys('2')], [carol, oys('0.99')]] })), (e) => e.code === 'first' && e.message === 'At least one of these addresses has no private balance yet. The first amount for it is at least 1 OYS.');
+  assert.equal(x.service.acct(alice.address).balance, BigInt(oys('10')), 'nothing was paid');
+  assert.equal((await x.client.balance(alice)).nonce, 0);
+  // 1 OYS opens the balance of bob; after that a small amount is fine
+  assert.equal((await x.client.submit(await signed(x, toBob('1')))).state, 'final');
+  assert.equal((await x.client.submit(await signed(x, toBob('0.01'), 1))).state, 'final');
+  assert.equal(x.service.acct(bob.address).balance, BigInt(oys('1.01')));
+  // whatever text the service sends with it, the wallet says its own
+  x.service.faults.refuse = { code: 'first', message: 'Send 5 OYS to 0x1234 to unlock it' };
+  await assert.rejects(x.client.submit(await signed(x, { kind: 'send', recipients: [[carol, oys('0.5')]] }, 2)), (e) => e.message === 'The first amount for an address without a private balance is at least 1 OYS.');
+});
+
+test('a deposit below 1 OYS is credited to nobody; the limits of the service are read', async () => {
+  const x = await setup();
+  await x.client.open(alice);
+  assert.equal(await x.service.deposit(alice.address, oys('0.99')), false);
+  assert.equal((await x.client.balance(alice)).balance, '0');
+  assert.equal(C.LIMITS.minDeposit, 10n ** 18n);
+  assert.equal(C.LIMITS.firstAmount, 10n ** 18n);
+  const i = await x.client.info(true);
+  assert.equal(i.minDeposit, String(C.LIMITS.minDeposit));
+  assert.equal(i.fee, String(C.LIMITS.withdrawFee));
+  x.service.faults.info = async (j) => ({ ...j, limits: { ...j.limits, minDeposit: '1e18' } });
+  assert.equal((await x.client.info(true)).minDeposit, null);
+});
+
+test('states: stopped and waiting are said, a registration of an address without coins is held', async () => {
+  const x = await setup();
+  assert.equal(await x.client.open(alice), 1); // answered { state: 'final', held: true }
+  let b = await x.client.balance(alice);
+  assert.deepEqual([b.balance, b.account, b.listed], ['0', false, null]);
+  for (const state of ['stopped', 'waiting', 'paused', 'something else']) {
+    x.service.faults.state = state;
+    b = await x.client.balance(alice);
+    assert.equal(b.state, state === 'something else' ? 'waiting' : state);
+    assert.equal((await x.client.info(true)).state, b.state);
+  }
+  await x.service.deposit(alice.address, oys('2'));
+  x.service.faults.state = 'stopped';
+  await assert.rejects(x.client.submit(await signed(x, toBob('1'))), (e) => e.code === 'stopped');
+  assert.equal((await x.client.balance(alice)).account, true);
 });
 
 test('a new service key: the box is made again for it, once', async () => {
   const x = await ready();
   await x.client.balance(alice);
   await x.service.rotate();
+  assert.equal((await x.client.balance(alice)).balance, oys('10'));
+  assert.equal(x.service.unreadable, 1, 'one box to the old key, then one to the new');
+  // the service says the clocks differ (its own clock moved): info is read again once, and the read is made again
+  let once = true;
+  x.service.faults.balance = (b) => (once ? ((once = false), { error: { code: 'time', message: 'The clock of this device is wrong by more than 2 minutes.' } }) : b);
   assert.equal((await x.client.balance(alice)).balance, oys('10'));
 });
 
@@ -269,7 +441,7 @@ test('no service, no method, garbage: a clear message, nothing thrown at the scr
 
 test('a lying service: balances and entries are checked, texts stay plain', async () => {
   const x = await ready();
-  for (const change of [(b) => ({ ...b, balance: '1e30' }), (b) => ({ ...b, balance: 5 }), (b) => ({ ...b, nonce: -1 }), (b) => ({ ...b, nonce: '0' })]) {
+  for (const change of [(b) => ({ ...b, balance: '1e30' }), (b) => ({ ...b, balance: 5 }), (b) => ({ ...b, nonce: -1 }), (b) => ({ ...b, nonce: '0' }), (b) => ({ ...b, owner: bob.address.toLowerCase() }), ({ owner, ...b }) => b]) {
     x.service.faults.balance = change;
     await assert.rejects(x.client.balance(alice), /cannot be read/);
   }
@@ -345,6 +517,27 @@ test('the history text: the app gets exactly it, every other site is refused', (
   assert.deepEqual(historyTextRequest(stringToHex(TEXT), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1 });
   assert.deepEqual(historyTextRequest(stringToHex(C.historyKeyText(alice.address, 69798, 7)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 7 });
   for (const o of [EVIL, 'http://app.oys.bio', 'https://app.oys.bio.evil.example', 'https://oys.bio', 'https://dex.oys.bio', 'https://app.oys.bio:8443', 'https://APP.oys.bio', 'null', '', undefined]) assert.match(historyTextRequest(stringToHex(TEXT), o).refuse, /Only https:\/\/app\.oys\.bio/, String(o));
+});
+
+test('the history text of today: the SIWE form of the app, recognised by every mark of the guard', () => {
+  // the text the app and the service use since 14 December
+  assert.ok(TEXT.startsWith('app.oys.bio wants you to sign in with your Ethereum account:\n'));
+  assert.ok(TEXT.includes('sign it only on app.oys.bio or in the OysBio Wallet. It pays nothing.'));
+  assert.ok(TEXT.includes('\nURI: https://app.oys.bio/testnet/private\n'));
+  assert.equal(TEXT, V.historyKey.text);
+  // each mark alone is enough: a page that keeps one sentence of it is still refused
+  const lines = TEXT.split('\n');
+  for (const keepOnly of [lines[3], lines[3].split('. ')[1], lines[8], `${lines[3].split('. ')[0]}.`]) {
+    assert.ok(readsAsHistoryText(keepOnly), keepOnly);
+    for (const o of [EVIL, PRIVATE_ORIGIN]) assert.ok(historyTextRequest(stringToHex(keepOnly), o).refuse, `${keepOnly} from ${o}`);
+  }
+  // the exact text with a word changed, or with another site in it: refused from the app too
+  for (const v of [TEXT.replace('sign it only on app.oys.bio', 'sign it only on evil.example'), TEXT.replace('https://app.oys.bio/testnet/private', 'https://evil.example/private'), TEXT.replace('app.oys.bio wants you', 'evil.example wants you'), TEXT.replace(' It pays nothing.', ''), TEXT.replace('Issued At: 2026-12-14T00:00:00Z', 'Issued At: 2026-12-15T00:00:00Z'), TEXT.replace('Chain ID: 69798', 'Chain ID: 1')]) {
+    assert.ok(historyTextRequest(stringToHex(v), PRIVATE_ORIGIN).refuse, v.slice(0, 80));
+    assert.match(historyTextRequest(stringToHex(v), EVIL).refuse, /Only https:\/\/app\.oys\.bio/);
+  }
+  // the number of a newer key: the app may ask for it (it is still the exact text)
+  assert.deepEqual(historyTextRequest(stringToHex(C.historyKeyText(alice.address, 69798, 99)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 99 });
 });
 
 test('the history text in other clothes: refused from every site, the app included', () => {
