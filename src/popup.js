@@ -2,7 +2,7 @@ import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
 import { V2_PAGE } from './core/private-v2.js';
-import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
+import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
 const approveMode = new URLSearchParams(location.search).has('approve');
@@ -1057,7 +1057,7 @@ const screens = {
     } else if (p.kind === 'sign' && p.payload.shielded) {
       // the key text of version 2: its signature can spend the private balance (core/private-guard.js; app.oys.bio only)
       title = 'Open your private balance on this site?';
-      body = `<div class="card"><p>This page gets the keys of the private balance (version 2) of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">Whoever has this signature can spend that balance. OysBio Wallet gives it to app.oys.bio only.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      body = `<div class="card"><p>This page gets the keys of the private balance ${p.payload.chainId === 69797 ? 'on OysBio Chain, with real coins,' : 'on the OysBio Testnet (version 2)'} of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">Whoever has this signature can spend that balance. OysBio Wallet gives it to app.oys.bio only.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       yes = 'Open the balance';
     } else if (p.kind === 'sign' && p.payload.claim) {
       // the text that takes the version 1 balance back to the same address (core/private-guard.js; app.oys.bio only)
@@ -1069,18 +1069,18 @@ const screens = {
       body = `<div class="card"><p>This page gets the key that reads the private balance and every private transaction of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">It cannot spend anything with it. OysBio Wallet shows the same history itself: open Private in the wallet.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       yes = 'Open the history';
     } else if (p.kind === 'typed' && p.payload.priv) {
-      const v = p.payload.priv;
-      const sym = esc(st.network.symbol);
+      const v = p.payload.priv, on = st.networks.find((x) => Number(x.id) === v.chainId) || rn; // the network that stands in the order, not the one the wallet is on
+      const sym = esc(on.symbol);
       if (v.kind === 'address') {
         title = 'Register your private address?';
-        body = `<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
+        body = `<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately on ${esc(on.name)}, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
       } else if (v.kind === 'key') {
         title = 'Register the key of your private history?';
         body = `<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
       } else {
         const n = v.recipients ? v.recipients.length : v.count;
         title = v.kind === 'withdraw' ? 'Sign this private withdrawal?' : 'Sign this private send?';
-        body = `<section class="card prev"><div class="pbal">${esc(formatAmount(v.total))}<small>${sym}</small></div><p class="small muted center">${v.kind === 'withdraw' ? 'out of the private balance, to' : n === 1 ? 'to one wallet' : `in total, to ${esc(n)} wallets`}</p>${v.recipients ? recipientsHtml(v.recipients, n === 1) : ''}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Fee</dt><dd>${v.fee ? `${esc(formatAmount(v.fee))} ${sym}` : 'None'}</dd></dl>${v.recipients ? '' : '<div class="note bad">This site did not send the list of recipients, only its fingerprint: the wallet cannot show who is paid. Compare the list on the page before you sign.</div>'}<div class="note warn">With this signature the site can carry it out within 15 minutes. It cannot be undone.</div>`;
+        body = `<section class="card prev"><div class="pbal">${esc(formatAmount(v.total))}<small>${sym}</small></div><p class="small muted center">${v.kind === 'withdraw' ? 'out of the private vault, to' : n === 1 ? 'to one wallet' : `in total, to ${esc(n)} wallets`}</p>${v.recipients ? recipientsHtml(v.recipients, n === 1) : ''}</section><dl class="card kv pkv"><dt>Network</dt><dd>${esc(on.name)}</dd><dt>From</dt><dd>${esc(a.name)}, ${v.kind === 'withdraw' ? 'what waits under its address' : 'private balance'}</dd><dt>Fee</dt><dd>${v.fee ? `${esc(formatAmount(v.fee))} ${sym}` : 'None'}</dd></dl>${v.recipients ? '' : '<div class="note bad">This site did not send the list of recipients, only its fingerprint: the wallet cannot show who is paid. Compare the list on the page before you sign.</div>'}<div class="note warn">With this signature the site can carry it out within 15 minutes. It cannot be undone.</div>`;
       }
       yes = 'Sign';
     } else if (p.kind === 'sign') {
@@ -1100,7 +1100,7 @@ const screens = {
       const value = t.value ? units(BigInt(t.value).toString()) : '0';
       const hasData = (t.data || t.input || '0x') !== '0x';
       title = hasData ? 'Approve this contract call?' : 'Send this payment?';
-      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
+      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) || (PRIVATE_NETWORKS[69797]?.vault && same(t.to, PRIVATE_NETWORKS[69797].vault)) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
       yes = 'Confirm';
     }
     return `${top(false)}<div class="pad">
@@ -1139,7 +1139,7 @@ function recipientsHtml(list, single) {
 function privateGate() {
   const a = st.accounts[st.selected];
   const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions', 'To one wallet or many, off the chain')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
-  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'Private transactions run on the Testnet for now.')}</div>`, `${backBtn()}<button class="btn" data-act="pswitch" type="button">Switch to the Testnet</button>`);
+  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'These screens are for the Testnet. On OysBio Chain, private transfers are an optional trial in the OysBio App.')}</div>`, `${backBtn()}<button class="btn" data-act="pswitch" type="button">Switch to the Testnet</button>`);
   if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
   const d = priv.data;
   if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;

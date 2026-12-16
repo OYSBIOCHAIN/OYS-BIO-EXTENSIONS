@@ -26,7 +26,10 @@ import { VAULT, NETWORKS, LIMITS, historyKeyText, checkOrder, typedData, orderHa
 
 export const PRIVATE_CHAIN = 69798;
 export const PRIVATE_ORIGIN = 'https://app.oys.bio';
-export const isVault = (a) => String(a ?? '').toLowerCase() === VAULT;
+export const MAINNET = 69797; // the optional trial on the Mainnet: version 2 only, and its vault is a contract
+const vaultOf = (chainId) => NETWORKS[chainId]?.vault ?? null;
+export const isVault = (a) => String(a ?? '').toLowerCase() === vaultOf(PRIVATE_CHAIN); // the address without a key, on the Testnet
+export const isMainnetVault = (a) => vaultOf(MAINNET) !== null && String(a ?? '').toLowerCase() === vaultOf(MAINNET);
 
 const MAX_AHEAD = 900 + 60; // seconds; a minute for a clock that is off
 const REFUSE_TEXT = `Only ${PRIVATE_ORIGIN} may ask for the text that opens the private OYS history. Nothing was signed.`;
@@ -118,8 +121,10 @@ export function historyTextRequest(data, origin, now = Math.floor(Date.now() / 1
   if (m) {
     try {
       const shielded = m[2] === 'shielded', number = Number(m[3]);
-      const want = new TextEncoder().encode((shielded ? shieldedKeyText : historyKeyText)(m[1], PRIVATE_CHAIN, number));
-      if (want.length === bytes.length && want.every((b, i) => b === bytes[i])) return { owner: m[1].toLowerCase(), number, ...(shielded ? { shielded: true } : {}) };
+      // version 2 has one text for each network; version 1 was on the Testnet only
+      const chain = shielded && /\nChain ID: 69797\n/.test(text) && vaultOf(MAINNET) ? MAINNET : PRIVATE_CHAIN;
+      const want = new TextEncoder().encode((shielded ? shieldedKeyText : historyKeyText)(m[1], chain, number));
+      if (want.length === bytes.length && want.every((b, i) => b === bytes[i])) return { owner: m[1].toLowerCase(), number, ...(shielded ? { shielded: true, chainId: chain } : {}) };
     } catch { /* not an address: not the exact text */ }
   }
   return { refuse: v2 ? REFUSE_FORM_V2 : REFUSE_FORM };
@@ -160,7 +165,12 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
   }
   if (all.some((s) => readsAsClaimText(s)) || markedClaim(all.join('')) || markedClaim(flat)) return { refuse: origin === PRIVATE_ORIGIN ? REFUSE_CLAIM_FORM : REFUSE_CLAIM };
   const d = (t && t.domain) || {};
-  if (!isVault(d.verifyingContract) && squash(d.name) !== 'oysbioprivatetransactions') return null;
+  if (!isVault(d.verifyingContract) && !isMainnetVault(d.verifyingContract) && squash(d.name) !== 'oysbioprivatetransactions') return null;
+  const main = Number(d.chainId) === MAINNET;
+  if (main && !vaultOf(MAINNET)) return { refuse: REFUSE_ORDER };
+  const chain = main ? MAINNET : PRIVATE_CHAIN, vault = vaultOf(chain);
+  // version 1 was never on the Mainnet: of its orders only the one that takes back what waits under an address exists there
+  if (main && !['PrivateAddress', 'PrivateWithdrawal'].includes(t.primaryType)) return { refuse: REFUSE_ORDER };
   try {
     const m = t.message;
     const tail = { nonce: count(m.nonce), deadline: count(m.deadline), salt: lc(m.salt) };
@@ -169,19 +179,20 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
     if (t.primaryType === 'PrivateAddress') {
       if (origin !== PRIVATE_ORIGIN) return { refuse: REFUSE_ADDRESS };
       const fields = { owner: lc(m.owner), payKey: lc(m.payKey), viewKey: lc(m.viewKey), fromKey: lc(m.fromKey), number: count(m.number), time: count(m.time) };
-      const typed = registrationTyped(fields);
+      const typed = registrationTyped(fields, chain);
       if (!typed) return { refuse: REFUSE_ORDER };
       const { EIP712Domain: own, ...mine } = typed.types;
       if (hashTypedData({ ...typed, types: mine }) !== asked) return { refuse: REFUSE_ORDER };
       return { kind: 'address', from: fields.owner, recipients: null, count: 0, total: null, fee: null, number: fields.number, action: typed.message.action, typed };
     }
     if (tail.deadline > now + MAX_AHEAD) return { refuse: 'This order would stay valid for longer than 15 minutes: a site could keep it and use it later. Nothing was signed.' };
-    const is = (order) => { checkOrder(order); return orderHash(order, PRIVATE_CHAIN) === asked; };
+    const is = (order) => { checkOrder(order); return orderHash(order, chain, vault) === asked; };
     if (t.primaryType === 'PrivateSend' || t.primaryType === 'PrivateWithdrawal') {
       const out = t.primaryType === 'PrivateWithdrawal';
       const order = { type: out ? 'withdraw' : 'one', from: lc(m.from), to: lc(m.to), amount: String(m.amount), ...(out ? { fee: String(m.fee) } : {}), ...tail };
       if (!is(order)) return { refuse: REFUSE_ORDER };
-      const typed = typedData(order, PRIVATE_CHAIN);
+      if (main && order.to !== order.from) return { refuse: 'What waits in the private vault under this address goes back to the same address only. Nothing was signed.' };
+      const typed = typedData(order, chain, vault);
       return { kind: out ? 'withdraw' : 'one', from: order.from, recipients: [[typed.message.to, order.amount]], count: 1, total: order.amount, fee: out ? order.fee : null, action: typed.message.action, typed };
     }
     if (t.primaryType === 'PrivateSendMany') {
@@ -217,12 +228,12 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
 const fieldsOf = (list) => list.map(([name, type]) => ({ name, type }));
 const REGISTRATION = fieldsOf([['action', 'string'], ['owner', 'address'], ['payKey', 'bytes32'], ['viewKey', 'bytes32'], ['fromKey', 'bytes32'], ['number', 'uint32'], ['time', 'uint64']]);
 const DOMAIN_FIELDS = fieldsOf([['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]);
-function registrationTyped({ owner, payKey, viewKey, fromKey, number, time }) {
+function registrationTyped({ owner, payKey, viewKey, fromKey, number, time }, chainId) {
   const word = (h) => /^0x[0-9a-f]{64}$/.test(h);
   if (!/^0x[0-9a-f]{40}$/.test(owner) || ![payKey, viewKey, fromKey].every(word) || !(number >= 1 && number <= 0xffffffff) || !Number.isSafeInteger(time)) return null;
   return {
     types: { EIP712Domain: DOMAIN_FIELDS, PrivateAddress: REGISTRATION }, primaryType: 'PrivateAddress',
-    domain: { name: 'OysBio Private Transactions', version: '2', chainId: PRIVATE_CHAIN, verifyingContract: VAULT },
+    domain: { name: 'OysBio Private Transactions', version: '2', chainId, verifyingContract: vaultOf(chainId) },
     message: { action: 'Let others pay this wallet privately. This pays nothing and opens nothing.', owner: getAddress(owner), payKey, viewKey, fromKey, number: String(number), time: String(time) },
   };
 }

@@ -12,7 +12,7 @@ import { api as mainnetApi } from './core/api.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import { privateClient } from './core/private-tx.js';
 import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
-import { PRIVATE_NET, isVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
+import { PRIVATE_NET, isVault, isMainnetVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
 import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
 import MARKET from './core/market-assets.json';
 
@@ -165,9 +165,15 @@ async function feeQuote(n, tx, from) {
 // other network, and tokens or NFTs sent there on any network, are lost for good. On the Testnet less than the smallest
 // deposit (LIMITS.minDeposit, 1 tOYS) is credited to nobody: the validators' service does not count it, and nobody can
 // take it out again. value: the coins that would go there (wei), when it is known.
-function vaultProblem(n, to, coinOnly, value) {
+// The vault of the Mainnet is a contract. It takes the coin of the network from anybody and refuses too little by itself; what is sent to that
+// address on another network, or as a token, stays there for good.
+function vaultProblem(n, to, coinOnly, value, token) {
+  if (isMainnetVault(to)) {
+    if (n.key !== 'mainnet') return `That is the address of the private vault, which exists on OysBio Chain only. On ${n.name} nobody can use it: what is sent there is lost. Nothing was sent.`;
+    return token ? 'The private vault holds only the coin of the network. Tokens and NFTs sent there are lost. Nothing was sent.' : '';
+  }
   if (!isVault(to)) return '';
-  if (n.key !== 'testnet') return `That is the address of the private vault, which exists on the OysBio Testnet only. On ${n.name} nobody can use it: what is sent there is lost. Nothing was sent.`;
+  if (n.key !== 'testnet') return `That is the address of the private vault of the OysBio Testnet. On ${n.name} nobody can use it: what is sent there is lost. Nothing was sent.`;
   if (!coinOnly) return 'The private vault holds only the coin of the network. Tokens, NFTs and contract calls sent there are lost. Nothing was sent.';
   if (value !== undefined && BigInt(value) < PRIVATE_LIMITS.minDeposit) return `Less than ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${n.symbol} sent to the private vault is credited to nobody and is lost. Nothing was sent.`;
   return '';
@@ -176,8 +182,10 @@ async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   if (!isAddress(String(to || ''))) throw new Error('Enter a valid 0x address.');
   const coin = !token && !nft;
   const typed = String(amount ?? '').trim();
-  const lost = vaultProblem(n, to, coin, coin && /^\d+(\.\d+)?$/.test(typed) ? parseEther(typed) : undefined);
+  const lost = vaultProblem(n, to, coin, coin && /^\d+(\.\d+)?$/.test(typed) ? parseEther(typed) : undefined, !coin);
   if (lost) throw new Error(lost);
+  // the page adds coins only for an address that has a private address; sent from here they could end up waiting in public under the sender
+  if (isMainnetVault(to)) throw new Error('That is the private vault. Add coins to a private balance on app.oys.bio, with Private transfers. Nothing was sent.');
   if (nft) {
     if (!isAddress(String(nft)) || !/^\d+$/.test(String(tokenId))) throw new Error('Unknown NFT.');
     if (kind === 'ERC-1155') {
@@ -458,7 +466,7 @@ async function quantumDescribe(n, e) {
 const priv = privateClient({ url: NETWORKS.testnet.rpc, network: PRIVATE_NET });
 // Is version 2 open? Then nothing of version 1 is signed here any more. What is remembered is that one yes, nothing of the user.
 const privateEnded = switchWatch({ explorer: NETWORKS.testnet.explorer, keep: { get: async () => (await L.get('privateV2')).privateV2, set: (yes) => (yes ? L.set({ privateV2: true }) : L.remove('privateV2')) } });
-const PRIVATE_ONLY = 'Private transactions run on the Testnet for now. Switch to the OysBio Testnet to use them.';
+const PRIVATE_ONLY = 'The private transactions of this wallet run on the Testnet. Switch to the OysBio Testnet to use them.';
 const PRIVATE_KEYLESS = 'This account has no key in this wallet: it can be watched, but it cannot sign a private transaction or open a private history.';
 const PRIVATE_STORE = 'privateWaiting';
 let privateQueue = Promise.resolve();
@@ -1386,7 +1394,7 @@ async function handleRpc(msg, sender) {
       return E.params(e.message);
     }
     if (address && req.from && req.from !== address.toLowerCase()) return E.unauthorized();
-    if (n.key !== 'testnet') return rpcError(4901, 'Private transactions run on the OysBio Testnet for now. Switch the wallet to it first (wallet_switchEthereumChain).');
+    if (n.key !== 'testnet') return rpcError(4901, 'This method is for the OysBio Testnet. Switch the wallet to it first (wallet_switchEthereumChain).');
     if (address && req.recipients.some(([a]) => same(a, address))) return E.params('That is your own address.');
     if (await privateEnded()) return rpcError(4200, PRIVATE_ENDED);
     return ask('private', origin, tabId, msg.id, { recipients: req.recipients, network: n.key, who: req.from || (address ? address.toLowerCase() : null) }, sender.documentId);
@@ -1474,7 +1482,7 @@ async function handleRpc(msg, sender) {
       } catch {
         text = null;
       }
-      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true } : { history: true }) : {}) }, sender.documentId);
+      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
     }
     case 'eth_signTypedData_v4': {
       if (!connected) return E.unauthorized();
@@ -1493,7 +1501,7 @@ async function handleRpc(msg, sender) {
       const v = privateTyped(typed, origin);
       if (v && v.refuse) return rpcError(v.refuse.startsWith('Only ') ? 4100 : -32602, v.refuse);
       if (v && address && v.from !== address.toLowerCase()) return E.unauthorized();
-      const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action } : null;
+      const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action, chainId: Number(typed.domain.chainId) } : null; // the network of the order itself: a site can switch the wallet to another one while it asks
       return ask('typed', origin, tabId, msg.id, { typed, who: v ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
     }
     case 'eth_sendTransaction': {

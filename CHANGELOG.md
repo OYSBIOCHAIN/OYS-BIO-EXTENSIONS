@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.8.0 — 2026-12-16
+## 0.8.0 — 2026-12-17
 
-Private transactions, on the OysBio Testnet. They run in the OysBio App (https://app.oys.bio/testnet/shielded), which makes a
-zero-knowledge proof in your browser for every transfer. Private from the public, the explorer and the validators. Not anonymous: an
+Private transactions, on the OysBio Testnet and, as an optional trial until June 2027, on OysBio Chain. They run in the OysBio App
+(https://app.oys.bio/shielded, Testnet: https://app.oys.bio/testnet/shielded), which makes a zero-knowledge proof in your browser for
+every transfer. Private from the public, the explorer and the validators. Not anonymous: an
 offline disclosure key can open a single transfer when the law requires it. Not independently audited.
 
 - The text that opens your private balance has its own screen: "Open your private balance on this site?". Its signature
@@ -18,7 +19,11 @@ offline disclosure key can open a single transfer when the law requires it. Not 
 - The address of the private vault is refused as a recipient on every other network, and for tokens and NFTs. On the
   Testnet less than 1 tOYS to the vault is refused too, because the validators do not count it, and so is a transfer to
   it from the quantum vault.
-- No new permission. On the Mainnet the Private screen only says that private transactions run on the Testnet for now.
+- On OysBio Chain the request says that the balance holds real coins, and names the network that stands in the order itself, not
+  the one the wallet happens to be on. What waits in the vault under an address is signed back to the same address only.
+- The vault of OysBio Chain is refused as a recipient of a plain transfer, with the reason: coins are added in the app, after a
+  private address is open. On other networks, and for tokens and NFTs, that address is refused because they would be lost.
+- No new permission. The Private screen works with the Testnet; on OysBio Chain it points to the app.
 
 ## 0.7.5 — 2026-12-12
 

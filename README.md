@@ -68,8 +68,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
 
-**Private transactions (testnet)**
-- Transfers with zero-knowledge proofs run in the [OysBio App](https://app.oys.bio/testnet/shielded); the wallet signs.
+**Private transactions (an optional trial on OysBio Chain until June 2027, and the testnet)**
+- Transfers with zero-knowledge proofs run in the [OysBio App](https://app.oys.bio/shielded); the wallet signs.
   Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
   transfer when the law requires it. Not independently audited.
 - The text that opens the private balance can spend it, so it is signed for app.oys.bio only, word for word. Every other
@@ -115,7 +115,7 @@ permissions scan and Swap are on OysBio Chain.
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
 | **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (private transfers on the Testnet are made by the OysBio App, not by the extension), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (private transfers are made by the OysBio App, not by the extension), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 

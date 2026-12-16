@@ -688,8 +688,8 @@ test('the key text of version 2: the app gets exactly it, every other site is re
   assert.ok(shieldedKeyText(alice.address, 69797).includes('\nURI: https://app.oys.bio/shielded\nVersion: 1\nChain ID: 69797\n'));
   assert.equal(shieldedKeyText(alice.address, 69797).replace('https://app.oys.bio/shielded', 'https://app.oys.bio/testnet/shielded').replace('Chain ID: 69797', 'Chain ID: 69798'), SH);
   assert.throws(() => shieldedKeyText(alice.address, 1), /no private transactions on this network/);
-  assert.deepEqual(historyTextRequest(stringToHex(SH), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1, shielded: true });
-  assert.deepEqual(historyTextRequest(stringToHex(shieldedKeyText(alice.address, 69798, 12)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 12, shielded: true });
+  assert.deepEqual(historyTextRequest(stringToHex(SH), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1, shielded: true, chainId: 69798 });
+  assert.deepEqual(historyTextRequest(stringToHex(shieldedKeyText(alice.address, 69798, 12)), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 12, shielded: true, chainId: 69798 });
   for (const o of ORIGINS) assert.match(historyTextRequest(stringToHex(SH), o).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance: its signature can spend/, String(o));
   // each mark alone is enough
   const lines = SH.split('\n');
@@ -705,7 +705,6 @@ test('the key text of version 2: the app gets exactly it, every other site is re
     'the URI of version 1': SH.replace('https://app.oys.bio/testnet/shielded', 'https://app.oys.bio/testnet/private'),
     'the URI of the mainnet': SH.replace('https://app.oys.bio/testnet/shielded', 'https://app.oys.bio/shielded'),
     'another day': SH.replace('2026-12-15', '2026-12-16'),
-    'the mainnet': shieldedKeyText(alice.address, 69797),
     'address in lower case': SH.replace(alice.address, alice.address.toLowerCase()),
     'number with a zero': SH.replace('oysbioshieldedkey1', 'oysbioshieldedkey01'),
     'upper case': SH.toUpperCase(),
@@ -729,6 +728,10 @@ test('the key text of version 2: the app gets exactly it, every other site is re
     assert.match(historyTextRequest(stringToHex(v), EVIL).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance/, `${name} from another site`);
   }
   assert.ok(historyTextRequest(bytesToHex(Uint8Array.of(0xef, 0xbb, 0xbf, ...b)), PRIVATE_ORIGIN).refuse, 'byte order mark');
+  // the text of the Mainnet is another one, for the same app only
+  const main = shieldedKeyText(alice.address, 69797);
+  assert.deepEqual(historyTextRequest(stringToHex(main), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1, shielded: true, chainId: 69797 });
+  for (const o of ORIGINS) assert.match(historyTextRequest(stringToHex(main), o).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance/, String(o));
   // the history text of version 1 keeps its own answer
   assert.deepEqual(historyTextRequest(stringToHex(TEXT), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1 });
   for (const ok of ['hello', 'Open my private notes', 'my private balance is fine']) assert.equal(historyTextRequest(stringToHex(ok), EVIL), null, ok);
@@ -753,6 +756,47 @@ test('typed data of version 2: a private address is registered for the app only,
     assert.match(privateTyped(note(m), EVIL).refuse, /^Only https:\/\/app\.oys\.bio may ask for the text that opens the private OYS balance/, JSON.stringify(m).slice(0, 60));
     assert.match(privateTyped(note(m), PRIVATE_ORIGIN).refuse, /private OYS balance/, JSON.stringify(m).slice(0, 60));
   }
+});
+
+test('the trial on the Mainnet: its key text, its private address and the way back of what waits; nothing of version 1, and nothing across the networks', () => {
+  const had = C.NETWORKS[69797];
+  C.NETWORKS[69797] ??= { chainId: 69797, vault: `0x${'5e'.repeat(20)}` };
+  const { vault } = C.NETWORKS[69797];
+  try {
+    const own = shieldedKeyText(alice.address, 69797), b = new TextEncoder().encode(own);
+    assert.deepEqual(historyTextRequest(stringToHex(own), PRIVATE_ORIGIN), { owner: alice.address.toLowerCase(), number: 1, shielded: true, chainId: 69797 });
+    for (const o of ORIGINS) assert.match(historyTextRequest(stringToHex(own), o).refuse, /^Only https:\/\/app\.oys\.bio/, String(o));
+    // the page of one network with the number of the other, another chain, the history key of version 1 for the Mainnet
+    for (const bad of [own.replace('69797', '69798'), SH.replace('69798', '69797'), own.replace('69797', '1'), own.replace('app.oys.bio/shielded', 'app.oys.bio/shielded/'), TEXT.replace('69798', '69797')]) {
+      assert.ok(historyTextRequest(stringToHex(bad), PRIVATE_ORIGIN).refuse, bad.slice(-120));
+    }
+    assert.ok(historyTextRequest(bytesToHex(Uint8Array.of(...b, 10)), PRIVATE_ORIGIN).refuse);
+
+    const reg = (domain = {}) => ({
+      types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PrivateAddress: [['action', 'string'], ['owner', 'address'], ['payKey', 'bytes32'], ['viewKey', 'bytes32'], ['fromKey', 'bytes32'], ['number', 'uint32'], ['time', 'uint64']].map(([name, type]) => ({ name, type })) },
+      primaryType: 'PrivateAddress', domain: { name: 'OysBio Private Transactions', version: '2', chainId: 69797, verifyingContract: vault, ...domain },
+      message: { action: 'Let others pay this wallet privately. This pays nothing and opens nothing.', owner: alice.address, payKey: `0x${'01'.repeat(32)}`, viewKey: `0x${'ab'.repeat(32)}`, fromKey: `0x${'cd'.repeat(32)}`, number: '1', time: '1797000000' },
+    });
+    assert.equal(privateTyped(reg(), PRIVATE_ORIGIN).kind, 'address');
+    assert.equal(Number(privateTyped(reg(), PRIVATE_ORIGIN).typed.domain.chainId), 69797);
+    for (const o of ORIGINS) assert.match(privateTyped(reg(), o).refuse, /^Only /, String(o));
+    for (const d of [{ chainId: 69798 }, { verifyingContract: C.NETWORKS[69798].vault }, { chainId: 69798, verifyingContract: vault }, { chainId: 1 }, { version: '1' }]) assert.ok(privateTyped(reg(d), PRIVATE_ORIGIN).refuse, JSON.stringify(d));
+
+    const at = Math.floor(Date.now() / 1000), back = (to, domain = {}) => {
+      const t = C.typedData(C.withdrawOrder({ from: alice.address, to, amount: oys('5'), nonce: 0, now: at }), 69797, vault);
+      return { ...t, domain: { ...t.domain, ...domain } };
+    };
+    const w = privateTyped(back(alice.address), PRIVATE_ORIGIN);
+    assert.deepEqual([w.kind, w.from, w.total, w.typed.domain.verifyingContract], ['withdraw', alice.address.toLowerCase(), oys('5'), vault]);
+    assert.match(privateTyped(back(bob.address), PRIVATE_ORIGIN).refuse, /to the same address only/);
+    for (const d of [{ chainId: 69798 }, { verifyingContract: C.NETWORKS[69798].vault }]) assert.ok(privateTyped(back(alice.address, d), PRIVATE_ORIGIN).refuse, JSON.stringify(d));
+    // the sends and the history key of version 1 do not exist there
+    for (const order of [C.sendOrder({ from: alice.address, to: bob.address, amount: oys('1'), nonce: 0, now: at }), C.sendManyOrder({ from: alice.address, recipients: [[bob.address, oys('1')], [carol, oys('1')]], nonce: 0, now: at }), C.historyKeyOrder({ owner: alice.address, key: V.register.order.key, now: at })]) {
+      assert.ok(privateTyped(C.typedData(order, 69797, vault), PRIVATE_ORIGIN).refuse, order.type);
+    }
+  } finally { if (!had) delete C.NETWORKS[69797]; }
+  // a wallet without an entry of the Mainnet signs nothing of it
+  if (!had) assert.ok(historyTextRequest(stringToHex(shieldedKeyText(alice.address, 69797)), PRIVATE_ORIGIN).refuse);
 });
 
 test('a private send asked by a page: exact amounts in wei, real addresses, no double ones', () => {
