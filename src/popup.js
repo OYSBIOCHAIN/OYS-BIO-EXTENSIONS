@@ -4,6 +4,9 @@ import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiat
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
+// Is the screen taller than the window? Then its last buttons stay in view and need a ground of their own (popup.css, .pad.tall). Routes,
+// tokens and lists arrive after the screen was drawn, so this is measured again whenever something in it changes.
+new MutationObserver(() => requestAnimationFrame(() => { for (const p of app.querySelectorAll('.pad')) p.classList.toggle('tall', p.scrollHeight > p.clientHeight + 1); })).observe(app, { childList: true, subtree: true });
 const approveMode = new URLSearchParams(location.search).has('approve');
 const SOON = typeof __OYS_SOON__ === 'undefined' ? true : __OYS_SOON__;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

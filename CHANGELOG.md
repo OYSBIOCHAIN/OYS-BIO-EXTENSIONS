@@ -8,6 +8,8 @@ Private transactions inside the wallet, and a new look. 0.8.0 was not published;
 
 - Private opens a page of the wallet itself, for OysBio Chain and the Testnet: open a private address, add, send to one
   wallet or to many (type them, paste a list or choose a file), withdraw, and read your history.
+- A long list is paid to its end: working on the page and every proof count as use of the wallet, so it does not lock
+  itself in the middle. An idle wallet locks after the time you chose, and the page closes the balance.
 - The proofs are made on your computer. The page signs with the account of the wallet directly, so no website gets the
   key of your private balance. The programs that make the proofs are part of the package and are the published ones,
   byte for byte; the proving keys are loaded from the OysBio explorer and checked against their SHA-256 first.

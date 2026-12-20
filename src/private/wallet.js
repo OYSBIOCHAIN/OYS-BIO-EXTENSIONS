@@ -18,6 +18,15 @@ export async function ui(action, args = {}) {
   if (r.error) throw new Error(r.error);
   return r;
 }
+// The wallet locks itself some minutes after it was last used. Working on this page is use, and so is a proof that is being made: a long list
+// is paid with many of them, one after the other, and a wallet that locks in the middle would close the page and forget the rest of the list.
+// Asking for the state is what the background counts; it locks first when the time is already over.
+let asked = 0;
+export function stay() {
+  if (!wallet.unlocked || Date.now() - asked < 20_000) return;
+  asked = Date.now();
+  ui('pvState').catch(() => {});
+}
 export async function readState() {
   const s = await ui('pvState');
   Object.assign(wallet, { exists: s.exists, unlocked: s.unlocked, name: s.name || '', account: s.address ? s.address.toLowerCase() : null });

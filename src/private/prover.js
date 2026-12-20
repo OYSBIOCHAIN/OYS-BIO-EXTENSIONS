@@ -1,6 +1,7 @@
 // The proof, in a worker of this page. The two circuit programs (.wasm) are part of the extension. The proving keys (.zkey) are data of 16 and
 // 47 MB: they come from the explorer of OysBio once, are kept by the browser, and count only with the SHA-256 written here.
 import { NET } from './net.js';
+import { stay } from './wallet.js';
 import CIRCUITS from './circuits.json';
 
 let worker = null, seq = 0;
@@ -24,11 +25,12 @@ function get() {
   return worker;
 }
 export function prove(shape, input, onProgress = () => {}) {
-  const { wasm, zkey } = CIRCUITS.circuits[shape], w = get(), id = ++seq;
+  const { wasm, zkey } = CIRCUITS.circuits[shape], w = get(), id = ++seq, open = setInterval(stay, 21_000);
+  stay();
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject, onProgress });
     w.postMessage({ id, op: 'prove', input, wasm: { ...wasm, url: chrome.runtime.getURL(`circuits/${wasm.file}`) }, zkey: { ...zkey, url: `${NET.explorer}/vendor/shielded/${zkey.file}` } });
-  });
+  }).finally(() => clearInterval(open));
 }
 export function stop() {
   if (!worker) return;

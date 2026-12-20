@@ -50,6 +50,14 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
 
+test('a long list is not cut off by the lock of the wallet: work on the page and every proof count as use', () => {
+  const prover = code(read(PAGE, 'prover.js')), w = code(read(PAGE, 'wallet.js')), bg = code(read(WALLET, 'src', 'background.js'));
+  assert.match(prover, /open = setInterval\(stay, 21_000\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => clearInterval\(open\)\)/);
+  assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, stay/);
+  assert.match(w, /if \(!wallet\.unlocked \|\| Date\.now\(\) - asked < 20_000\) return;/); // nothing is asked of a locked wallet
+  assert.match(bg, /lockIfIdle\(\)\s+\.then\(touch\)/); // and a wallet whose time is over locks before it counts the use
+});
+
 test('the page keeps no key and asks the background by name only; the background signs four things for it', () => {
   for (const f of ['page.js', 'Page.vue', 'net.js', 'store.js', 'parts.js', 'wallet.js', 'prover.js']) assert.doesNotMatch(code(read(PAGE, f)), /localStorage|sessionStorage|indexedDB|chrome\.storage\.(local|session|sync|managed)|innerHTML|v-html|eval\(|new Function/, f);
   const bg = code(read(WALLET, 'src', 'background.js'));

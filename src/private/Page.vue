@@ -4,13 +4,13 @@ import { onMounted, ref } from 'vue';
 import Shielded from './app/pages/Shielded.vue';
 import { NET } from './net.js';
 import { store } from './store.js';
-import { wallet, question, answer, unlock, readState, follow } from './wallet.js';
+import { wallet, question, answer, unlock, readState, follow, stay } from './wallet.js';
 
 const password = ref(''), ready = ref(false);
 const other = NET.key === 'mainnet' ? { net: 'testnet', name: 'Testnet' } : { net: 'mainnet', name: 'OysBio Chain' };
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 async function open() { const p = password.value; password.value = ''; await unlock(p); }
-onMounted(async () => { follow(); await readState().catch(() => {}); ready.value = true; });
+onMounted(async () => { for (const e of ['pointerdown', 'keydown']) addEventListener(e, stay, { passive: true }); follow(); await readState().catch(() => {}); ready.value = true; });
 </script>
 
 <template>
