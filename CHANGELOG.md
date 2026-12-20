@@ -191,13 +191,13 @@ Fixes from the fourth internal security review (revision 8.9, OYS-195 to OYS-202
 
 - Bridge between chains inside the wallet, without opening a website: from Base, Ethereum, Arbitrum, BNB Chain or
   Robinhood Chain to any of them, or to Solana, TRON and Dogecoin.
-- Bridge: Relay, Across, deBridge and NEAR Intents are asked at once and shown with what arrives, the cost and the
+- Bridge: Relay, Across, deBridge and Intents are asked at once and shown with what arrives, the cost and the
   time; the best price and the fastest are marked. Review, then Confirm: the wallet signs and sends on the origin chain
   itself. A token is approved for exactly the amount.
 - Before signing, the wallet checks the router's answer: the asset and the amount, that the transaction goes to that
   router's contract built into the wallet, that it carries this wallet and the recipient, and the value. A route that
   would cost more than 5% cannot be chosen; a quote is good for two minutes and is used once.
-- Private: NEAR Intents' confidential swap. The wallet checks the quote against NEAR Intents' own signature and pays
+- Private: Intents' confidential swap. The wallet checks the quote against Intents' own signature and pays
   its one-time deposit address.
 - Transfers are followed until they are delivered. The balance on the origin chain is read with a Max button.
 - src/core/smart-bridge.js, xchain-client.js and pins.js are the files of the OysBio app's Bridge page.
@@ -220,7 +220,7 @@ Fixes from the fourth internal security review (revision 8.9, OYS-195 to OYS-202
 
 ## 0.4.2 — 2026-11-30
 
-- Bridge on the home screen: the private bridge between other chains on Mainnet (NEAR Intents), read from the explorer
+- Bridge on the home screen: the private bridge between other chains on Mainnet (Intents), read from the explorer
   and opened in the OysBio app; the wallet itself sends nothing for the bridge.
 
 ## 0.4.1 — 2026-11-30

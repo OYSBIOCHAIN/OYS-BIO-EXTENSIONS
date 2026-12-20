@@ -47,15 +47,15 @@ test('not open: neither a pool nor the bridge between chains; names from the exp
   assert.deepEqual(q.to, ['img srcxBase', 'Ethereum']);
 });
 
-test('between other chains (mainnet): NEAR Intents, its chains once each, the fee, the Bridge page of the app', async () => {
+test('between other chains (mainnet): Intents, its chains once each, the fee, the Bridge page of the app', async () => {
   const p = await privateInfo({ ...M, key: 'x2' + Math.random() }, answers(
     { available: false }, { enabled: false },
-    { enabled: true, router: 'NEAR Intents', feeBps: 200, assets: [{ chain: 'Base', symbol: 'ETH' }, { chain: 'Base', symbol: 'USDC' }, { chain: 'Solana', symbol: 'SOL' }, { chain: 'TRON', symbol: 'USDT' }] },
+    { enabled: true, router: 'Intents', feeBps: 200, assets: [{ chain: 'Base', symbol: 'ETH' }, { chain: 'Base', symbol: 'USDC' }, { chain: 'Solana', symbol: 'SOL' }, { chain: 'TRON', symbol: 'USDT' }] },
   ));
   assert.equal(p.enabled, true);
   assert.equal(p.mode, 'xchain');
   assert.equal(p.feeBps, 200);
-  assert.equal(p.router, 'NEAR Intents');
+  assert.equal(p.router, 'Intents');
   assert.deepEqual(p.to, ['Base', 'Solana', 'TRON']);
   assert.equal(p.url, 'https://app.oys.bio/bridge');
 });

@@ -1,6 +1,6 @@
 // The OysBio private bridge, as the wallet shows it: whether it is open on this network, its fee, and where a transfer
 // can go. Two kinds:
-//   - between other chains (mainnet, NEAR Intents 1Click, confidential swaps): from Base, Ethereum, Solana, TRON and
+//   - between other chains (mainnet, Intents 1Click, confidential swaps): from Base, Ethereum, Solana, TRON and
 //     others to any other of them; it opens on the app's Bridge page;
 //   - with a private balance on OysBio Chain (the privacy pool; the testnet with Sepolia, the mainnet once the bridge to
 //     Base is live): into OysBio Chain over the OysBio bridge, out to its other chain and beyond it through a router.
@@ -39,7 +39,7 @@ export async function privateInfo(n, fetchImpl = fetch) {
     out.enabled = true;
     out.mode = 'xchain';
     out.feeBps = Number.isInteger(x.feeBps) ? x.feeBps : null;
-    out.router = clean(x.router || 'NEAR Intents', 24);
+    out.router = 'Intents';
     out.to = [...new Set(x.assets.slice(0, 40).map((a) => clean(a.chain, 24)).filter(Boolean))];
     out.url = `${app}/bridge`;
   } else {

@@ -38,7 +38,7 @@ test('addresses fit the destination: EVM, Solana, TRON, Dogecoin', () => {
 function xchainInfo(over = {}) {
   const p = PINS[69797].xchain;
   return {
-    enabled: true, chainId: 69797, router: 'NEAR Intents', api: p.api, confidentiality: p.confidentiality, feeBps: p.feeBps, feeRecipient: p.feeRecipient, maxLossBps: 500, quoteTtlSec: 3600,
+    enabled: true, chainId: 69797, router: 'Intents', api: p.api, confidentiality: p.confidentiality, feeBps: p.feeBps, feeRecipient: p.feeRecipient, maxLossBps: 500, quoteTtlSec: 3600,
     standard: { routers: ['relay', 'across', 'debridge', 'near'] },
     assets: Object.entries(p.assets).map(([id, asset]) => ({ id, asset, chain: id.startsWith('base') ? 'Base' : id.startsWith('sol') ? 'Solana' : 'Other', symbol: 'X', decimals: 18, evm: !!PINS[69797].xchain.standard.assets[id].chainId, chainId: PINS[69797].xchain.standard.assets[id].chainId || null, token: (p.tokens || {})[id] || null })),
     ...over,

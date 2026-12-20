@@ -1,11 +1,11 @@
 // The bridge between other chains, inside the wallet (since 0.6.0, 30 November 2026), so that a user does not have to
 // open a website for it. The same checked code as the app's Bridge page (smart-bridge.js, xchain-client.js and pins.js
 // are copies of the app's files):
-//   - Bridge: Relay, Across, deBridge and NEAR Intents compared by what arrives, the cost and the time; the user picks.
-//   - Private: NEAR Intents' confidential swap.
+//   - Bridge: Relay, Across, deBridge and Intents compared by what arrives, the cost and the time; the user picks.
+//   - Private: Intents' confidential swap.
 // The wallet signs and sends on the origin chain itself (Base, Ethereum, Arbitrum, BNB Chain, Robinhood Chain): one
-// transaction to the router's pinned contract (a token first gets an approval of exactly the amount), or, for NEAR
-// Intents, a payment of exactly the amount to the deposit address whose quote it checked against NEAR Intents' own
+// transaction to the router's pinned contract (a token first gets an approval of exactly the amount), or, for the
+// Intents network, a payment of exactly the amount to the deposit address whose quote it checked against Intents' own
 // signature. Nothing is held by OysBio; OysBio's 2% goes to the OysBio vault through each router's own fee field.
 import { encodeFunctionData, parseAbi } from 'viem';
 import { loadXchain, estimateX, requestXQuote, xStatus, xchainPinMismatch, verifyXQuote, XTERMINAL } from './xchain-client.js';
@@ -35,7 +35,7 @@ export async function bridgeInfo() {
 
 const asset = (info, id) => (info.assets || []).find((a) => a.id === id) || null;
 
-/** The routes for an amount: every router that carries the pair (Bridge), or NEAR Intents' confidential swap (Private). */
+/** The routes for an amount: every router that carries the pair (Bridge), or Intents' confidential swap (Private). */
 export async function bridgeRoutes({ mode, from, to, amount, routers }) {
   const sp = standardPins(BRIDGE_CHAIN);
   if (mode === 'private') {
@@ -64,7 +64,7 @@ export function fitsAsset(a, t) {
 /**
  * A firm quote for this wallet, checked, as a plan the wallet can sign:
  *   { kind: 'router', chainId, approve: { token, spender, amount } | null, tx: { to, data, value }, track, ... }
- *   { kind: 'deposit', chainId, tx: { to, data, value }, depositAddress, endsAt, ... }   (NEAR Intents)
+ *   { kind: 'deposit', chainId, tx: { to, data, value }, depositAddress, endsAt, ... }   (Intents)
  */
 export async function bridgePrepare({ info, mode, router, from, to, amount, sender, recipient, estimates = [] }) {
   const f = asset(info, from);
@@ -78,7 +78,7 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
   if (mode === 'private' || router === 'near') {
     const want = { from, to, amount: String(amount), recipient, refundTo: sender, private: mode === 'private' };
     const q = await requestXQuote(want);
-    // the quote as NEAR Intents signed it (its key is built in), not as the server describes it
+    // the quote as Intents signed it (its key is built in), not as the server describes it
     const v = verifyXQuote(q.signed, BRIDGE_CHAIN, want);
     const tx = f.token
       ? { to: f.token, data: encodeFunctionData({ abi: TRANSFER, functionName: 'transfer', args: [v.depositAddress, BigInt(amount)] }), value: '0' }

@@ -94,8 +94,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
   and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
   that would move the price by more than 15%.
-- Bridge between chains inside the wallet: Relay, Across, deBridge and NEAR Intents compared by what arrives, the
-  cost and the time, or privately through NEAR Intents' confidential swap. The wallet checks the router's
+- Bridge between chains inside the wallet: the routes of several routers compared by what arrives, the
+  cost and the time, or privately through a confidential swap. The wallet checks the router's
   transaction against the contracts built into it before it signs.
 
 ## Networks

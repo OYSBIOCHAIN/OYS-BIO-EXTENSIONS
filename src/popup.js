@@ -31,7 +31,7 @@ const toUnits = (txt, d) => {
   if (!m || (!m[1] && !m[2]) || (m[2] || '').length > d) return null;
   return BigInt((m[1] || '0') + (m[2] || '').padEnd(d, '0'));
 };
-const BR_NAMES = { relay: 'Relay', across: 'Across', debridge: 'deBridge', near: 'NEAR Intents' };
+const BR_NAMES = { relay: 'Relay', across: 'Across', debridge: 'deBridge', near: 'Intents' };
 const brTime = (s) => (s == null ? '—' : s < 60 ? `~${Math.max(1, Math.round(s))} s` : s < 3600 ? `~${Math.round(s / 60)} min` : `~${Math.round(s / 3600)} h`);
 const brUsd = (v) => (v == null ? '—' : v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
 const feeText = (v) => (Number(v) > 0 && trim(v, 9) === '0' ? 'less than 0.000000001' : trim(v, 9));
@@ -584,7 +584,7 @@ const screens = {
         ${toWallet ? `<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
           : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
       </div>
-      ${mode === 'private' ? '<p class="small muted">Private: NEAR Intents confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
+      ${mode === 'private' ? '<p class="small muted">Private: a confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
       <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
       ${noteHtml()}
       <div id="br-jobs">${brJobsHtml(jobs)}</div>
@@ -609,7 +609,7 @@ const screens = {
         <dt>Network fee</dt><dd>${fee.short ? `<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? `<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? `at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? ' for the approval, then the bridge' : ''}${fee.enough === false ? '<br><span class="small bad">not enough ' + esc(fee.symbol) + ' on ' + esc(p.fromChain) + '</span>' : ''}` : '—'}</dd>
       </dl>
       ${p.approve ? `<p class="small muted">Two steps, both signed by this wallet: an approval of exactly ${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}, then the bridge.</p>` : ''}
-      ${p.kind === 'deposit' ? `<p class="small muted">Pays NEAR Intents' deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against NEAR Intents' own signature. If it cannot be completed, everything goes back to this wallet.</p>` : '<p class="small muted">The transaction goes to the router\'s own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>'}
+      ${p.kind === 'deposit' ? `<p class="small muted">Pays the router's one-time deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against the router's own signature. If it cannot be completed, everything goes back to this wallet.</p>` : '<p class="small muted">The transaction goes to the router\'s own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>'}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="bridge" type="button">Back</button><button class="btn" data-act="bconfirm" type="button"${busy || fee.short || fee.enough === false ? ' disabled' : ''}>${busy ? 'Sending…' : 'Confirm'}</button></div>
