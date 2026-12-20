@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.9.0 — 2026-12-20
+
+Private transactions inside the wallet, and a new look. 0.8.0 was not published; what it changed is in this version.
+
+**Private transactions**
+
+- Private opens a page of the wallet itself, for OysBio Chain and the Testnet: open a private address, add, send to one
+  wallet or to many (type them, paste a list or choose a file), withdraw, and read your history.
+- The proofs are made on your computer. The page signs with the account of the wallet directly, so no website gets the
+  key of your private balance. The programs that make the proofs are part of the package and are the published ones,
+  byte for byte; the proving keys are loaded from the OysBio explorer and checked against their SHA-256 first.
+- A withdrawal costs 5% of the amount and 0.01 OYS (since 20 December 2026, 12:00 UTC), a private transfer 0.01 OYS, or
+  0.1 OYS for up to 31 wallets at once. Adding costs the network fee only. The fee and what arrives are shown before you
+  sign.
+- Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
+  transfer when the law requires it. Adding and withdrawing are ordinary, visible transactions. On OysBio Chain this is
+  an optional trial with a limit for all balances together. Not independently audited.
+
+**Accounts and Send**
+
+- Every account has its own Copy button: its address can be copied without switching to it.
+- Every account has its own mark, two linked rings in colours that its address decides.
+- Send starts with the amount and shows what it is worth. Your other accounts and the last addresses this wallet paid
+  are one tap away. Only payments made by this wallet are offered, never addresses from the explorer's list, because a
+  stranger could place a look-alike address there.
+- The wallet says who an address is: your own account, an address this wallet has paid before, or a first payment.
+- Before you confirm, the review shows the whole address in two lines, with its first and last characters set off, the
+  fee and the total. Edit goes back without losing anything.
+
+**Look**
+
+- The night look of oys.bio: one dark design in every browser setting, larger balance, calmer lists, and the chain of
+  metal and glass rings behind the balance. The film is part of the package; it stands still if your system asks for
+  less motion.
+
+No new permission. The content security policy now allows WebAssembly (`wasm-unsafe-eval`) and a worker from the
+package, for the proofs, and films from the package.
+
 ## 0.8.0 — 2026-12-17
 
 Private transactions, on the OysBio Testnet and, as an optional trial until June 2027, on OysBio Chain. They run in the OysBio App

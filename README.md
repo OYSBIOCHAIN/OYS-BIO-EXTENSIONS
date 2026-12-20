@@ -28,7 +28,7 @@ A Manifest V3 extension for Chrome, Edge and Brave.
 > and with small amounts for now.
 
 <p align="center">
-  <img src=".github/assets/oysbio-wallet-screens.png" alt="OysBio Wallet screens: tokens, an approval explained in words, the network list and the bridge" width="100%">
+  <img src=".github/assets/oysbio-wallet-screens.png" alt="OysBio Wallet screens: the tokens, a payment before it is sent, an approval explained in words and the accounts" width="100%">
 </p>
 
 ## Install
@@ -61,7 +61,10 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Several wallets side by side, each with its own accounts, opened with one password. Bring a wallet by its recovery
   phrase, a private key or a keystore file (the encrypted JSON file from geth, MyEtherWallet and others; scrypt or
   pbkdf2).
-- Send a share of a balance (25%, 50%, 75%, Max), receive with a QR code, and see incoming and outgoing activity.
+- Copy the address of any account in the list without switching to it. Each account has its own mark.
+- Send a share of a balance (25%, 50%, 75%, Max) and check it on a page of its own before it goes: the whole address,
+  the fee, the total, and whether this wallet has paid the address before. Receive with a QR code, and see incoming and
+  outgoing activity.
 
 **Know what you sign**
 - Connects to web pages (EIP-1193 and EIP-6963). Every request is explained in words before you approve it: token
@@ -69,11 +72,17 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Lists the permissions you gave to contracts and revokes them.
 
 **Private transactions (an optional trial on OysBio Chain until June 2027, and the testnet)**
-- Transfers with zero-knowledge proofs run in the [OysBio App](https://app.oys.bio/shielded); the wallet signs.
-  Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
-  transfer when the law requires it. Not independently audited.
-- The text that opens the private balance can spend it, so it is signed for app.oys.bio only, word for word. Every other
-  site is refused.
+- **Private** opens a page of the wallet: open a private balance, add coins, send to one wallet or to a list, take coins
+  out, and read the history. The zero-knowledge proofs are made on your computer, inside the extension, so no website is
+  involved. Taking coins out costs 5% of the amount; a private transfer costs 0.01 OYS, whatever the amount.
+- Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
+  transfer when the law requires it. Adding and taking out are ordinary, public transactions. Not independently audited,
+  and not offered in every country.
+- The [OysBio App](https://app.oys.bio/shielded) does the same with the wallet as signer. The text that opens the private
+  balance can spend it, so it is signed for app.oys.bio only, word for word. Every other site is refused.
+- The page is the one of the App, and the programs that make the proofs are the published ones, byte for byte
+  ([src/private/circuits.json](src/private/circuits.json) lists their SHA-256). The proving keys are loaded from the
+  OysBio explorer and checked against their SHA-256 before they are used.
 
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
@@ -115,7 +124,7 @@ permissions scan and Swap are on OysBio Chain.
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
 | **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (private transfers are made by the OysBio App, not by the extension), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (for private transfers also the proofs and the signed orders, which name nobody), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 
@@ -132,7 +141,7 @@ npm run build:store   # the Chrome Web Store build
 
 | Path | Content |
 | :-- | :-- |
-| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), icons and font |
+| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons, font and the film of the rings |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
 | [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
 

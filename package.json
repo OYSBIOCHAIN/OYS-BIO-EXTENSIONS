@@ -1,6 +1,6 @@
 {
   "name": "oysbio-wallet",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "OysBio Wallet: browser extension wallet for OysBio Chain and other EVM networks",
   "license": "MIT",
@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs test/private.test.mjs test/bridge.test.mjs test/quantum.test.mjs test/sites.test.mjs test/private-tx.test.mjs",
+    "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs test/private.test.mjs test/bridge.test.mjs test/quantum.test.mjs test/sites.test.mjs test/private-tx.test.mjs test/private-page.test.mjs",
     "build:store": "node build.mjs --store",
     "release": "node build.mjs --store && node pack.mjs store && node build.mjs && node pack.mjs site"
   },
@@ -24,8 +24,11 @@
     "@noble/curves": "1.9.1",
     "@noble/hashes": "1.8.0",
     "@scure/base": "1.2.6",
+    "poseidon-lite": "0.3.0",
     "qrcode-generator": "2.0.4",
-    "viem": "2.57.16"
+    "snarkjs": "0.7.6",
+    "viem": "2.57.16",
+    "vue": "3.5.44"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
@@ -34,6 +37,7 @@
     "url": "https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/issues"
   },
   "overrides": {
+    "underscore": "1.13.8",
     "ws": "8.23.1"
   }
 }

@@ -205,16 +205,35 @@ test('manifest: least privilege', () => {
   assert.deepEqual([...m.permissions].sort(), ['alarms', 'storage']);
   assert.ok(m.host_permissions.every((h) => /^https:\/\/[a-z-]+\.oys\.bio\/\*$/.test(h)));
   assert.ok(!('web_accessible_resources' in m));
-  assert.match(m.content_security_policy.extension_pages, /script-src 'self'/);
-  assert.ok(!/unsafe/.test(m.content_security_policy.extension_pages));
+  // WebAssembly for the proofs of the private page (0.9.0); no eval, no inline code, nothing from another origin
+  assert.match(m.content_security_policy.extension_pages, /default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self';/);
+  assert.ok(!/unsafe-(eval|inline|hashes)/.test(m.content_security_policy.extension_pages.replace("'wasm-unsafe-eval'", '')));
 });
 
 test('extension pages load images only from the wallet itself or inline data, and reach RPCs over https (http only on this computer)', () => {
   const csp = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'src', 'manifest.json'), 'utf8')).content_security_policy.extension_pages;
   assert.match(csp, /img-src 'self' data:;/);
-  assert.match(csp, /connect-src https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\*;/);
+  assert.match(csp, /media-src 'self';/); // the film of the rings
+  assert.match(csp, /connect-src 'self' https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\*;/); // 'self': the circuit programs
   assert.ok(!/connect-src[^;]*\bhttp:(?!\/\/(localhost|127\.0\.0\.1))/.test(csp), 'no plain http to other hosts');
   assert.ok(!/connect-src[^;]*\b(\*|wss?:)[\s;]/.test(csp));
+});
+
+test('accounts: every row copies its own address without switching to it, and only payments of this wallet are offered again', () => {
+  const popup = fs.readFileSync(path.join(HERE, '..', 'src', 'popup.js'), 'utf8');
+  const row = popup.slice(popup.indexOf('const row = ([a, i]) =>'), popup.indexOf('const group = (title'));
+  assert.match(row, /data-act="select" data-index="\$\{i\}"/);
+  assert.match(row, /data-act="copy" data-text="\$\{esc\(a\.address\)\}"/);
+  const picks = popup.slice(popup.indexOf('function picksHtml()'), popup.indexOf('function sendKeep('));
+  assert.ok(/st\.activity/.test(picks) && !/feed/.test(picks), 'addresses from the explorer would let a stranger put a look-alike there');
+});
+
+test('the film of the rings is in the package and small', () => {
+  for (const [f, max] of [['rings.webm', 1200], ['rings.webp', 80]]) {
+    const b = fs.readFileSync(path.join(HERE, '..', 'src', 'media', f));
+    assert.ok(b.length > 5000 && b.length < max * 1024, `${f}: ${b.length} bytes`);
+    assert.equal(b.subarray(0, 4).toString('hex'), f.endsWith('webm') ? '1a45dfa3' : '52494646');
+  }
 });
 
 test('network picker: every built-in network other than OysBio has its own logo, bundled as a 96 px PNG', () => {

@@ -11,7 +11,7 @@ import { stringToHex, bytesToHex, hexToBytes, hashTypedData } from 'viem';
 import * as C from '../src/core/private-tx-core.js';
 import { privateClient } from '../src/core/private-tx.js';
 import { historyTextRequest, privateTyped, pagePrivateSend, checkRecipients, readsAsHistoryText, readsAsShieldedText, readsAsClaimText, shieldedKeyText, claimBackText, PRIVATE_ORIGIN, PRIVATE_NET } from '../src/core/private-guard.js';
-import { V2_PAGE, opened, switchWatch, versionTwo } from '../src/core/private-v2.js';
+import { opened, switchWatch, versionTwo } from '../src/core/private-v2.js';
 import { sealWithKey, openWithKey, createBox } from '../src/core/vault.js';
 import { NETWORKS } from '../src/core/networks.js';
 import { privateMock, TEST_NET, ATTESTORS, STRANGER } from './private-mock.mjs';
@@ -826,7 +826,6 @@ test('version 2 is open with a first step that two validators signed, and not be
   for (const [info, yes] of cases) assert.equal(opened(info), yes, JSON.stringify(info));
   const app = path.join(HERE, '..', '..', 'explorer', 'web', 'src', 'lib', 'private-switch.js');
   if (fs.existsSync(app)) { const its = await import(pathToFileURL(app)); for (const [info, yes] of cases) assert.equal(its.opened(info), yes, JSON.stringify(info)); }
-  assert.equal(V2_PAGE, 'https://app.oys.bio/testnet/shielded');
 });
 test('the question whether version 2 is open names nobody, and an answer that cannot be read says nothing', async () => {
   const seen = [];

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OysBio Wallet",
   "short_name": "OysBio",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Wallet for OysBio Chain, Ethereum, Base, BNB Chain and any EVM network. Bridge and swap inside. Keys stay encrypted in this browser.",
   "minimum_chrome_version": "111",
   "icons": {
@@ -60,7 +60,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   },
   "homepage_url": "https://oys.bio/"
 }

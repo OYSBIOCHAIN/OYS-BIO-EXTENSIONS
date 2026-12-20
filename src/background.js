@@ -12,8 +12,8 @@ import { api as mainnetApi } from './core/api.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import { privateClient } from './core/private-tx.js';
 import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
-import { PRIVATE_NET, isVault, isMainnetVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
-import { VAULT as PRIVATE_VAULT, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
+import { PRIVATE_NET, PRIVATE_ORIGIN, isVault, isMainnetVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
+import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
 import MARKET from './core/market-assets.json';
 
 const L = chrome.storage.local;
@@ -185,7 +185,7 @@ async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   const lost = vaultProblem(n, to, coin, coin && /^\d+(\.\d+)?$/.test(typed) ? parseEther(typed) : undefined, !coin);
   if (lost) throw new Error(lost);
   // the page adds coins only for an address that has a private address; sent from here they could end up waiting in public under the sender
-  if (isMainnetVault(to)) throw new Error('That is the private vault. Add coins to a private balance on app.oys.bio, with Private transfers. Nothing was sent.');
+  if (isMainnetVault(to)) throw new Error('That is the private vault. Add coins to a private balance under Private instead. Nothing was sent.');
   if (nft) {
     if (!isAddress(String(nft)) || !/^\d+$/.test(String(tokenId))) throw new Error('Unknown NFT.');
     if (kind === 'ERC-1155') {
@@ -595,6 +595,31 @@ const privateShown = (w) => (w ? {
   state: w.state, problem: w.problem || '', at: w.at, kind: w.order.type === 'withdraw' ? 'withdraw' : 'send', action: priv.action(w.order),
   count: w.order.type === 'many' ? w.order.recipients.length : 1, order: priv.hash(w.order), expired: w.order.deadline < priv.time(),
 } : null);
+
+// ---- the private page (private.html, 0.9.0): version 2 of private transfers inside the wallet, with the proof made in this browser ----
+// The page is the wallet's own and is bound to one of the two OysBio networks, whichever network the wallet is on. It can have four things
+// signed and nothing else: the fixed key text of version 2 and the text that takes a version 1 balance back (private-guard.js, word for word),
+// the registration of the private address, the way back of what waits in the vault to the same address, and a payment to the vault. The same
+// guard that stands between a site and this key reads them here again. Anything else is refused, so a mistake in the page cannot sign more.
+const PV_READ = new Set(['eth_getCode', 'eth_getBalance', 'eth_call', 'eth_blockNumber', 'eth_getTransactionReceipt']);
+async function pvNet(key) {
+  const l = await local();
+  const n = (key === 'mainnet' || key === 'testnet') && networkByKey(key, l.customNetworks, l.rpcOverrides);
+  if (!n || !PRIVATE_NETWORKS[n.id]) throw new Error('Private transfers run on OysBio Chain and its Testnet only.');
+  return n;
+}
+async function pvAccount({ network, owner }) {
+  const n = await pvNet(network);
+  const { account, address } = await current();
+  if (!account) throw new Error('The wallet is locked.');
+  if (!owner || String(owner).toLowerCase() !== address.toLowerCase()) throw new Error('The wallet uses another account now. Nothing was signed.');
+  return { n, account, address };
+}
+function pvDeposit(n, value) {
+  const v = /^\d{1,27}$/.test(String(value)) ? BigInt(value) : 0n;
+  if (v < PRIVATE_LIMITS.minDeposit) throw new Error(`At least ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${n.symbol}. Nothing was sent.`);
+  return { to: getAddress(PRIVATE_NETWORKS[n.id].vault), value: v };
+}
 
 const mediaCache = new Map();
 const uiActions = {
@@ -1084,6 +1109,43 @@ const uiActions = {
   },
   // OYS into the private balance: an ordinary, visible transaction to the vault. Only while the service is there and its
   // key is signed by the validators: the vault has no key, so coins sent to it without the service would stay there.
+  async pvState() {
+    const { l, s, address, index } = await current();
+    return { exists: !!l.box, unlocked: !!address, address, name: address ? publicAccounts(s.vault)[index].name : '' };
+  },
+  async pvText({ network, owner, data }) {
+    const { n, account, address } = await pvAccount({ network, owner });
+    const h = isHex(data) ? historyTextRequest(data, PRIVATE_ORIGIN) : null;
+    if (!h || h.refuse) throw new Error((h && h.refuse) || 'This is not a text of private transfers. Nothing was signed.');
+    if (h.claim ? n.key !== 'testnet' : !h.shielded || h.chainId !== n.id || h.owner !== address.toLowerCase()) throw new Error('This text is for another account or another network. Nothing was signed.');
+    return { signature: await account.signMessage({ message: { raw: data } }) };
+  },
+  // without sign: what it is, for the question of the page; with sign: the signature
+  async pvOrder({ network, owner, typed, sign: yes }) {
+    const { n, account, address } = await pvAccount({ network, owner });
+    let asked;
+    try { asked = JSON.parse(typed); } catch { throw new Error('This order cannot be read. Nothing was signed.'); }
+    const v = privateTyped(asked, PRIVATE_ORIGIN);
+    if (!v || v.refuse) throw new Error((v && v.refuse) || 'This is not an order of private transfers. Nothing was signed.');
+    const back = v.kind === 'withdraw' && v.recipients[0][0].toLowerCase() === v.from;
+    if (!(v.kind === 'address' || back)) throw new Error('This page cannot have that signed. Nothing was signed.');
+    if (v.from !== address.toLowerCase() || Number(v.typed.domain.chainId) !== n.id) throw new Error('This order is for another account or another network. Nothing was signed.');
+    if (!yes) return { kind: v.kind, from: address, amount: back ? formatAmount(v.total) : null };
+    const { EIP712Domain, ...types } = v.typed.types;
+    return { signature: await account.signTypedData({ domain: v.typed.domain, types, primaryType: v.typed.primaryType, message: v.typed.message }) };
+  },
+  async pvAddQuote(args) {
+    const { n, address } = await pvAccount(args), tx = pvDeposit(n, args.value);
+    return { ...(await feeQuote(n, tx, address)), amount: formatAmount(tx.value) };
+  },
+  async pvAdd(args) {
+    const { n, account } = await pvAccount(args);
+    return { hash: await sendFrom(account, n, pvDeposit(n, args.value)) };
+  },
+  async pvRead({ network, method, params }) {
+    if (!PV_READ.has(method)) throw new Error('This page cannot ask the network that.');
+    return { result: await reader(await pvNet(network)).request({ method, params }) };
+  },
   async privateAddQuote(args) {
     const { n, address } = await privateContext(args, true);
     const value = await privateAddValue(args);

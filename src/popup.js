@@ -1,7 +1,6 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
-import { V2_PAGE } from './core/private-v2.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -80,6 +79,7 @@ const PATHS = {
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   veil: 'M4 4l16 16M10.7 5.1A9 9 0 0 1 12 5c4.8 0 8.2 3.6 9.5 7a13 13 0 0 1-2.7 4.1M6.4 6.5A13 13 0 0 0 2.5 12c1.3 3.4 4.7 7 9.5 7 1.8 0 3.4-.5 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
   alert: 'M12 8v5M12 16.5h.01M12 3.5 2.5 20h19z',
+  tune: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6M8 14.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 function qrSvg(text) {
@@ -242,11 +242,25 @@ function closeNets() {
   const p = app.querySelector('.net-pill');
   if (p) p.focus();
 }
-const hero = (title, rest) => `<div class="hero on-band"><img class="stacked" src="icons/logo-stacked.svg" alt="OYS BIO CHAIN"><p class="kicker">Wallet</p><h1>${title} <span>${rest}</span></h1></div>`;
+const hero = (title, rest) => `<div class="hero"><img class="stacked" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN"><p class="kicker">Wallet</p><h1>${title} <span>${rest}</span></h1></div>`;
+// the size of a number by its length, so that a long balance stays on one line
+const sizeOf = (text) => (text.length <= 7 ? 'l' : text.length <= 11 ? 'm' : 's');
+// a whole address with its first and last characters set off: the parts a person compares
+const whole = (a) => `<i>${esc(String(a).slice(0, 6))}</i>${esc(String(a).slice(6, -4))}<i>${esc(String(a).slice(-4))}</i>`;
+// An account's own mark: the two linked rings of the logo in two colours and at an angle that its address decides.
+// The same address always gives the same mark, in every browser.
+const RINGS = ['#f3f7ee', '#a9e9c9', '#4fc3a1', '#f0d9a3', '#8fd0e6', '#e7a98c', '#c9d98a', '#b7c4f2'];
+const rings = (address, extra = '') => {
+  const h = String(address).slice(2).toLowerCase();
+  const n = (i) => parseInt(h.slice(i, i + 4), 16) || 0;
+  const a = n(0) % RINGS.length, b = (a + 1 + (n(4) % (RINGS.length - 1))) % RINGS.length;
+  const turn = (n(8) % 12) * 30;
+  return `<svg class="av rg ${extra}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="18" fill="#0f4a43"/><g transform="rotate(${turn} 18 18)" fill="none" stroke-width="2.9"><circle cx="13.6" cy="18" r="6.6" stroke="${RINGS[a]}"/><circle cx="22.4" cy="18" r="6.6" stroke="${RINGS[b]}"/><path d="M18 13.1A6.6 6.6 0 0 1 20.2 18" stroke="${RINGS[a]}"/></g></svg>`;
+};
 const noteHtml = () => (note ? `<div class="note ${note.kind}" role="${note.kind === 'bad' ? 'alert' : 'status'}">${esc(note.text)}</div>` : '');
 const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ''); } };
 const backBtn = (label = 'Back') => `<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
-const head = (title, sub = '', back = 'home') => `<div class="on-band head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
+const head = (title, sub = '', back = 'home') => `<div class="head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
 const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.id === (a.wallet || 0)) || { name: 'Wallet 1' }).name : 'Imported');
 const words = (m) => `<ol class="words">${m.split(' ').map((w) => `<li>${esc(w)}</li>`).join('')}</ol>`;
 const avatar = (text, extra = '') => `<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
@@ -302,6 +316,53 @@ function assetOptions(selected) {
   return opts.join('');
 }
 
+// ---- Send (0.9.0): what an amount is worth, and who an address is ----
+const plainNumber = (v) => { const s = String(v || '').trim(); return /^\d*\.?\d*$/.test(s) && /\d/.test(s) ? Number(s) : 0; };
+function amountWorth(amount, token) {
+  const n = plainNumber(amount);
+  const v = px && n > 0 ? valueOf(n, priceKey(token || null), px, st.fiat) : null;
+  return v ? `<span class="val">about ${esc(money(v.value, fiatNow()))}</span>` : '';
+}
+// Only payments made by this wallet count as "sent before" and are offered again: the explorer's list is not asked,
+// because anybody can put a look-alike address into it (address poisoning).
+const sentBefore = (to) => (st.activity || []).find((t) => t.to && !t.data && same(t.to, to));
+function whoHtml(to) {
+  const v = String(to || '').trim();
+  if (!v) return '';
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return v.length < 42 && /^(0(x[0-9a-fA-F]*)?)?$/.test(v) ? '' : `<p class="s-who bad">${ic('alert')}Not an address: 0x and 40 characters.</p>`;
+  if (same(v, st.accounts[st.selected].address)) return `<p class="s-who bad">${ic('alert')}This is the account you are sending from.</p>`;
+  const own = st.accounts.find((x) => same(x.address, v));
+  if (own) return `<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>`;
+  const last = sentBefore(v);
+  return last ? `<p class="s-who good">${ic('check')}Paid from this wallet, ${esc(ago(last.at))}</p>` : '<p class="s-who">First payment to this address from this wallet.</p>';
+}
+// the other accounts of this wallet, and the addresses it paid last
+function picksHtml() {
+  const me = st.accounts[st.selected].address;
+  const own = st.accounts.filter((a) => !same(a.address, me)).slice(0, 6);
+  const seen = [];
+  for (const t of st.activity || []) if (t.to && !t.data && !same(t.to, me) && !st.accounts.some((a) => same(a.address, t.to)) && !seen.some((x) => same(x, t.to)) && seen.length < 3) seen.push(t.to);
+  if (!own.length && !seen.length) return '';
+  return `<div class="s-pick" role="group" aria-label="Addresses you know">${own.map((a) => `<button data-act="send-to" data-to="${esc(a.address)}" type="button" title="${esc(a.address)}">${rings(a.address, 'tiny')}${esc(a.name)}</button>`).join('')}${seen.map((a) => `<button data-act="send-to" data-to="${esc(a)}" type="button" title="${esc(a)}">${rings(a, 'tiny')}<span class="mono">${esc(short(a))}</span></button>`).join('')}</div>`;
+}
+// what is typed on Send, kept when the screen is drawn again
+function sendKeep(extra = {}) {
+  const f = app.querySelector('form[data-form="send"]');
+  if (!f) return;
+  const v = Object.fromEntries(new FormData(f).entries());
+  view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', ...extra };
+}
+// a copied address says so on its own button, for two seconds; nothing else on the screen moves
+const marks = new WeakMap();
+function copied(b) {
+  const old = marks.get(b);
+  if (old) clearTimeout(old.timer);
+  const html = old ? old.html : b.innerHTML;
+  b.classList.add('done');
+  b.innerHTML = b.classList.contains('btn') ? 'Address copied' : `${ic('check')}Copied`;
+  marks.set(b, { html, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.innerHTML = html; }, 2000) });
+}
+
 const screens = {
   welcome: () => `<div class="pad">
     ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
@@ -318,7 +379,7 @@ const screens = {
   </div>`,
 
   create: () => `${top(false)}<form class="pad" data-form="create">
-    <div class="on-band head"><div><h1>Set a password</h1><p class="muted">It unlocks the wallet on this computer.</p></div></div>
+    <div class="head"><div><h1>Set a password</h1><p class="muted">It unlocks the wallet on this computer.</p></div></div>
     <div class="card field-group">
       <div><label for="pw">Password (at least 8 characters)</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
       <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>
@@ -332,9 +393,11 @@ const screens = {
   // first run with a wallet the user already has: recovery phrase, private key or keystore file
   restore: () => `${top(false)}<div class="pad">
     ${head('Use a wallet you have', 'Choose what you have. More can be added later.', 'welcome')}
-    <button class="card nav-row" data-act="go" data-view="import" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Recovery phrase</b><span class="small muted">12 or 24 words</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="startKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="startJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    <div class="card nav-set">
+    <button class="nav-row" data-act="go" data-view="import" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Recovery phrase</b><span class="small muted">12 or 24 words</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="startKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="startJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    </div>
     <p class="small muted">With a private key or a keystore file you get that one account. Keep your own copy of it: no recovery phrase covers it.</p>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -375,7 +438,7 @@ const screens = {
   </form>`,
 
   backup: () => `${top(false)}<div class="pad">
-    <div class="on-band head"><div><h1>Write down these 12 words</h1><p class="muted">They are the only way to restore ${view.wallet ? esc(view.wallet) : 'your wallet'}.</p></div></div>
+    <div class="head"><div><h1>Write down these 12 words</h1><p class="muted">They are the only way to restore ${view.wallet ? esc(view.wallet) : 'your wallet'}.</p></div></div>
     <div class="card">${words(view.mnemonic)}</div>
     <div class="note warn">Anyone who has these words can take your coins. Write them on paper. Do not photograph them or store them online. OysBio will never ask for them.</div>
     <div class="spacer"></div>
@@ -394,7 +457,7 @@ const screens = {
   </form>`,
 
   reset: () => `${top(false)}<form class="pad" data-form="reset">
-    <div class="on-band head"><div><h1>Erase this wallet</h1><p class="muted">This cannot be undone.</p></div></div>
+    <div class="head"><div><h1>Erase this wallet</h1><p class="muted">This cannot be undone.</p></div></div>
     <div class="note bad">Every account is removed from this browser. Without your recovery phrase (and the private keys of imported accounts) the coins are lost for good.</div>
     <div class="card"><label for="cf">Type RESET to confirm</label><input id="cf" name="confirm" autocomplete="off" required></div>
     ${noteHtml()}
@@ -404,28 +467,29 @@ const screens = {
 
   home: () => {
     const a = st.accounts[st.selected];
+    const bal = pf ? units(pf.balance, 18, 4) : '…';
     return `${top(true)}<div class="pad">
-      <div class="wallet-card"><div class="glass"><img class="rings" src="icons/rings-line.svg" alt="">
-        <button class="acct" data-act="go" data-view="accounts" type="button">${avatar(a.address.slice(2, 5), 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
-        <div class="balance"><span id="bal">${pf ? esc(units(pf.balance, 18, 4)) : '…'}</span><small>${esc(st.network.symbol)}</small></div>
+      <section class="wallet-card">
+        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
+        <div class="balance"><span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small>${esc(st.network.symbol)}</small></div>
         <div id="fiat-slot">${fiatTotalHtml()}</div>
-        <button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>
-        ${st.network.testnet ? '<div><span class="tag band">Testnet coins have no value</span></div>' : ''}
-      </div></div>
-      <div class="actions${st.network.key === 'testnet' ? ' five' : ''}">
+        <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
+      </section>
+      <div class="actions${st.network.oysbio ? ' five' : ''}">
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
         <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
-        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>${st.network.key === 'testnet' ? `
-        <button class="action" data-act="go" data-view="private" type="button"><span class="fi">${ic('veil')}</span>Private</button>` : ''}
+        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>${st.network.oysbio ? `
+        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private</button>` : ''}
       </div>
       ${noteHtml()}
+      <section class="holdings">
       <div class="tabs" role="tablist">
         ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : ''}</button>`).join('')}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
-      <div class="spacer"></div>
-      <div class="foot"><button class="link" data-act="go" data-view="accounts" type="button">Accounts</button><button class="link" data-act="go" data-view="settings" type="button">Settings</button>${st.network.oysbio && st.network.testnet ? '<button class="link" data-act="go" data-view="quantum" type="button">Quantum vault</button>' : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">Explorer</a>` : ''}</div>
+      </section>
+      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.oysbio && st.network.testnet ? `<button class="link" data-act="go" data-view="quantum" type="button">${ic('hash')}Quantum vault</button>` : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
     </div>`;
   },
 
@@ -433,28 +497,62 @@ const screens = {
     const a = st.accounts[st.selected];
     return `${top(true)}<div class="pad">
       ${head('Receive', `Your address on ${esc(st.network.name)}`)}
-      <div class="card center qr-card">${qrSvg(a.address)}<div class="mono big">${esc(a.address)}</div><p class="small muted">Scan to send to this address on ${esc(st.network.name)}.</p></div>
+      <div class="card center qr-card">${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
       <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>
-      <div class="note ok">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</div>
+      <p class="small muted r-fine">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</p>
       ${noteHtml()}
-      <div class="spacer"></div>${backBtn()}
     </div>`;
   },
 
-  send: () => `${top(true)}<form class="pad" data-form="send">
-    ${head('Send', esc(st.network.name))}
-    <div class="card field-group">
-      <div><label for="as">Asset</label><select id="as" name="asset" data-change="asset">${assetOptions(view.asset)}</select></div>
-      <div><label for="to">To (0x address)</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"></div>
-      <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}">
-        <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
-        <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p></div>
-    </div>
-    ${view.quote ? `<dl class="card kv"><dt>Fee, at most</dt><dd>${esc(feeText(view.quote.maxFee))} ${esc(st.network.symbol)}</dd><dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(view.quote.balance))}</dd></dl>${view.quote.enough ? '' : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}` : ''}
-    ${noteHtml()}
-    <div class="spacer"></div>
-    <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>${view.quote ? 'Send now' : 'Review'}</button></div>
-  </form>`,
+  // the amount first, then the receiver; once the fee is known, the same form shows what is about to be signed
+  send: () => {
+    const t = view.asset ? ((pf && pf.tokens) || []).find((x) => same(x.address, view.asset)) : null;
+    const sym = t ? t.symbol : st.network.symbol;
+    const icon = t ? (t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)) : st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(st.network);
+    const q = view.quote;
+    if (q) {
+      const a = st.accounts[st.selected];
+      const total = t ? null : (() => { const x = toUnits(view.amount, 18), f = toUnits(q.maxFee, 18); return x == null || f == null ? null : plain(x + f, 18); })();
+      const own = st.accounts.find((x) => same(x.address, view.to));
+      return `${top(true)}<form class="pad" data-form="send">
+        ${head('Check and send')}
+        <input type="hidden" id="as" name="asset" value="${esc(view.asset || '')}"><input type="hidden" id="to" name="to" value="${esc(view.to || '')}"><input type="hidden" id="am" name="amount" value="${esc(view.amount || '')}">
+        <section class="card rev">
+          <div class="rev-sum">${icon}<b>${esc(view.amount)}<small>${esc(sym)}</small></b>${amountWorth(view.amount, view.asset)}</div>
+          <div class="rev-way"><span class="rail"><i></i></span>
+            <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
+            <div class="stop">To${own ? ` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
+          <dl class="kv"><dt>Network</dt><dd>${esc(st.network.name)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(st.network.symbol)}</dd>${total == null ? `<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : `<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
+        </section>
+        ${q.enough ? (own || sentBefore(view.to) ? '' : '<p class="small muted r-fine">First payment to this address from this wallet. A payment cannot be taken back: compare the address once more.</p>') : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
+        ${noteHtml()}
+        <div class="spacer"></div>
+        <div class="row"><button class="btn ghost" data-act="send-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send now'}</button></div>
+      </form>`;
+    }
+    const held = t ? units(t.balance, t.decimals) : pf ? units(pf.balance) : '…';
+    const amount = view.amount || '';
+    return `${top(true)}<form class="pad" data-form="send">
+      ${head('Send', esc(st.network.name))}
+      <section class="card sendbox">
+        <div class="s-asset">${icon}<span class="grow"><b>${esc(sym)}</b><span class="small muted">${esc(t ? t.name : st.network.name)}</span></span><span class="s-bal"><b>${esc(held)}</b>available</span>${ic('down')}<select id="as" name="asset" data-change="asset" aria-label="Asset">${assetOptions(view.asset)}</select></div>
+        <div class="s-amount">
+          <div class="s-line"><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" required data-size="${sizeOf(amount)}" value="${esc(amount)}"><span class="unit">${esc(sym)}</span></div>
+          <div class="s-fiat" id="am-fiat">${amountWorth(amount, view.asset)}</div>
+          <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
+          <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
+        </div>
+      </section>
+      <section class="card s-to">
+        <label for="to">To</label><input id="to" name="to" autocomplete="off" spellcheck="false" placeholder="0x address" required value="${esc(view.to || '')}">
+        <div id="to-who">${whoHtml(view.to)}</div>
+        ${picksHtml()}
+      </section>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>Review</button></div>
+    </form>`;
+  },
 
   // the private bridge: what it does and where it goes, read from the explorer; the private balance opens in the app
   // the bridge between other chains, inside the wallet: compare the routers, review, confirm (core/bridge.js)
@@ -647,13 +745,14 @@ const screens = {
 
   // every wallet (recovery phrase) with its accounts, then the imported keys
   accounts: () => {
-    const row = ([a, i]) => `<div class="item">${avatar(a.address.slice(2, 5))}<span class="grow"><span>${esc(a.name)}</span><span class="small muted mono">${esc(short(a.address))}</span></span>${i === st.selected ? '<span class="tag lime">Active</span>' : `<button class="link" data-act="select" data-index="${i}" type="button">Use</button>`}</div>`;
+    // the row uses the account; its address can be copied without switching to it
+    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span>${esc(a.name)}${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
     const group = (title, sub, rows, add = '') => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b><span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
     const all = st.accounts.map((a, i) => [a, i]);
     const keys = all.filter(([a]) => a.type === 'key');
     const n = st.wallets.length;
     return `${top(true)}<div class="pad">
-      ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported account${keys.length === 1 ? '' : 's'}` : '', 'one password'].filter(Boolean).join(', '))}
+      ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported` : ''].filter(Boolean).join(', ') + '. Tap an account to use it.')}
       ${noteHtml()}
       ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`)).join('')}
       ${keys.length ? group('Imported', 'Private key or keystore file', keys.map(row).join('')) : ''}
@@ -664,10 +763,12 @@ const screens = {
 
   addWallet: () => `${top(true)}<div class="pad">
     ${head('Add a wallet', 'A new wallet, or one you already have elsewhere.', 'accounts')}
-    <button class="card nav-row" data-act="new-wallet" type="button"><span class="fi">${ic('wallet')}</span><span class="grow"><b>Create a new wallet</b><span class="small muted">A new recovery phrase with its own accounts</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="importPhrase" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Import a recovery phrase</b><span class="small muted">12 or 24 words of another wallet</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="importKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Import a private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="importJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Import a keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    <div class="card nav-set">
+    <button class="nav-row" data-act="new-wallet" type="button"><span class="fi">${ic('wallet')}</span><span class="grow"><b>Create a new wallet</b><span class="small muted">A new recovery phrase with its own accounts</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="importPhrase" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Import a recovery phrase</b><span class="small muted">12 or 24 words of another wallet</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="importKey" type="button"><span class="fi">${ic('key')}</span><span class="grow"><b>Import a private key</b><span class="small muted">64 hexadecimal characters</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="importJson" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>Import a keystore file (JSON)</b><span class="small muted">The encrypted file from geth, MyEtherWallet and others</span></span>${ic('next')}</button>
+    </div>
     <p class="small muted">An imported private key or keystore file is not covered by any recovery phrase: keep your own copy.</p>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -876,7 +977,7 @@ const screens = {
     const out = p.kind === 'withdraw';
     const n = p.recipients.length;
     return `${top(true)}<div class="pad">
-      <div class="on-band head"><button class="pill back" data-act="pback" type="button" aria-label="Back">${ic('back')}</button><div><h1>${out ? 'Withdraw' : 'Send privately'}</h1><p class="muted">From ${esc(a.name)} · ${esc(short(p.from))}</p></div></div>
+      <div class="head"><button class="pill back" data-act="pback" type="button" aria-label="Back">${ic('back')}</button><div><h1>${out ? 'Withdraw' : 'Send privately'}</h1><p class="muted">From ${esc(a.name)} · ${esc(short(p.from))}</p></div></div>
       <section class="card prev${note ? ' brief' : ''}">
         <div class="pbal">${esc(formatAmount(p.total))}<small>${sym}</small></div>
         <p class="small muted center">${out ? 'out of the private balance, to' : n === 1 ? 'to one wallet' : `in total, to ${n} wallets`}</p>
@@ -982,20 +1083,20 @@ const screens = {
 
   settings: () => `${top(true)}<div class="pad">
     ${head('Settings')}
-    <div class="card field-group">
-      <div><label for="al">Lock automatically after</label><select id="al" class="field" data-change="autolock">${st.autoLockChoices.map((m) => `<option value="${m}"${m === st.autoLock ? ' selected' : ''}>${m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : m / 60 + (m === 60 ? ' hour' : ' hours')}</option>`).join('')}</select></div>
+    <div class="card set">
+      <div class="set-row"><label for="al">Lock automatically after</label><select id="al" class="field" data-change="autolock">${st.autoLockChoices.map((m) => `<option value="${m}"${m === st.autoLock ? ' selected' : ''}>${m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : m / 60 + (m === 60 ? ' hour' : ' hours')}</option>`).join('')}</select></div>
       <p class="small muted" id="locktimer">The wallet also locks when the browser closes.</p>
-    </div>
-    <div class="card field-group">
-      <div><label for="cur">Show values in</label><select id="cur" class="field" data-change="fiat">${MARKET.fiats.map((f) => `<option value="${esc(f.code)}"${f.code === st.fiat ? ' selected' : ''}>${esc(f.code.toUpperCase())} · ${esc(f.name)}</option>`).join('')}</select></div>
+      <div class="set-row"><label for="cur">Show values in</label><select id="cur" class="field" data-change="fiat">${MARKET.fiats.map((f) => `<option value="${esc(f.code)}"${f.code === st.fiat ? ' selected' : ''}>${esc(f.code.toUpperCase())} · ${esc(f.name)}</option>`).join('')}</select></div>
       <p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p>
     </div>
-    <button class="card nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="private" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">Testnet: send to one wallet or many, off the chain</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Add an account or import a private key</span></span>${ic('next')}</button>
-    <button class="card nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
+    <div class="card nav-set">
+    <button class="nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b><span class="small muted">Copy an address, add or import an account</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">A private balance; send to one wallet or many</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
+    </div>
     <div class="card list"><h2>Connected sites</h2>${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
     ${view.revealed ? `${[...(view.mnemonic ? [{ name: 'Wallet 1', mnemonic: view.mnemonic }] : []), ...(view.phrases || [])].map((p) => `<div class="card"><h2>${esc(p.name)} · recovery phrase</h2>${words(p.mnemonic)}</div>`).join('')}<div class="note warn">Anyone who sees these words can take your coins.</div><button class="btn ghost" data-act="hide-phrase" type="button">Hide</button>` : !(st.wallets || []).length ? '' : `
     <form class="card field-group" data-form="reveal">
@@ -1104,7 +1205,7 @@ const screens = {
       yes = 'Confirm';
     }
     return `${top(false)}<div class="pad">
-      <div class="on-band head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(p.origin.replace(/^https?:\/\//, ''))}</div></div></div>
+      <div class="head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(p.origin.replace(/^https?:\/\//, ''))}</div></div></div>
       <h1 class="ask">${title}</h1>${movedNote}${body}${noteHtml()}${more}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>Reject</button><button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${yes}</button></div>
@@ -1139,22 +1240,22 @@ function recipientsHtml(list, single) {
 function privateGate() {
   const a = st.accounts[st.selected];
   const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions', 'To one wallet or many, off the chain')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
-  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'These screens are for the Testnet. On OysBio Chain, private transfers are an optional trial in the OysBio App.')}</div>`, `${backBtn()}<button class="btn" data-act="pswitch" type="button">Switch to the Testnet</button>`);
+  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'These screens are for the Testnet. Private transfers on OysBio Chain have their own page.')}</div>`, `${backBtn()}<button class="btn" data-act="private-page" type="button">Open the page</button>`);
   if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
   const d = priv.data;
   if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
   // version 2 is open: the screens of version 1 would only offer what nobody takes in any more
   if (d.ended) {
     return `${top(true)}<div class="pad">
-      ${head('Private transactions', 'Version 2 runs in the OysBio App')}
+      ${head('Private transactions', 'Version 2 has its own page')}
       <ul class="facts" id="private-ended">
         <li>${ic('clock')}<div><b>Version 1 has ended</b><span>Nothing is sent, added or withdrawn on this screen any more.</span></div></li>
-        <li>${ic('coins')}<div><b>Every balance was moved</b><span>Only its own address can take it, in the app: as a private balance, or back to the address on the chain, in public.</span></div></li>
-        <li>${ic('shield')}<div><b>Version 2 works with proofs</b><span>The app makes the proof in your browser, and this wallet signs. The validators do not see who pays whom or how much.</span></div></li>
+        <li>${ic('coins')}<div><b>Every balance was moved</b><span>Only its own address can take it, on the new page: as a private balance, or back to the address on the chain, in public.</span></div></li>
+        <li>${ic('shield')}<div><b>Version 2 works with proofs</b><span>The wallet makes the proof in this browser. The validators do not see who pays whom or how much.</span></div></li>
       </ul>
       ${noteHtml()}
       <div class="spacer"></div>
-      <div class="row">${backBtn()}<a class="btn" id="private-v2" href="${V2_PAGE}" target="_blank" rel="noreferrer">Open version 2</a></div>
+      <div class="row">${backBtn()}<button class="btn" id="private-v2" data-act="private-page" type="button">Open the page</button></div>
     </div>`;
   }
   if (d.keyless) return page(`<div class="card">${empty('key', esc(d.keyless))}</div>`, `${backBtn()}<button class="btn" data-act="go" data-view="accounts" type="button">Choose an account</button>`);
@@ -1319,12 +1420,15 @@ function describeHtml(d) {
 async function loadAssets(force) {
   const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
   if (key !== pfKey) { pf = null; feed = null; pfKey = key; } else if (!force && pf && feed) return;
+  let first = !pf;
   const paint = () => {
     if (key !== pfKey) return;
     const l = document.getElementById('list');
     if (l) l.innerHTML = listHtml();
     const b = document.getElementById('bal');
-    if (b && pf) b.textContent = units(pf.balance, 18, 4);
+    if (b && pf) { b.textContent = units(pf.balance, 18, 4); b.dataset.size = sizeOf(b.textContent); }
+    // Send opened before the balances were read
+    if (first && view.name === 'send' && !view.quote && !busy && document.getElementById('as')) { first = false; sendKeep(); render().catch(() => {}); }
     const f = document.getElementById('fiat-slot');
     if (f) f.innerHTML = fiatTotalHtml();
     const c = document.querySelector('[data-tab="nfts"]');
@@ -1524,7 +1628,14 @@ app.addEventListener('click', async (e) => {
     if (act === 'go') return go(b.dataset.view);
     if (act === 'tab') { tab = b.dataset.tab; return render(); }
     if (act === 'lock') { await call('lock'); pf = null; feed = null; return go('home'); }
-    if (act === 'copy') { await navigator.clipboard.writeText(b.dataset.text); note = { kind: 'ok', text: 'Address copied.' }; return render(); }
+    if (act === 'copy') { await navigator.clipboard.writeText(b.dataset.text); return copied(b); }
+    if (act === 'send-to') {
+      const to = document.getElementById('to');
+      to.value = b.dataset.to;
+      document.getElementById('to-who').innerHTML = whoHtml(to.value);
+      return;
+    }
+    if (act === 'send-edit') { view = { ...view, quote: null }; note = null; return render(); }
     if (act === 'soon') { note = { kind: 'ok', text: b.dataset.what + ' is coming soon to OysBio Wallet.' }; return render(); }
     if (act === 'backup-done') return go('home');
     if (act === 'hide-phrase') return go('settings');
@@ -1595,7 +1706,8 @@ app.addEventListener('click', async (e) => {
       return render();
     }
     // ---- private transactions (0.8.0) ----
-    if (act === 'pswitch') { await call('setNetwork', { key: 'testnet' }); pf = null; feed = null; return go('private'); }
+    // the private balance has a page of its own in this extension: a proof takes longer than this window stays open
+    if (act === 'private-page') { await chrome.tabs.create({ url: chrome.runtime.getURL(`private.html?net=${st.network.key === 'testnet' ? 'testnet' : 'mainnet'}`) }); return window.close(); }
     if (act === 'prefresh') { privReset(); return go(view.name === 'private' || !isPrivate(view.name) ? 'private' : view.name); }
     if (act === 'phist') { priv.herr = ''; loadHistory(); return paintHistory(); }
     if (act === 'ppage') {
@@ -1766,6 +1878,13 @@ app.addEventListener('input', (e) => {
     if (el) el.innerHTML = privateSumHtml();
     return;
   }
+  if (view.name === 'send' && e.target) {
+    if (e.target.id === 'am') {
+      e.target.dataset.size = sizeOf(e.target.value);
+      document.getElementById('am-fiat').innerHTML = amountWorth(e.target.value, document.getElementById('as').value);
+    } else if (e.target.id === 'to') document.getElementById('to-who').innerHTML = whoHtml(e.target.value);
+    return;
+  }
   if (view.name !== 'bridge' || !e.target || e.target.id !== 'am') return;
   if (view.routes) { view.routes = null; const r = document.getElementById('br-routes'); if (r) r.innerHTML = ''; const g = document.getElementById('br-go'); if (g) g.textContent = 'Compare routes'; }
 });
@@ -1827,11 +1946,10 @@ app.addEventListener('change', async (e) => {
       note = null;
       await render();
     } else if (what === 'asset') {
-      view.asset = e.target.value;
-      view.quote = null;
-      view.hint = '';
-      const h = document.getElementById('am-hint');
-      if (h) h.textContent = '';
+      // another asset, another balance: the same screen, drawn for it
+      sendKeep({ asset: e.target.value, quote: null, hint: '' });
+      note = null;
+      await render();
     }
   } catch (err) {
     fail(err);
@@ -2140,5 +2258,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
     else render().catch(() => {});
   }
 });
+
+// the film of the rings behind the balance: still for people who asked for less motion, at rest while it is not seen
+const film = document.getElementById('rings');
+if (film) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const SEEN = ['home', 'welcome', 'unlock'];
+  const play = () => { if (!calm.matches && SEEN.includes(app.dataset.screen)) film.play().catch(() => {}); else film.pause(); };
+  new MutationObserver(play).observe(app, { attributes: true, attributeFilter: ['data-screen'] });
+  calm.addEventListener('change', play);
+}
 
 render().catch(fail);
