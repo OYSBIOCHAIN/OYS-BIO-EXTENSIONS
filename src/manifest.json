@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OysBio Wallet",
   "short_name": "OysBio",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Self-custody wallet for OysBio Chain and other EVM networks. Swap and bridge inside. Keys stay encrypted in this browser.",
   "minimum_chrome_version": "111",
   "icons": {

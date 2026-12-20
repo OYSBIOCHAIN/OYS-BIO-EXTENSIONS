@@ -84,7 +84,7 @@ export async function sendTransaction({ value }) {
     note: 'Adding is an ordinary transaction: your address and the amount are public.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
-  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString() })).hash;
+  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it (W6)
 }
 export async function waitForReceipt(hash, { isStopped = () => false } = {}) {
   for (let i = 0; i < 60 && !isStopped(); i++) {

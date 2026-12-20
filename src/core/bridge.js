@@ -7,10 +7,12 @@
 // transaction to the router's pinned contract (a token first gets an approval of exactly the amount), or, for the
 // Intents network, a payment of exactly the amount to the deposit address whose quote it checked against Intents' own
 // signature. Nothing is held by OysBio; OysBio's 2% goes to the OysBio vault through each router's own fee field.
-import { encodeFunctionData, parseAbi } from 'viem';
+import { encodeFunctionData, isAddress, parseAbi } from 'viem';
 import { loadXchain, estimateX, requestXQuote, xStatus, xchainPinMismatch, verifyXQuote, XTERMINAL } from './xchain-client.js';
 import { standardPins, routersFor, QUOTE, fromNear, rank, routeStatus, trackUrl, addressHex, ROUTER_NAMES, S_TERMINAL } from './smart-bridge.js';
 import { PINS } from './pins.js';
+import { base58 } from '@scure/base';
+import { sha256 } from '@noble/hashes/sha2';
 
 export const BRIDGE_CHAIN = 69797;
 export { ROUTER_NAMES };
@@ -36,7 +38,7 @@ export async function bridgeInfo() {
 const asset = (info, id) => (info.assets || []).find((a) => a.id === id) || null;
 
 /** The routes for an amount: every router that carries the pair (Bridge), or Intents' confidential swap (Private). */
-export async function bridgeRoutes({ mode, from, to, amount, routers }) {
+export async function bridgeRoutes({ mode, from, to, amount, routers, usd }) {
   const sp = standardPins(BRIDGE_CHAIN);
   if (mode === 'private') {
     const e = await estimateX(from, to, amount, true);
@@ -46,16 +48,26 @@ export async function bridgeRoutes({ mode, from, to, amount, routers }) {
   const list = routersFor(sp, from, to, routers);
   const got = await Promise.all(list.map((r) => (r === 'near'
     ? estimateX(from, to, amount, false).then(fromNear)
-    : QUOTE[r]({ sp, from, to, amount })
+    : QUOTE[r]({ sp, from, to, amount, usd })
   ).catch((e) => ({ router: r, error: String((e && e.message) || e).slice(0, 160) }))));
   return rank(got, sp.maxLossBps);
 }
 
-/** Is `a` an address on the chain of the asset `t`? */
+// base58 with its check: one wrong letter is not an address (0.9.2)
+function base58Check(a, version) {
+  try {
+    const b = base58.decode(a);
+    const c = sha256(sha256(b.slice(0, 21)));
+    return b.length === 25 && b[0] === version && c.slice(0, 4).every((x, i) => x === b[21 + i]);
+  } catch {
+    return false;
+  }
+}
+/** Is `a` an address on the chain of the asset `t`? One with a typing error is none. */
 export function fitsAsset(a, t) {
   if (!t) return false;
-  if (t.evm) return /^0x[0-9a-fA-F]{40}$/.test(a);
-  if (t.id === 'doge') return /^D[1-9A-HJ-NP-Za-km-z]{33}$/.test(a);
+  if (t.evm) return isAddress(String(a || ''));
+  if (t.id === 'doge') return /^D[1-9A-HJ-NP-Za-km-z]{33}$/.test(a) && base58Check(a, 0x1e);
   if (t.id === 'tron-usdt') return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(a) && (addressHex(a) || '').length === 40;
   // Solana: a key of 32 bytes
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a) && (addressHex(a) || '').length === 64;
@@ -66,7 +78,7 @@ export function fitsAsset(a, t) {
  *   { kind: 'router', chainId, approve: { token, spender, amount } | null, tx: { to, data, value }, track, ... }
  *   { kind: 'deposit', chainId, tx: { to, data, value }, depositAddress, endsAt, ... }   (Intents)
  */
-export async function bridgePrepare({ info, mode, router, from, to, amount, sender, recipient, estimates = [] }) {
+export async function bridgePrepare({ info, mode, router, from, to, amount, sender, recipient, estimates = [], usd }) {
   const f = asset(info, from);
   const t = asset(info, to);
   if (!f || !t || from === to) throw new Error('Choose two different assets.');
@@ -86,7 +98,7 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
     return { ...base, router: 'near', kind: 'deposit', depositAddress: v.depositAddress, endsAt: v.endsAt, amountOut: v.amountOut, minOut: v.minAmountOut, lossBps: v.lossBps, costPct: v.lossBps / 10000, timeSec: q.timeEstimate || null, approve: null, tx };
   }
   if (!QUOTE[router]) throw new Error('Choose a route.');
-  const r = await QUOTE[router]({ sp, from, to, amount: String(amount), sender, recipient });
+  const r = await QUOTE[router]({ sp, from, to, amount: String(amount), sender, recipient, usd });
   const [checked] = rank([r, ...estimates.filter((y) => y && y.router !== router && !y.error).map((y) => ({ ...y }))], sp.maxLossBps).filter((y) => y === r);
   if (checked.tooCostly) throw new Error(`This route now costs more than ${sp.maxLossBps / 100}% of the amount. Choose another route or send more.`);
   const before = estimates.find((y) => y && y.router === router && !y.error);

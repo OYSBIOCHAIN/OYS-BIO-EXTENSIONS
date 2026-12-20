@@ -8,7 +8,9 @@ import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Tran
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
 import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
+import { usdPrices } from './core/smart-bridge.js';
 import { api as mainnetApi } from './core/api.js';
+import { makeLine, showHidden, signInProblem, readTyped, describeLocal } from './core/requests.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import { privateClient } from './core/private-tx.js';
 import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
@@ -50,12 +52,23 @@ async function session() {
   return { vault: d.vault || null, keyRaw: d.keyRaw || null, pending: d.pending || {}, touched: d.touched || 0, windowId: d.windowId || null };
 }
 const touch = () => S.set({ touched: Date.now() });
+// content scripts have no business in the wallet's storage, not even in the locked box (0.9.2)
+if (L.setAccessLevel) L.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+
+// The list of waiting requests is read and written by one at a time, and a request that is being carried out is marked
+// before the first step (0.9.2): it cannot be confirmed a second time from another window, closing the window does not
+// answer "rejected" for something that was sent, and a request that comes in meanwhile is not lost.
+const inLine = makeLine();
+const atWork = new Set(); // the requests this worker is carrying out now
+const isWorking = (id, p) => !!p.working || atWork.has(id);
 // the network in use, with the RPC the user set for it
 const netOf = (l) => networkByKey(l.network, l.customNetworks, l.rpcOverrides) || NETWORKS.mainnet;
 const net = async () => netOf(await local());
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
 // the bridge between chains: what it offers, kept for a minute
 let bridgeCache = { info: null, at: 0 };
+// the market prices the bridge compares a route with; without them the checks that need one say less, never more
+const bridgePrices = () => uiActions.prices().then(usdPrices).catch(() => usdPrices(null));
 
 // Past the auto-lock time the vault is locked here, when it would be used, whether or not the alarm ran.
 const idleTooLong = (l, s) => !!s.vault && Date.now() - (s.touched || 0) > l.autoLock * 60000;
@@ -104,7 +117,7 @@ async function viewState() {
     accounts: s.vault ? publicAccounts(s.vault) : [], wallets: s.vault ? walletsOf(s.vault) : [], selected: s.vault ? Math.min(l.selected, s.vault.accounts.length - 1) : 0,
     // the sites connected for the selected account (OYS-262: permissions are per account)
     sites: sitesFor(l.sites, s.vault ? publicAccounts(s.vault)[Math.min(l.selected, s.vault.accounts.length - 1)].address : null), activity: l.activity.filter((a) => a.network === l.network),
-    pending: Object.entries(s.pending).map(([id, p]) => ({ id, kind: p.kind, origin: p.origin, payload: p.payload, at: p.at })),
+    pending: Object.entries(s.pending).filter(([id]) => !atWork.has(id)).map(([id, p]) => ({ id, kind: p.kind, origin: p.origin, payload: p.payload, at: p.at, lost: !!p.working })),
   };
 }
 
@@ -142,10 +155,37 @@ function reviewedNet(l, args, required) {
   return n;
 }
 
-async function sendFrom(account, n, txIn) {
+// the price of gas now: EIP-1559 where the network has it, else the plain price
+async function feesOf(n) {
+  const c = reader(n);
+  try {
+    const f = await c.estimateFeesPerGas();
+    if (f && f.maxFeePerGas) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas };
+    if (f && f.gasPrice) return { gasPrice: f.gasPrice };
+  } catch { /* a network without a base fee */ }
+  return { gasPrice: await c.getGasPrice() };
+}
+
+// shown: the most the review said the network fee can be (in coins). Prices move between the review and the click, but
+// more than twice the shown fee is never signed: the user looks at the new one first (0.9.2).
+// at: the price of one unit of gas (wei) when the screen was opened, for the paths that cannot show a whole fee before (an
+// approval first, a fee that could not be estimated, swap, revoke): more than twice that price is never signed either
+// (final audit 21 Dec 2026, CL7).
+class FeeMoved extends Error {}
+const perGas = (fees) => fees.maxFeePerGas || fees.gasPrice || 0n;
+const priceAt = async (n) => perGas(await feesOf(n)).toString();
+const shownWei = (wei) => (/^\d{1,40}$/.test(String(wei ?? '')) ? formatEther(BigInt(wei)) : undefined);
+async function sendFrom(account, n, txIn, shown, at) {
   const { approval, ...tx } = txIn;
   const w = createWalletClient({ account, chain: chainOf(n), transport: http(n.rpc) });
-  const hash = await w.sendTransaction({ ...tx, gas: await gasFor(n, account.address, tx) });
+  const [gas, fees] = await Promise.all([gasFor(n, account.address, tx), feesOf(n)]);
+  if (/^\d{1,30}(\.\d{1,18})?$/.test(String(shown ?? ''))) {
+    const most = gas * perGas(fees);
+    if (most > 2n * parseEther(String(shown))) throw new FeeMoved(`The network fee went up while you were looking: now at most ${formatEther(most)} ${n.symbol}. Nothing was sent. Look at it again.`);
+  } else if (/^\d{1,40}$/.test(String(at ?? '')) && BigInt(at) > 0n && perGas(fees) > 2n * BigInt(at)) {
+    throw new FeeMoved(`The price of gas went up while you were looking: now at most ${formatEther(gas * perGas(fees))} ${n.symbol} for this transaction. Nothing was sent. Look at it again.`);
+  }
+  const hash = await w.sendTransaction({ ...tx, gas, ...fees });
   await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') });
   return hash;
 }
@@ -154,7 +194,7 @@ async function feeQuote(n, tx, from) {
   const c = reader(n);
   const [gas, fees, balance] = await Promise.all([
     gasFor(n, from, tx),
-    c.estimateFeesPerGas(),
+    feesOf(n),
     c.getBalance({ address: from }),
   ]);
   const maxFee = gas * (fees.maxFeePerGas || fees.gasPrice || 0n);
@@ -209,10 +249,17 @@ async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   return { to: getAddress(to), value };
 }
 
+// what the wallet reads of a site's transaction, and nothing else, is kept while it waits (internal review,
+// 21 December 2026, L7: the whole object was stored, four million characters of it); dappTx has checked these already
+const keptTx = (t) => Object.fromEntries([['from', t.from], ['to', t.to], ['data', t.data || t.input], ['value', t.value], ['gas', t.gas ?? t.gasLimit]]
+  .filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v.slice(0, k === 'data' ? MAX_CALL_DATA + 2 : 80)]));
 function dappTx(t, from, n) {
   if (!t || typeof t !== 'object') throw new Error('Missing transaction.');
   if (t.from && String(t.from).toLowerCase() !== from.toLowerCase()) throw new Error('The transaction is from an account that is not selected in OysBio Wallet.');
   if (t.to != null && !isAddress(t.to)) throw new Error('Invalid recipient address.');
+  // data and input are two names of one field: a request that fills both differently is refused, so the words and what is
+  // sent can never come from different ones (final audit 21 Dec 2026, CI5)
+  if (t.data != null && t.input != null && String(t.data).toLowerCase() !== String(t.input).toLowerCase()) throw new Error('The transaction gives two different data fields (data and input).');
   const data = t.data || t.input;
   if (data != null && !isHex(data)) throw new Error('Invalid transaction data.');
   const big = (v, name) => {
@@ -220,7 +267,9 @@ function dappTx(t, from, n) {
     if (!isHex(v)) throw new Error(`Invalid ${name}.`);
     return hexToBigInt(v);
   };
-  const tx = { to: t.to ? getAddress(t.to) : undefined, data: data || undefined, value: big(t.value, 'value') || 0n };
+  // data in small letters: the same bytes, and the wallet then knows a call written in capitals too (internal review,
+  // 21 December 2026, M4: "0x095EA7B3…" was signed without words and kept out of the list of approvals)
+  const tx = { to: t.to ? getAddress(t.to) : undefined, data: data ? data.toLowerCase() : undefined, value: big(t.value, 'value') || 0n };
   const lost = n ? vaultProblem(n, tx.to, !data || data === '0x', tx.value) : '';
   if (lost) throw new Error(lost);
   const gas = big(t.gas ?? t.gasLimit, 'gas');
@@ -415,7 +464,7 @@ const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLower
 // simulation on, the signature leaves this browser), the signature is checked against the key on chain here, the
 // call is simulated, then sent. Any account may send it; the selected account pays the network fee. Call inside
 // quantumLocked.
-async function quantumSign(ctx, call, resend) {
+async function quantumSign(ctx, call, resend, shown) {
   const { n, v, c, nonce, account, jkey } = ctx;
   if (!ctx.keyOk) throw new Error(`The vault's current key is not key #${nonce} of these words. Nothing was signed.`);
   const next = quantumKey(v, nonce + 1);
@@ -436,7 +485,7 @@ async function quantumSign(ctx, call, resend) {
   const args = [call.to, call.value, call.data, call.minGas, next, sig];
   const { result } = await c.simulateContract({ account, address: v.address, abi: VAULT_ABI, functionName: 'execute', args });
   if (!result && !resend) throw new Error('The transfer would fail inside the vault. Nothing was sent. It stays signed as the vault\'s next transfer: open the vault and choose "Send it now" to use up the key (nothing moves if it still fails).');
-  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }) });
+  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }) }, shown);
   j = await quantumJournal(jkey);
   if (j.e[String(nonce)]) await quantumJournalSave(jkey, journalAdd(j, nonce, { ...j.e[String(nonce)], hash }));
   const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 });
@@ -790,7 +839,7 @@ const uiActions = {
     const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
     const n = reviewedNet(l, args, true);
-    return { hash: await sendFrom(account, n, await buildSend(n, address, args)) };
+    return { hash: await sendFrom(account, n, await buildSend(n, address, args), args.maxFee) };
   },
   // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap
   // the private bridge: read only (the private balance and its proofs live in the OysBio app)
@@ -831,7 +880,7 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     const info = bridgeCache.info || (await bridgeInfo());
     if (!info.enabled) throw new Error(info.reason);
-    return { routes: await bridgeRoutes({ mode: args.mode === 'private' ? 'private' : 'standard', from: String(args.from), to: String(args.to), amount: String(args.amount), routers: info.routers }) };
+    return { routes: await bridgeRoutes({ mode: args.mode === 'private' ? 'private' : 'standard', from: String(args.from), to: String(args.to), amount: String(args.amount), routers: info.routers, usd: await bridgePrices() }) };
   },
   // a firm quote, checked, with the network fee of what will be signed; kept for "Confirm" for two minutes
   async bridgePrepare(args) {
@@ -839,7 +888,7 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     const info = bridgeCache.info || (await bridgeInfo());
     if (!info.enabled) throw new Error(info.reason);
-    const plan = await bridgePrepare({ info, mode: args.mode === 'private' ? 'private' : 'standard', router: String(args.router || ''), from: String(args.from), to: String(args.to), amount: String(args.amount), sender: address, recipient: String(args.recipient || '').trim() || address, estimates: Array.isArray(args.estimates) ? args.estimates : [] });
+    const plan = await bridgePrepare({ info, mode: args.mode === 'private' ? 'private' : 'standard', router: String(args.router || ''), from: String(args.from), to: String(args.to), amount: String(args.amount), sender: address, recipient: String(args.recipient || '').trim() || address, estimates: Array.isArray(args.estimates) ? args.estimates : [], usd: await bridgePrices() });
     const n = networkById(plan.chainId, l.customNetworks, l.rpcOverrides);
     if (!n) throw new Error(`Add ${plan.fromChain} under Settings, Networks first.`);
     // the network fee: of the transfer itself (the approval, when one is needed, comes on top and is shown apart)
@@ -853,7 +902,8 @@ const uiActions = {
       fee = /insufficient|exceeds the balance|funds/i.test(m) ? { short: true, symbol: n.symbol } : { error: m.slice(0, 160), symbol: n.symbol };
     }
     const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-    await S.set({ bridgePlan: { id, at: Date.now(), plan, account: address.toLowerCase() } });
+    // the fee that is shown bounds the transaction it was shown for (W6; internal review, 21 December 2026, L9)
+    await S.set({ bridgePlan: { id, at: Date.now(), plan, account: address.toLowerCase(), maxFee: fee && fee.maxFee ? fee.maxFee : null, ofApprove: !!plan.approve, priceAt: await priceAt(n).catch(() => null) } });
     return { id, plan: { ...plan, network: n.name }, fee };
   },
   async bridgeConfirm({ id }) {
@@ -872,15 +922,16 @@ const uiActions = {
       if (have < BigInt(p.approve.amount)) {
         // USDT on Ethereum refuses a new allowance over one that is not zero
         if (have > 0n) {
-          const h0 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, 0n] }) });
+          const h0 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, 0n] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt);
           await c.waitForTransactionReceipt({ hash: h0, timeout: 180000 });
         }
-        const h1 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, BigInt(p.approve.amount)] }) });
+        const h1 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, BigInt(p.approve.amount)] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt);
         const r1 = await c.waitForTransactionReceipt({ hash: h1, timeout: 180000 });
         if (r1.status !== 'success') throw new Error('The approval failed. Nothing was bridged.');
       }
+      if (Date.now() - saved.at > 300000) throw new Error('The approval took so long that the quote is too old. Nothing was bridged and the approval stays: review again for a fresh quote.');
     }
-    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) });
+    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) }, saved.ofApprove ? undefined : saved.maxFee, saved.priceAt);
     const job = {
       router: p.router, mode: p.mode, hash, chainId: p.chainId, track: p.track || {}, depositAddress: p.depositAddress || null, from: p.from, to: p.to, amount: p.amount,
       amountOut: p.amountOut, minOut: p.minOut, recipient: p.recipient, fromSymbol: p.fromSymbol, toSymbol: p.toSymbol, fromChain: p.fromChain, toChain: p.toChain,
@@ -910,7 +961,9 @@ const uiActions = {
   async swapQuote(args) {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return quoteSwap(reviewedNet(l, args, false), address, args || {});
+    const n = reviewedNet(l, args, false);
+    const [q, at] = await Promise.all([quoteSwap(n, address, args || {}), priceAt(n).catch(() => null)]);
+    return { ...q, priceAt: at };
   },
   async swap(args) {
     const { account, address, l } = await current();
@@ -926,7 +979,7 @@ const uiActions = {
     let approveHash = null;
     let hash = null;
     for (const tx of txs) {
-      const h = await sendFrom(account, n, tx);
+      const h = await sendFrom(account, n, tx, undefined, args && args.priceAt);
       if (tx.approval) {
         approveHash = h;
         const r = await c.waitForTransactionReceipt({ hash: h, timeout: 120000 });
@@ -997,7 +1050,7 @@ const uiActions = {
       const deploy = { address: CREATEX, abi: CREATEX_ABI, functionName: 'deployCreate2', args: [createxSalt(0), v.initCode] };
       const { result } = await c.simulateContract({ account, ...deploy });
       if (!same(result, v.address)) throw new Error('CreateX would place the vault at another address than this wallet expects. Nothing was sent.');
-      const hash = await sendFrom(account, n, { to: CREATEX, data: encodeFunctionData(deploy) });
+      const hash = await sendFrom(account, n, { to: CREATEX, data: encodeFunctionData(deploy) }, shownWei(args && args.feeShown));
       await c.waitForTransactionReceipt({ hash, timeout: 120000 });
       // someone else may have created the very same vault first (same code, same keys): it counts as created
       const after = await c.getCode({ address: v.address });
@@ -1031,7 +1084,7 @@ const uiActions = {
     if (!args || !args.vault) throw new Error('Review again: this screen did not say which vault it was for. Nothing was signed.');
     return quantumLocked(async () => {
       const ctx = await quantumContext(args, true);
-      return quantumSign(ctx, await quantumCall(ctx, args), false);
+      return quantumSign(ctx, await quantumCall(ctx, args), false, args.maxFee);
     });
   },
   // sends the transfer the current key has already signed (after a failure, a closed popup, a restart, or one sent
@@ -1042,7 +1095,7 @@ const uiActions = {
       const ctx = await quantumContext(args, true);
       const e = (await quantumJournal(ctx.jkey)).e[String(ctx.nonce)];
       if (!e) throw new Error('No signed transfer is waiting.');
-      return quantumSign(ctx, { to: getAddress(e.to), value: BigInt(e.value), data: e.data, minGas: BigInt(e.minGas) }, true);
+      return quantumSign(ctx, { to: getAddress(e.to), value: BigInt(e.value), data: e.data, minGas: BigInt(e.minGas) }, true, shownWei(args.feeShown));
     });
   },
   async portfolio() {
@@ -1140,7 +1193,7 @@ const uiActions = {
   },
   async pvAdd(args) {
     const { n, account } = await pvAccount(args);
-    return { hash: await sendFrom(account, n, pvDeposit(n, args.value)) };
+    return { hash: await sendFrom(account, n, pvDeposit(n, args.value), args.maxFee) };
   },
   async pvRead({ network, method, params }) {
     if (!PV_READ.has(method)) throw new Error('This page cannot ask the network that.');
@@ -1154,7 +1207,7 @@ const uiActions = {
   async privateAdd(args) {
     const { n, account } = await privateContext(args, true);
     const value = await privateAddValue(args);
-    return { hash: await sendFrom(account, n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }) };
+    return { hash: await sendFrom(account, n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }, args.maxFee) };
   },
   async activityFeed() {
     const { address, l } = await current();
@@ -1219,25 +1272,48 @@ const uiActions = {
       describe = await describeCall(n, tx).catch(() => null);
       return { describe, quote: await feeQuote(n, tx, address) };
     } catch (e) {
-      return { describe, quoteError: e.shortMessage || e.message };
+      return { describe, quoteError: e.shortMessage || e.message, priceAt: await priceAt(n).catch(() => null) };
     }
   },
-  async resolve({ id, approve }) {
-    const { s, l, account, address } = await current();
-    const p = s.pending[id];
-    if (!p) throw new Error('This request is no longer waiting.');
+  async resolve({ id, approve, maxFee, priceAt: at }) {
+    const { l, account, address } = await current();
+    // claimed before anything else happens
+    const p = await inLine(async () => {
+      const { pending } = await session();
+      const x = pending[id];
+      if (!x) throw new Error('This request is no longer waiting.');
+      if (atWork.has(id)) throw new Error('This request is being carried out already.');
+      const away = (x.kind === 'tx' || x.kind === 'watch' || x.kind === 'private') && x.payload.network !== l.network;
+      if (approve && !away && !x.working && !account) throw new Error('Unlock the wallet first.');
+      const lost = !!x.working;
+      x.working = true;
+      atWork.add(id);
+      await S.set({ pending });
+      return { ...x, lost };
+    });
+    let keep = false;
+    const done = async () => inLine(async () => {
+      const { pending } = await session();
+      if (keep && pending[id]) delete pending[id].working;
+      else delete pending[id];
+      atWork.delete(id);
+      await S.set({ pending });
+    });
     let out;
     let told = null; // what only the user is told, when the site gets less
     // a transaction or a token is bound to the network the site asked on: if the wallet is on another one now, nothing
     // is sent or added there (OYS-217). A request without a network (none should exist) is treated the same way.
     const moved = (p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private') && p.payload.network !== l.network;
-    if (!approve) out = E.rejected();
+    // the browser stopped the wallet while it carried this request out: nobody knows how far it came, so it is neither
+    // done again nor called "rejected"
+    if (p.lost) out = E.internal('The wallet was stopped while it carried out this request. It may have been sent: look at the activity of the account before you try again.');
+    else if (!approve) out = E.rejected();
     else if (moved) {
       const was = networkByKey(p.payload.network, l.customNetworks, l.rpcOverrides);
       out = E.internal(`The wallet changed network after this request (asked on ${was ? was.name : 'another network'}, now on ${netOf(l).name}). Nothing was sent: ask again from the site.`);
     } else {
-      if (!account) throw new Error('Unlock the wallet first.');
       try {
+        if (!account) throw new Error('Unlock the wallet first.');
         // OYS-262: a site signs or sends only with an account it was connected for (the user may have picked another
         // account while the request waited)
         const sites = bindLegacy(l.sites, p.origin, address);
@@ -1264,10 +1340,10 @@ const uiActions = {
           if (v && v.refuse) throw new Error(v.refuse);
           if (v && v.from !== address.toLowerCase()) throw new Error('This order is for another account. Nothing was signed.');
           if (v && v.kind === 'key' && (await priv.key(account, v.number)).publicKey !== v.key) throw new Error('This is not the history key of this account: whoever made it could read your private history. Nothing was signed.');
-          const t = v ? v.typed : p.payload.typed;
-          const types = { ...t.types };
-          delete types.EIP712Domain;
-          out = { result: await account.signTypedData({ domain: t.domain, types, primaryType: t.primaryType, message: t.message }) };
+          if (v) {
+            const { EIP712Domain, ...types } = v.typed.types;
+            out = { result: await account.signTypedData({ domain: v.typed.domain, types, primaryType: v.typed.primaryType, message: v.typed.message }) };
+          } else out = { result: await account.signTypedData(readTyped(p.payload.typed).typed) };
         } else if (p.kind === 'private') {
           // the wallet signs the order, hands it over and checks the receipt. The site learns only that it went through
           // (or that it did not): no balance, no reason.
@@ -1292,22 +1368,23 @@ const uiActions = {
           out = { result: null };
         } else if (p.kind === 'tx') {
           const tx = dappTx(p.payload.tx, address, netOf(l));
-          const d = await describeCall(netOf(l), tx).catch(() => null);
-          out = { result: await sendFrom(account, netOf(l), tx) };
-          if (d && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
+          const d = describeLocal(tx);
+          out = { result: await sendFrom(account, netOf(l), tx, maxFee, at) };
+          if (d && !d.permit2 && !d.owner && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
             const who = address.toLowerCase();
             const byNet = (l.approvals[l.network] = l.approvals[l.network] || {});
-            const entry = d.action === 'approve' ? { kind: 'token', token: d.token.address, spender: d.spender } : { kind: 'all', token: d.contract, spender: d.operator };
+            const entry = d.action === 'approve' ? { kind: 'token', token: d.tokenAddress, spender: d.spender } : { kind: 'all', token: d.contract, spender: d.operator };
             byNet[who] = [...(byNet[who] || []).filter((x) => !(x.kind === entry.kind && x.token.toLowerCase() === entry.token.toLowerCase() && x.spender.toLowerCase() === entry.spender.toLowerCase())), entry].slice(-80);
             await L.set({ approvals: l.approvals });
           }
         } else out = E.internal('Unknown request.');
       } catch (e) {
+        // nothing was signed: the request stays, with the new fee on the screen
+        if (e instanceof FeeMoved) { keep = true; await done(); throw e; }
         out = E.internal(e.shortMessage || e.message || 'The request failed.');
       }
     }
-    delete s.pending[id];
-    await S.set({ pending: s.pending });
+    await done();
     toRequester(p, { type: 'oys-rpc-result', id: p.reqId, ...out });
     if (approve && p.kind === 'connect' && out.result) toRequester(p, { type: 'oys-event', event: 'accountsChanged', data: null });
     if (told && told.secret) return { error: null, result: null }; // the signature that opens the history goes to the app alone
@@ -1352,17 +1429,19 @@ const uiActions = {
   async approvals() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
-    return approvals(netOf(l), address, (l.approvals[l.network] || {})[address.toLowerCase()] || []);
+    const n = netOf(l);
+    const [r, at] = await Promise.all([approvals(n, address, (l.approvals[l.network] || {})[address.toLowerCase()] || []), priceAt(n).catch(() => null)]);
+    return { ...r, priceAt: at };
   },
-  async revoke({ kind, token, spender, network }) {
+  async revoke({ kind, token, spender, network, priceAt: at }) {
     const { account, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
     if (!isAddress(String(token || '')) || !isAddress(String(spender || ''))) throw new Error('Unknown permission.');
-    return { hash: await sendFrom(account, reviewedNet(l, { network }, true), revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender })) };
+    return { hash: await sendFrom(account, reviewedNet(l, { network }, true), revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender }), undefined, at) };
   },
   async closing() {
     const s = await session();
-    if (Object.keys(s.pending).length) return { stay: true };
+    if (Object.keys(s.pending).some((id) => !atWork.has(id))) return { stay: true };
     await S.set({ windowId: null });
     return { stay: false };
   },
@@ -1392,7 +1471,7 @@ function toRequester(p, msg) {
   chrome.tabs.sendMessage(p.tabId, msg, p.documentId ? { documentId: p.documentId } : undefined).catch(() => {});
 }
 
-async function ask(kind, origin, tabId, reqId, payload, documentId) {
+const ask = (kind, origin, tabId, reqId, payload, documentId) => inLine(async () => {
   const s = await session();
   const mine = Object.values(s.pending).filter((p) => p.origin === origin);
   if (mine.length >= MAX_PENDING_PER_SITE) return E.busy();
@@ -1413,13 +1492,12 @@ async function ask(kind, origin, tabId, reqId, payload, documentId) {
     await S.set({ windowId: w.id });
   }
   return { pending: true };
-}
+});
 
 const READ_ONLY = /^(eth|net|web3)_[A-Za-z]+$/;
 // private_* and oys_...Private...: one of them sends (and always asks), the others would read and are never answered
 const PRIVATE_RPC = /^(private_|oys_\w*private)/i;
-// zero-width, direction marks and overrides, isolates, word joiner, byte-order mark
-const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const MAX_CALL_DATA = 400000; // characters of hex: four times the largest contract a network takes
 const NEVER = new Set(['eth_sign', 'eth_signTransaction', 'eth_signTypedData', 'eth_signTypedData_v1', 'eth_signTypedData_v3', 'eth_coinbase', 'eth_mining', 'eth_getEncryptionPublicKey', 'eth_decrypt']);
 
 async function handleRpc(msg, sender) {
@@ -1540,21 +1618,24 @@ async function handleRpc(msg, sender) {
         const t = hexToString(data);
         // direction overrides and zero-width characters can make a message read differently from what is signed:
         // they are shown as [U+202E] and the screen says so (audit 3 Dec 2026)
-        if (/^[\x09\x0a\x0d\x20-\x7e -￿]*$/.test(t)) text = t.replace(INVISIBLE, (c) => { hidden = true; return `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`; });
+        if (/^[\x09\x0a\x0d\x20-\x7e -￿]*$/.test(t)) ({ text, hidden } = showHidden(t));
       } catch {
         text = null;
       }
-      return ask('sign', origin, tabId, msg.id, { data, text, hidden, who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
+      // a sign-in text of another site (0.9.2): refused for the sites of OysBio, said in red for the others
+      const signIn = signInProblem(text, origin);
+      if (signIn && signIn.refuse) return rpcError(4100, signIn.refuse);
+      return ask('sign', origin, tabId, msg.id, { data, text, hidden, ...(signIn ? { signIn } : {}), who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
     }
     case 'eth_signTypedData_v4': {
       if (!connected) return E.unauthorized();
-      let typed;
+      let read;
       try {
-        typed = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
-      } catch {
-        return E.params('The typed data is not valid JSON.');
+        read = readTyped(params[1]);
+      } catch (e) {
+        return E.params(e.message);
       }
-      if (!typed || !typed.types || !typed.primaryType || !typed.message || !typed.domain) return E.params('The typed data is incomplete.');
+      const typed = read.typed;
       if (typed.domain.chainId != null && Number(typed.domain.chainId) !== n.id) return E.params(`The typed data is for chain ${Number(typed.domain.chainId)}, but the wallet is on ${n.name} (${n.id}).`);
       // the account the site asks to sign with (params[0]) must be this one (audit 3 Dec 2026)
       const signer = isAddress(String(params[0] || '')) ? String(params[0]).toLowerCase() : null;
@@ -1564,24 +1645,26 @@ async function handleRpc(msg, sender) {
       if (v && v.refuse) return rpcError(v.refuse.startsWith('Only ') ? 4100 : -32602, v.refuse);
       if (v && address && v.from !== address.toLowerCase()) return E.unauthorized();
       const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action, chainId: Number(typed.domain.chainId) } : null; // the network of the order itself: a site can switch the wallet to another one while it asks
-      return ask('typed', origin, tabId, msg.id, { typed, who: v ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
+      return ask('typed', origin, tabId, msg.id, { typed, shown: read.shown, name: read.name, left: read.left, hidden: read.hidden, who: v ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
     }
     case 'eth_sendTransaction': {
       if (!connected) return E.unauthorized();
       // a site that names the chain of its transaction must name the one the wallet is on
       const chainOfTx = params[0] && params[0].chainId != null ? Number(params[0].chainId) : null;
       if (chainOfTx != null && chainOfTx !== n.id) return E.params(`The transaction is for chain ${chainOfTx}, but the wallet is on ${n.name} (${n.id}).`);
-      if (address) {
-        try {
-          dappTx(params[0], address, n);
-        } catch (e) {
-          return E.params(e.message);
-        }
+      let what;
+      try {
+        // the fields are read while the wallet is locked too: the screen never meets one it cannot show
+        const tx = dappTx(params[0], address || String((params[0] && params[0].from) || ''), n);
+        if (tx.data && tx.data.length > MAX_CALL_DATA) throw new Error('The transaction data is too long.');
+        what = describeLocal(tx);
+      } catch (e) {
+        return E.params(e.message);
       }
       // the request keeps the network it was made on: it is shown and sent there, or not at all (seventh audit pass,
       // 1 Dec 2026, OYS-217: a connected site could switch the wallet to another chain while the confirmation was open,
       // and the transaction went out on that chain)
-      return ask('tx', origin, tabId, msg.id, { tx: params[0], network: n.key }, sender.documentId);
+      return ask('tx', origin, tabId, msg.id, { tx: keptTx(params[0]), network: n.key, what }, sender.documentId);
     }
     default:
       if (NEVER.has(method) || !READ_ONLY.test(method)) return E.unsupported(method);
@@ -1619,31 +1702,32 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   return false;
 });
 
-chrome.windows.onRemoved.addListener(async (id) => {
+// the window is closed: what waits is rejected; what is being carried out gives its own answer when it is done
+const closeAll = (which) => inLine(async () => {
   const s = await session();
-  if (s.windowId !== id) return;
-  for (const p of Object.values(s.pending)) toRequester(p, { type: 'oys-rpc-result', id: p.reqId, ...E.rejected() });
-  await S.set({ windowId: null, pending: {} });
+  const gone = Object.entries(s.pending).filter(([id, p]) => !isWorking(id, p) && which(p, s));
+  if (!gone.length) return [];
+  for (const [id] of gone) delete s.pending[id];
+  await S.set({ pending: s.pending });
+  return gone.map(([, p]) => p);
+});
+chrome.windows.onRemoved.addListener(async (id) => {
+  const mine = await inLine(async () => {
+    if ((await session()).windowId !== id) return false;
+    await S.set({ windowId: null });
+    return true;
+  });
+  if (!mine) return;
+  for (const p of await closeAll(() => true)) toRequester(p, { type: 'oys-rpc-result', id: p.reqId, ...E.rejected() });
 });
 
 // A new page in a tab (the content script says hello at every page load): requests of the page that was there before
 // are dropped, so the user is never asked to approve for a page that is gone (audit 3 Dec 2026).
 async function dropStale(sender) {
   if (!sender.tab || !sender.documentId) return 0;
-  const s = await session();
-  const stale = Object.entries(s.pending).filter(([, p]) => p.tabId === sender.tab.id && p.documentId && p.documentId !== sender.documentId);
-  if (!stale.length) return 0;
-  for (const [k] of stale) delete s.pending[k];
-  await S.set({ pending: s.pending });
-  return stale.length;
+  return (await closeAll((p) => p.tabId === sender.tab.id && p.documentId && p.documentId !== sender.documentId)).length;
 }
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const s = await session();
-  const gone = Object.keys(s.pending).filter((k) => s.pending[k].tabId === tabId);
-  if (!gone.length) return;
-  for (const k of gone) delete s.pending[k];
-  await S.set({ pending: s.pending });
-});
+chrome.tabs.onRemoved.addListener((tabId) => { closeAll((p) => p.tabId === tabId).catch(() => {}); });
 
 // created once: creating it again at every service-worker start would reset its timer, and a page that wakes the
 // worker more often than once a minute would keep it from ever firing

@@ -8,7 +8,7 @@ import { parse, compileScript, compileStyle } from 'vue/compiler-sfc';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), PAGE = path.join(HERE, 'src', 'private');
 // what the page of the app takes from around it: here from the extension
-const OWN = { '../lib/wallet.js': 'wallet.js', '../lib/store.js': 'store.js', '../lib/net.js': 'net.js', '../lib/private-v2.js': 'parts.js', '../lib/shielded-prover.js': 'prover.js', '../components/Ui.js': 'parts.js', 'vue-router': 'parts.js' };
+const OWN = { '../lib/wallet.js': 'wallet.js', '../lib/store.js': 'store.js', '../lib/net.js': 'net.js', '../lib/private-v2.js': 'parts.js', '../lib/shielded-prover.js': 'prover.js', '../components/Ui.js': 'parts.js', '../components/ChatNote.vue': 'chat-note.js', 'vue-router': 'parts.js' };
 const FLAGS = { __VUE_OPTIONS_API__: 'false', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' };
 
 const vue = {

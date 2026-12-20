@@ -656,3 +656,8 @@ input.pto { padding-left: 11px; padding-right: 11px; font-size: 12px; letter-spa
   .action:hover .fi, .nft:hover { transform: none; }
   #app[data-screen="home"] .note { animation: none; }
 }
+/* a request in words: whole addresses, and the whole data of a call on demand (0.9.2) */
+.mono.wa { font-size: 11.5px; word-break: break-all; }
+.permits b { font-weight: 600; }
+details.calldata summary { cursor: pointer; }
+details.calldata pre.msg { margin-top: 8px; max-height: 140px; }

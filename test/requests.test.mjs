@@ -1,0 +1,349 @@
+// The internal review of 21 December 2026: what a site can do to the approval window. Each test failed on 0.9.1.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { hashTypedData, recoverAddress, encodeFunctionData, parseAbi, parseTransaction, encodeAbiParameters } from 'viem';
+import { load, ui, page, L, S, ev, toTabs, chain, RPC, sleep, server } from './fake-chrome.mjs';
+import { showHidden, signInProblem, describeLocal } from '../src/core/requests.js';
+import { permitLines } from '../src/core/permits.js';
+import { fitsAsset } from '../src/core/bridge.js';
+
+after(() => { server.close(); setTimeout(() => process.exit(), 50).unref(); });
+
+// a document that is enough for the popup's own code to draw a string
+const el = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k in t ? t[k] : (t[k] = k === 'dataset' || k === 'style' ? {} : k === 'innerHTML' || k === 'value' || k === 'textContent' ? '' : k === 'classList' ? { add() {}, remove() {}, toggle() {}, contains: () => false } : k === 'querySelectorAll' ? () => [] : el())), set: (t, k, v) => { t[k] = v; return true; }, apply: () => el() });
+const els = {};
+globalThis.document = { getElementById: (i) => (els[i] = els[i] || el()), querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: el, documentElement: el(), body: el(), head: el() };
+globalThis.window = globalThis; globalThis.addEventListener = () => {}; globalThis.location = { search: '?approve=1', href: 'x' };
+globalThis.MutationObserver = class { observe() {} }; globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.close = () => {}; globalThis.requestAnimationFrame = () => 0;
+
+await load('background.js', 'bg.mjs');
+await ui('create', { password: 'a-long-password-1' });
+await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
+chrome.runtime.sendMessage = async (m) => ui(m.action, m.args);
+await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__t={approveScreen,describeHtml,set:(s)=>{st=s;}};', loader: 'js' })); } }]);
+const me = (await ui('state')).accounts[0].address;
+const pend = async () => Object.entries((await S.get('pending')).pending || {});
+const first = async () => (await pend())[0][0];
+const SITE = 'https://shop.example';
+await page('c1', 'eth_requestAccounts', []);
+await ui('resolve', { id: await first(), approve: true });
+const to = '0x00000000000000000000000000000000000000AA';
+const pay = (id, o) => page(id, 'eth_sendTransaction', [{ from: me, to, value: '0xde0b6b3a7640000' }], o);
+const answers = (id) => toTabs.filter((x) => x.m.id === id && x.m.type === 'oys-rpc-result').map((x) => x.m);
+const clean = async () => { for (const [id] of await pend()) await ui('resolve', { id, approve: false }); chain.sent.length = 0; toTabs.length = 0; chain.delay = 0; };
+const screen = async () => { __t.set(await ui('state')); return __t.approveScreen(); };
+const words = (h) => h.replace(/<pre[\s\S]*?<\/pre>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('closing the window while a transaction is being sent does not say "rejected" (W1a)', async () => {
+  await clean(); chain.delay = 500;
+  await pay('pay1');
+  const going = ui('resolve', { id: await first(), approve: true });
+  await sleep(250);
+  await ev.winRemoved[0]((await S.get('windowId')).windowId);
+  await going;
+  assert.equal(chain.sent.length, 1);
+  const a = answers('pay1');
+  assert.equal(a.length, 1, 'one answer');
+  assert.match(a[0].result, /^0x/, 'and it is the transaction');
+});
+
+test('closing the window rejects what nobody confirmed', async () => {
+  await clean();
+  await pay('pay1b'); await pay('pay1c');
+  await ev.winRemoved[0]((await S.get('windowId')).windowId);
+  assert.deepEqual([answers('pay1b')[0].error.code, answers('pay1c')[0].error.code, (await pend()).length], [4001, 4001, 0]);
+});
+
+test('one request confirmed in two windows is sent once (W1b)', async () => {
+  for (const gap of [0, 200, 500, 800]) {
+    await clean(); chain.onMethod = async () => sleep(120); chain.nonce = () => chain.sent.length;
+    await pay(`two${gap}`);
+    const id = await first();
+    const [a, b] = await Promise.all([ui('resolve', { id, approve: true }), sleep(gap).then(() => ui('resolve', { id, approve: true }))]);
+    assert.equal(chain.sent.length, 1, `${gap} ms apart`);
+    assert.ok(a.result && !a.error && b.error, 'the second window is told');
+  }
+  chain.onMethod = null; chain.nonce = null;
+});
+
+test('a request that comes in while another one is being sent is kept (W1c)', async () => {
+  await clean(); chain.delay = 400;
+  await pay('pay3');
+  const going = ui('resolve', { id: await first(), approve: true });
+  await sleep(200);
+  await pay('pay4');
+  assert.equal((await ui('state')).pending.length, 1, 'the one being sent is not offered again');
+  await going;
+  const left = await pend();
+  assert.deepEqual(left.map(([, p]) => p.reqId), ['pay4']);
+});
+
+test('a request the wallet was stopped in is not sent again and not called rejected', async () => {
+  await clean();
+  await pay('cut');
+  const id = await first();
+  const { pending } = await S.get('pending');
+  pending[id].working = true; // what an earlier worker left behind
+  await S.set({ pending });
+  assert.match(words(await screen()), /interrupted.*may have been sent/);
+  await ui('resolve', { id, approve: true });
+  assert.equal(chain.sent.length, 0);
+  assert.match(answers('cut')[0].error.message, /may have been sent/);
+  assert.notEqual(answers('cut')[0].error.code, 4001);
+});
+
+test('a fee that more than doubled since the screen showed it is not signed; the request stays (W6)', async () => {
+  await clean(); chain.gasPrice = 1000000000n;
+  await pay('fee');
+  const id = await first();
+  const q = await ui('preview', { id });
+  chain.gasPrice = 50000000000000000n;
+  const r = await ui('resolve', { id, approve: true, maxFee: q.quote.maxFee });
+  assert.match(r.error, /network fee went up/);
+  assert.equal(chain.sent.length, 0);
+  assert.equal((await ui('state')).pending.length, 1, 'still waiting');
+  const q2 = await ui('preview', { id });
+  await ui('resolve', { id, approve: true, maxFee: q2.quote.maxFee });
+  const t = parseTransaction(chain.sent[0]);
+  assert.ok(t.gas * (t.maxFeePerGas || t.gasPrice) <= 2n * BigInt(Math.ceil(Number(q2.quote.maxFee) * 1e18)));
+  chain.gasPrice = 1000000000n;
+});
+
+const EIP = [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }];
+const DAI = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
+const BAD = '0xbadbadbadbadbadbadbadbadbadbadbadbadbad0';
+const typed = (t, o) => page(`t${Math.random()}`, 'eth_signTypedData_v4', [me, typeof t === 'string' ? t : JSON.stringify(t)], o);
+
+test('every permission of a batch is named, the unlimited one first (W3a)', async () => {
+  await clean();
+  const details = [...Array(6)].map((_, i) => ({ token: '0x' + String(i + 1).repeat(40), amount: '1', expiration: '1900000000', nonce: 0 }));
+  details.push({ token: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', amount: (2n ** 160n - 1n).toString(), expiration: '281474976710655', nonce: 0 });
+  await typed({ types: { EIP712Domain: EIP.filter((x) => x.name !== 'version'), PermitBatch: [{ name: 'details', type: 'PermitDetails[]' }, { name: 'spender', type: 'address' }, { name: 'sigDeadline', type: 'uint256' }], PermitDetails: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }, { name: 'nonce', type: 'uint48' }] }, primaryType: 'PermitBatch', domain: { name: 'Permit2', chainId: 69797, verifyingContract: '0x000000000022D473030F116dDEE9F6B43aC78BA3' }, message: { details, spender: BAD, sigDeadline: '1900000000' } });
+  const w = words(await screen());
+  assert.match(w, /7 permissions in one signature: Lets 0xbad\w+ take an unlimited amount of the token 0xA0b86991\w+ without an end date\./);
+});
+
+// the types a message names, as a site sends them: every field of the message at the top, plain values inside
+const typedAs = (t) => ({ ...t, types: { [t.primaryType]: Object.keys(t.message).map((name) => ({ name, type: Array.isArray(t.message[name]) ? 'Item[]' : t.message[name] && typeof t.message[name] === 'object' ? 'Item' : 'uint256' })),
+  Item: [...new Set(Object.values(t.message).flatMap((v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : [])).flatMap((x) => (x && typeof x === 'object' ? Object.keys(x) : [])))].map((name) => ({ name, type: 'uint256' })) } });
+const permitLinesOf = (t, most) => permitLines(typedAs(t), most);
+test('the DAI form of a permit reads "unlimited" (W3b); other forms are read too', () => {
+  const permitLines = permitLinesOf;
+  const d = { domain: { verifyingContract: DAI }, primaryType: 'Permit', message: { holder: me, spender: BAD, nonce: 0, expiry: 0, allowed: true } };
+  assert.match(permitLines(d).lines[0], /unlimited amount/);
+  assert.match(permitLines({ ...d, message: { ...d.message, allowed: false } }).lines[0], /Takes back/);
+  const tf = { primaryType: 'PermitBatchTransferFrom', domain: {}, message: { permitted: [{ token: DAI, amount: '5' }, { token: BAD, amount: 2n ** 256n - 1n }], spender: BAD, deadline: 1 } };
+  assert.equal(permitLines(tf).lines.length, 2);
+  assert.match(permitLines(tf).lines[0], /unlimited/);
+  assert.match(permitLines({ primaryType: 'SafeTx', domain: { verifyingContract: DAI }, message: { to: BAD, value: '9', operation: 1 } }).lines[1], /delegatecall/);
+  assert.match(permitLines({ primaryType: 'PermitBatch', domain: {}, message: { details: [null], spender: BAD } }).lines[0], /cannot read/);
+  assert.equal(permitLines({ primaryType: 'PermitBatch', domain: {}, message: { details: Array(60).fill({ token: DAI, amount: '1' }), spender: BAD } }).more, 20);
+});
+
+test('calls that give something away have words at once, also when the RPC refuses the symbol (W3c, W3d)', async () => {
+  await clean();
+  const abi = parseAbi(['function increaseAllowance(address,uint256)', 'function approve(address,uint256)', 'function approve(address,address,uint160,uint48)', 'function safeTransferFrom(address,address,uint256)', 'function transferFrom(address,address,uint256)', 'function frob(uint256)']);
+  const e = (functionName, args) => encodeFunctionData({ abi, functionName, args });
+  const MAX = 2n ** 256n - 1n, TOK = '0x' + '5'.repeat(40);
+  chain.call = () => ({ error: { code: 3, message: 'execution reverted' } });
+  chain.delay = 0;
+  for (const [data, want] of [
+    [e('increaseAllowance', [BAD, MAX]), /spend an unlimited amount/], [e('approve', [BAD, MAX]), /spend an unlimited amount/],
+    [e('approve', [TOK, BAD, 2n ** 160n - 1n, 2 ** 48 - 1]), /spend an unlimited amount/], [e('safeTransferFrom', [me, BAD, 7n]), /This sends NFT number 7/],
+    [e('transferFrom', [BAD, to, 5n]), /Taken from 0xbad/i], [e('frob', [5n]), /in a way the wallet does not know/],
+  ]) {
+    const t = Date.now();
+    await page(`d${Math.random()}`, 'eth_sendTransaction', [{ from: me, to: TOK, data }]);
+    const h = await screen();
+    assert.ok(Date.now() - t < 900);
+    assert.match(words(h), want);
+    assert.ok(h.includes(data), 'the whole data can be opened');
+    const p = await ui('preview', { id: await first() });
+    if (!/frob|know/.test(String(want))) assert.ok(p.describe, 'words stay without the token');
+    await clean();
+  }
+  chain.call = () => '0x';
+});
+
+test('approve of an NFT collection names the NFT, not an amount', async () => {
+  await clean();
+  chain.call = (c) => ((c.data || c.input).startsWith('0x01ffc9a7') ? encodeAbiParameters([{ type: 'bool' }], [true]) : { error: { code: 3, message: 'execution reverted' } });
+  await page('nft', 'eth_sendTransaction', [{ from: me, to: '0x' + '7'.repeat(40), data: encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), args: [BAD, 12n] }) }]);
+  __t.set(await ui('state'));
+  assert.match(words(__t.describeHtml((await ui('preview', { id: await first() })).describe)), /take NFT number 12/);
+  chain.call = () => '0x';
+});
+
+const siwe = (host) => `${host} wants you to sign in with your Ethereum account:\n${me}\n\nSign in.\n\nURI: https://${host}\nVersion: 1\nChain ID: 69797\nNonce: abcdefgh12345678\nIssued At: 2026-12-21T00:00:00Z`;
+test('a sign-in text of another site: refused for OysBio, said in red for others (W4)', async () => {
+  await clean();
+  const r = await page('s1', 'personal_sign', [siwe('oys.bio'), me]);
+  assert.equal(r.error.code, 4100);
+  assert.match(r.error.message, /signs in to oys\.bio, but shop\.example asked/);
+  assert.equal((await pend()).length, 0);
+  for (const h of ['explorer.oys.bio', 'https://oys.bio', 'OYS.BIO', 'oys.bio:443']) assert.ok((await page('s1b', 'personal_sign', [siwe(h), me])).error, h);
+  await page('s2', 'personal_sign', [siwe('bank.example'), me]);
+  assert.match(words(await screen()), /signs in to bank\.example , but shop\.example asks for it/);
+  await clean();
+  await page('s3', 'personal_sign', [siwe('shop.example'), me]);
+  assert.doesNotMatch(await screen(), /signin-warn/);
+  assert.equal(signInProblem(siwe('localhost:5173'), 'http://localhost:5173'), null);
+  assert.equal(signInProblem('Hello', SITE), null);
+  assert.ok(signInProblem(`${'\n'.repeat(200)}${siwe('oys.bio')}`, SITE).refuse);
+  assert.ok(signInProblem(siwe('oys.bio'), 'https://oys.bio.evil.example').refuse);
+  await clean();
+});
+
+test('the chain in the signature is the one on the screen, and the site\'s own domain fields are signed (W5)', async () => {
+  await clean();
+  const base = { types: { EIP712Domain: EIP, Order: [{ name: 'a', type: 'uint256' }] }, primaryType: 'Order', domain: { name: 'Shop', version: '1', chainId: '69797', verifyingContract: DAI }, message: { a: '5' } };
+  await typed(base);
+  const sig = (await ui('resolve', { id: await first(), approve: true })).result;
+  assert.equal(await recoverAddress({ hash: hashTypedData({ ...base, domain: { ...base.domain, chainId: 69797 } }), signature: sig }), me);
+  const few = { ...base, types: { ...base.types, EIP712Domain: [EIP[0], EIP[2]] }, domain: { name: 'Shop', version: '1', chainId: 69797 } };
+  await typed(few);
+  const s2 = (await ui('resolve', { id: await first(), approve: true })).result;
+  assert.equal(await recoverAddress({ hash: hashTypedData({ ...few, domain: { name: 'Shop', chainId: 69797 } }), signature: s2 }), me);
+  assert.match((await typed({ ...base, domain: { name: 'Shop', chainId: 69797 } })).error.message, /lists "version" in its domain/);
+  const bare = { ...base, types: { ...base.types, EIP712Domain: [EIP[0]] } };
+  await typed(bare);
+  assert.match(words(await screen()), /Chain Not named: this signature may count on every network/);
+  await clean();
+});
+
+test('only what is signed is shown, and hidden characters are marked (W10)', async () => {
+  await clean();
+  await typed({ types: { EIP712Domain: EIP, Login: [{ name: 'spender', type: 'address' }, { name: 'note', type: 'string' }] }, primaryType: 'Login', domain: { name: 'Uni\u3164swap', version: '1', chainId: 69797, verifyingContract: DAI }, message: { _note: 'This only signs you in', spender: BAD, note: 'pay\u202eme' } });
+  const h = await screen();
+  assert.doesNotMatch(h, /This only signs you in/);
+  assert.match(words(h), /added 1 field that the signature does not cover: _note/);
+  assert.match(h, /pay\[U\+202E\]me/);
+  assert.match(h, /Uni\[U\+3164\]swap/);
+  await clean();
+  for (const c of ['\u061c', '\u00ad', '\u034f', '\u180e', '\u3164', '\u115f', '\u2800', '\u2028', '\u{E0041}', '\ufe0f', '\u200b', '\u2066']) assert.ok(showHidden(`pay${c}me`).hidden, c.codePointAt(0).toString(16));
+  for (const ok of ['I ❤️ OYS', '👨‍👩‍👧 family', '1️⃣ first', 'héllo 日本語', 'line\nbreak\ttab']) assert.deepEqual(showHidden(ok), { text: ok, hidden: false });
+});
+
+test('a waiting transaction keeps only what the wallet reads, and a call in capitals has its words (internal review 21 December 2026: L7, M4)', async () => {
+  await clean();
+  const data = encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), functionName: 'approve', args: [BAD, 2n ** 256n - 1n] });
+  await page('caps', 'eth_sendTransaction', [{ from: me, to: DAI, data: '0x' + data.slice(2).toUpperCase(), junk: 'x'.repeat(1000000), accessList: [] }]);
+  const [[, p]] = await pend();
+  assert.deepEqual(Object.keys(p.payload.tx).sort(), ['data', 'from', 'to']);
+  assert.ok(JSON.stringify(p).length < 3000, `${JSON.stringify(p).length} characters stored`);
+  assert.equal(p.payload.what && p.payload.what.action, 'approve');
+  assert.equal(p.payload.what.unlimited, true);
+  assert.match(words(await screen()), /unlimited/);
+  await clean();
+});
+
+test('a request that cannot be read is refused, and never blocks the window (W7)', async () => {
+  await clean();
+  const batch = { types: { EIP712Domain: EIP.slice(0, 1), PermitBatch: [{ name: 'details', type: 'D[]' }], D: [{ name: 'amount', type: 'uint160' }] }, primaryType: 'PermitBatch', domain: { name: 'x' }, message: { details: [null] } };
+  assert.ok((await typed(batch)).error);
+  assert.match((await typed(JSON.stringify({ ...batch, message: { details: [{ amount: 'x'.repeat(300000) }] } }))).error.message, /too long/);
+  assert.ok((await typed({ ...batch, types: { PermitBatch: 'x' } })).error);
+  assert.ok((await typed({ ...batch, primaryType: 'constructor' })).error);
+  assert.equal((await pend()).length, 0);
+  await ui('lock');
+  assert.match((await page('bad', 'eth_sendTransaction', [{ from: me, to, value: 'zz' }])).error.message, /Invalid value/);
+  assert.match((await page('bad2', 'eth_sendTransaction', [{ from: me, to, data: '0x' + '00'.repeat(300000) }])).error.message, /too long/);
+  await ui('unlock', { password: 'a-long-password-1' });
+  await S.set({ pending: { x: { kind: 'tx', origin: SITE, tabId: 7, documentId: 'doc1', reqId: 'r', payload: { tx: { value: 'zz' }, network: (await ui('state')).network.key }, at: 1 } } });
+  assert.match(words(await screen()), /This request cannot be read .* Reject$/);
+  await clean();
+});
+
+test('storage is closed to content scripts (W8)', () => assert.equal(L.level, 'TRUSTED_CONTEXTS'));
+
+test('bridge recipients with a typing error are refused (W9)', () => {
+  const evm = { evm: true }, tron = { id: 'tron-usdt' }, doge = { id: 'doge' };
+  assert.ok(fitsAsset(DAI, evm) && fitsAsset(DAI.toLowerCase(), evm) && !fitsAsset(DAI.replace('6B1', '6b1'), evm));
+  assert.ok(fitsAsset('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', tron) && !fitsAsset('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u', tron));
+  assert.ok(fitsAsset('DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L', doge) && !fitsAsset('DH5yaieqoZN36fDVciNyRueRGvGLR3mr7M', doge));
+});
+
+test('only the signed fields choose the words (internal review 21 December 2026: M3, L8)', () => {
+  const PERMIT = [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }];
+  const usdc = { types: { Permit: PERMIT }, domain: { verifyingContract: DAI }, primaryType: 'Permit', message: { owner: me, spender: BAD, value: (2n ** 256n - 1n).toString(), nonce: 0, deadline: 1900000000, allowed: false } };
+  const w = permitLines(usdc).lines.join(' ');
+  assert.match(w, /unlimited amount/, 'the unlimited permit that is signed');
+  assert.doesNotMatch(w, /Takes back/, 'not the field that is not signed');
+  assert.deepEqual(permitLines({ ...usdc, types: undefined }).lines, [], 'no types: nothing is known');
+  // a struct inside: a field that its type does not name is not read either
+  const batch = { types: { PermitBatch: [{ name: 'details', type: 'D[]' }, { name: 'spender', type: 'address' }], D: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }] },
+    domain: {}, primaryType: 'PermitBatch', message: { spender: BAD, details: [{ token: DAI, amount: '1', expiration: 1, amountShown: '0' }] } };
+  assert.match(permitLines(batch).lines[0], /<b>1<\/b>/);
+  // a Seaport order names both ends of a price that moves (L8)
+  const OFFER = [{ name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' }, { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }];
+  const order = { types: { OrderComponents: [{ name: 'offer', type: 'O[]' }, { name: 'consideration', type: 'O[]' }, { name: 'endTime', type: 'uint256' }], O: OFFER }, domain: {}, primaryType: 'OrderComponents',
+    message: { offer: [{ token: DAI, identifierOrCriteria: 0, startAmount: '1000000000000', endAmount: '1' }], consideration: [], endTime: 1 } };
+  assert.match(permitLines(order).lines[0], /1000000000000<\/b> \(smallest units\) at the start and <b>1<\/b>/);
+});
+
+test('a call written in capitals has the same words (internal review 21 December 2026: M4)', () => {
+  const data = encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), functionName: 'approve', args: [BAD, 2n ** 256n - 1n] });
+  const up = '0x' + data.slice(2).toUpperCase();
+  const a = describeLocal({ to: DAI, data }), b = describeLocal({ to: DAI, data: up });
+  assert.ok(a && b && b.action === 'approve' && b.unlimited === true);
+  assert.deepEqual(b, a);
+});
+
+test('calls nobody knows get no words, and broken data does not throw', () => {
+  assert.equal(describeLocal({ to: DAI, data: '0xa9059cbb' }), null);
+  assert.equal(describeLocal({ to: DAI, data: '0x12345678' + '0'.repeat(64) }), null);
+  assert.equal(describeLocal({ data: '0x6001' }), null);
+});
+
+// ---- final audit 21 December 2026 ----
+test('CL5: an unlimited permission at place 1001 of a batch is named first', () => {
+  const details = [...Array(1000).fill({ token: DAI, amount: '1', expiration: 1, nonce: 0 }), { token: BAD, amount: (2n ** 160n - 1n).toString(), expiration: 1, nonce: 0 }];
+  const t = { types: { PermitBatch: [{ name: 'details', type: 'PermitDetails[]' }, { name: 'spender', type: 'address' }], PermitDetails: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }, { name: 'nonce', type: 'uint48' }] },
+    primaryType: 'PermitBatch', domain: {}, message: { details, spender: BAD } };
+  const r = permitLines(t);
+  assert.match(r.lines[0], /unlimited/);
+  assert.equal(r.lines.length + r.more, 1001);
+});
+
+test('CI6: a Seaport offer says which items: one NFT, any of a group, any of the collection, or a token', () => {
+  const OFFER = [{ name: 'itemType', type: 'uint8' }, { name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' }, { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }];
+  const order = (offer) => ({ types: { OrderComponents: [{ name: 'offer', type: 'O[]' }, { name: 'consideration', type: 'O[]' }], O: OFFER }, domain: {}, primaryType: 'OrderComponents', message: { offer, consideration: [] } });
+  assert.match(permitLines(order([{ itemType: 4, token: BAD, identifierOrCriteria: 0, startAmount: 1, endAmount: 1 }])).lines[0], /any item of this collection/);
+  assert.match(permitLines(order([{ itemType: 5, token: BAD, identifierOrCriteria: 77, startAmount: 1, endAmount: 1 }])).lines[0], /any item of the group 77/);
+  assert.match(permitLines(order([{ itemType: 2, token: BAD, identifierOrCriteria: 7, startAmount: 1, endAmount: 1 }])).lines[0], /number 7\./);
+  assert.doesNotMatch(permitLines(order([{ itemType: 1, token: DAI, identifierOrCriteria: 0, startAmount: 5, endAmount: 5 }])).lines[0], /number|group/);
+});
+
+test('CL6: a lying RPC cannot turn a huge approve into "take NFT number"', async () => {
+  await clean();
+  chain.call = (c) => ((c.data || c.input).startsWith('0x01ffc9a7') ? encodeAbiParameters([{ type: 'bool' }], [true]) : { error: { code: 3, message: 'execution reverted' } });
+  await page('nft-big', 'eth_sendTransaction', [{ from: me, to: '0x' + '7'.repeat(40), data: encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), args: [BAD, 2n ** 254n] }) }]);
+  __t.set(await ui('state'));
+  assert.doesNotMatch(words(__t.describeHtml((await ui('preview', { id: await first() })).describe)), /NFT number/);
+  chain.call = () => '0x';
+  await clean();
+});
+
+test('CI5: a request with two different data fields is refused', async () => {
+  await clean();
+  const r = await page('two', 'eth_sendTransaction', [{ from: me, to: DAI, data: '', input: encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), args: [BAD, 1n] }) }]);
+  assert.match(JSON.stringify(r), /two different data fields/);
+  assert.equal(chain.sent.length, 0);
+  await clean();
+});
+
+test('CL7: without a shown fee, the price of gas when the screen was read bounds what is signed', async () => {
+  await clean(); chain.gasPrice = 1000000000n;
+  await pay('price');
+  const id = await first();
+  chain.gasPrice = 50000000000000000n;
+  const r = await ui('resolve', { id, approve: true, priceAt: '1000000000' });
+  assert.match(r.error, /price of gas went up/);
+  assert.equal(chain.sent.length, 0);
+  chain.gasPrice = 1000000000n;
+  await ui('resolve', { id, approve: true, priceAt: '1000000000' });
+  assert.equal(chain.sent.length, 1);
+  await clean();
+});

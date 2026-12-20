@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { permitLines } from './core/permits.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -1190,21 +1191,24 @@ const screens = {
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
       const hash = p.payload.text == null && /^0x[0-9a-fA-F]{64}$/.test(p.payload.data);
-      body = `<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? '<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}${hash ? '<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>' : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
-      yes = 'Sign';
+      const si = p.payload.signIn;
+      body = `${si ? `<div class="note bad" id="signin-warn">This text signs in to <b>${esc(si.named)}</b>, but <b>${esc(si.asks)}</b> asks for it. Whoever gets this signature can be signed in there as you. Reject it unless you know both sites.</div>` : ''}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? '<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}${hash ? '<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>' : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
+      yes = si ? 'Sign anyway' : 'Sign';
     } else if (p.kind === 'typed') {
       const t = p.payload.typed;
       title = 'Sign this data?';
+      const gives = permitHtml(t); // what it gives away stands first
       const cid = t.domain && t.domain.chainId != null ? Number(t.domain.chainId) : null;
       const cnet = cid != null ? st.networks.find((x) => Number(x.id) === cid) : null;
-      body = `<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Type</dt><dd>${esc(t.primaryType)}</dd><dt>App</dt><dd>${esc((t.domain && t.domain.name) || '—')}</dd>${cid != null ? `<dt>Chain</dt><dd>${esc(cnet ? cnet.name : 'Chain ' + cid)}</dd>` : ''}${t.domain && t.domain.verifyingContract ? `<dt>Contract</dt><dd class="mono">${esc(t.domain.verifyingContract)}</dd>` : ''}</dl>${permitHtml(t)}<pre class="msg">${esc(JSON.stringify(t.message, null, 2))}</pre><div class="note warn">A signature like this can authorise a contract to act for you. Sign only if you trust this site.</div>`;
+      body = `${gives}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Type</dt><dd>${esc(t.primaryType)}</dd><dt>App</dt><dd>${esc(p.payload.name || (t.domain && t.domain.name) || '—')}</dd><dt>Chain</dt><dd>${cid != null ? esc(cnet ? cnet.name : 'Chain ' + cid) : 'Not named: this signature may count on every network'}</dd>${t.domain && t.domain.verifyingContract ? `<dt>Contract</dt><dd class="mono">${esc(t.domain.verifyingContract)}</dd>` : ''}</dl><pre class="msg">${esc(JSON.stringify(p.payload.shown || t.message, null, 2))}</pre>${p.payload.left && p.payload.left.length ? `<div class="note warn">This site added ${p.payload.left.length} field${p.payload.left.length === 1 ? '' : 's'} that the signature does not cover: ${esc(p.payload.left.join(', ').slice(0, 200))}. They are not shown above.</div>` : ''}${p.payload.hidden ? '<div class="note warn">This data contains invisible characters (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}<div class="note warn">A signature like this can authorise a contract to act for you. Sign only if you trust this site.</div>`;
       yes = 'Sign';
     } else {
       const t = p.payload.tx || {};
       const value = t.value ? units(BigInt(t.value).toString()) : '0';
       const hasData = (t.data || t.input || '0x') !== '0x';
       title = hasData ? 'Approve this contract call?' : 'Send this payment?';
-      body = `<div id="describe"></div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd class="mono">${esc(String(t.data || t.input).slice(0, 42))}…</dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) || (PRIVATE_NETWORKS[69797]?.vault && same(t.to, PRIVATE_NETWORKS[69797].vault)) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData ? '<div class="note warn" id="callwarn">This calls a contract. Continue only if you trust this site.</div>' : ''}`;
+      const known = describeHtml(p.payload.what);
+      body = `<div id="describe">${known}</div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd><details class="calldata"><summary class="mono">${esc(String(t.data || t.input).slice(0, 10))}, ${esc((String(t.data || t.input).length - 2) / 2)} bytes</summary><pre class="msg">${esc(String(t.data || t.input))}</pre></details></dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) || (PRIVATE_NETWORKS[69797]?.vault && same(t.to, PRIVATE_NETWORKS[69797].vault)) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData && !known ? '<div class="note warn" id="callwarn">This calls a contract in a way the wallet does not know. Continue only if you trust this site.</div>' : ''}`;
       yes = 'Confirm';
     }
     return `${top(false)}<div class="pad">
@@ -1365,20 +1369,10 @@ function privateSumHtml() {
     ${r.tooMany ? `<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? `<p class="small bad psum-bad">${bad.slice(0, 2).map((l) => `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`).join('<br>')}${bad.length > 2 ? `<br>and ${bad.length - 2} more` : ''}</p>` : over ? `<p class="small bad psum-bad">More than your private balance.</p>` : small ? `<p class="small muted psum-first">${esc(firstMinimum())}</p>` : ''}`;
 }
 
-// Permit (EIP-2612), Permit2 and Seaport messages in words: who may take which token, how much, until when
+// what a signature gives away, in words (core/permits.js)
 function permitHtml(t) {
-  const m = t.message || {};
-  const big = (v) => { try { return BigInt(v); } catch { return null; } };
-  const amt = (v) => { const x = big(v); if (x == null) return esc(String(v)); return x >= 2n ** 160n - 1n ? '<b>an unlimited amount</b>' : `<b>${esc(x.toString())}</b> (smallest units)`; };
-  const when = (v) => { const x = Number(v); if (!Number.isFinite(x) || x <= 0) return 'no end date'; if (x > 1e11) return 'no end date'; return esc(new Date(x * 1000).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC'; };
-  const who = (v) => `<span class="mono">${esc(short(String(v || '')))}</span>`;
-  let lines = [];
-  if (t.primaryType === 'Permit' && m.spender != null) lines = [`Lets ${who(m.spender)} spend ${amt(m.value)} of the token at ${who(t.domain && t.domain.verifyingContract)}, until ${when(m.deadline)}.`];
-  else if (t.primaryType === 'PermitSingle' && m.details) lines = [`Permit2: lets ${who(m.spender)} take ${amt(m.details.amount)} of ${who(m.details.token)}, allowance until ${when(m.details.expiration)}, signature valid until ${when(m.sigDeadline)}.`];
-  else if (t.primaryType === 'PermitBatch' && Array.isArray(m.details)) lines = m.details.slice(0, 6).map((d) => `Permit2: lets ${who(m.spender)} take ${amt(d.amount)} of ${who(d.token)} until ${when(d.expiration)}.`);
-  else if (/PermitTransferFrom$/.test(t.primaryType) && m.permitted) lines = [].concat(m.permitted).slice(0, 6).map((x) => `Permit2: lets ${who(m.spender)} move ${amt(x.amount)} of ${who(x.token)} once, until ${when(m.deadline)}.`);
-  else if (t.primaryType === 'OrderComponents' && Array.isArray(m.offer)) lines = [`Seaport order: you offer ${m.offer.length} item(s) and receive ${(m.consideration || []).length} payment(s), valid until ${when(m.endTime)}.`];
-  return lines.length ? `<div class="note bad">${lines.join('<br>')}</div>` : '';
+  const { lines, more } = permitLines(t);
+  return lines.length ? `<div class="note bad permits">${lines.length > 1 ? `<b>${lines.length + more} permissions in one signature:</b><br>` : ''}${lines.join('<br>')}${more ? `<br><b>and ${more} more: read the data below, or reject.</b>` : ''}</div>` : '';
 }
 
 function brBalHtml(bal) {
@@ -1414,9 +1408,19 @@ async function brBalance() {
 }
 function describeHtml(d) {
   if (!d) return '';
-  if (d.action === 'transfer') return `<div class="card list"><div class="item">${avatar(d.token.symbol)}<span class="grow"><span>Send ${esc(units(d.amount, d.token.decimals))} ${esc(d.token.symbol)}</span><span class="small muted mono">to ${esc(short(d.to))}</span></span></div></div>`;
-  if (d.action === 'approve') return `<div class="note ${d.unlimited ? 'bad' : 'warn'}">This lets <span class="mono">${esc(short(d.spender))}</span> spend ${d.unlimited ? '<b>an unlimited amount</b>' : `up to <b>${esc(units(d.amount, d.token.decimals))}</b>`} of your <b>${esc(d.token.symbol)}</b> at any time, until you remove the permission.</div>`;
-  if (d.action === 'approveAll') return d.approved ? `<div class="note bad">This lets <span class="mono">${esc(short(d.operator))}</span> move <b>every NFT</b> you hold in this collection.</div>` : `<div class="note ok">This removes the permission of <span class="mono">${esc(short(d.operator))}</span> for this collection.</div>`;
+  const a = (x) => `<span class="mono wa">${esc(x)}</span>`;
+  const token = d.token ? `<b>${esc(d.token.symbol)}</b> (token ${a(d.tokenAddress)})` : `token ${a(d.tokenAddress)}`;
+  const much = (v) => (d.token ? `<b>${esc(units(v, d.token.decimals))}</b> ${esc(d.token.symbol)}` : `<b>${esc(v)}</b> (smallest units)`);
+  const mine = st.accounts[st.selected].address;
+  if (d.action === 'transfer') {
+    const from = d.from && !same(d.from, mine) ? `<p class="small">Taken from ${a(d.from)}, with a permission this account has there.</p>` : '';
+    return `<div class="card list"><div class="item">${avatar(d.token ? d.token.symbol : '?')}<span class="grow"><span>${d.nft ? `Send NFT number ${esc(d.amount)}` : `Send ${much(d.amount)}`}</span><span class="small muted">to ${a(d.to)}</span>${d.token ? '' : `<span class="small muted">${d.nft ? 'collection' : 'token'} ${a(d.tokenAddress)}</span>`}</span></div></div>${from}`;
+  }
+  if (d.action === 'approve' && d.nft) return `<div class="note warn">This lets ${a(d.spender)} take <b>NFT number ${esc(d.amount)}</b> of the collection ${a(d.tokenAddress)} at any time, until you remove the permission.</div>`;
+  if (d.action === 'approve' && d.amount === '0' && !d.more) return `<div class="note ok">This removes the permission of ${a(d.spender)} for ${token}.</div>`;
+  if (d.action === 'approve') return `<div class="note ${d.unlimited ? 'bad' : 'warn'}">This lets ${a(d.spender)} spend ${d.unlimited ? '<b>an unlimited amount</b>' : `${d.more ? 'more: ' : 'up to '}${much(d.amount)}`} of ${d.owner && !same(d.owner, mine) ? `the tokens of ${a(d.owner)}:` : 'your'} ${token}${d.permit2 && d.until > 0 && d.until < Date.now() / 1000 + 3650 * 86400 ? ` until ${esc(new Date(d.until * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC` : ' at any time, until you remove the permission'}.</div>`;
+  if (d.action === 'approveAll') return d.approved ? `<div class="note bad">This lets ${a(d.operator)} move <b>every NFT</b> you hold in the collection ${a(d.contract)}.</div>` : `<div class="note ok">This removes the permission of ${a(d.operator)} for the collection ${a(d.contract)}.</div>`;
+  if (d.action === 'nft') return `<div class="note warn">This sends <b>${d.count === 1 ? `NFT number ${esc(d.ids[0])}${d.amounts[0] === '1' ? '' : `, ${esc(d.amounts[0])} of it`}` : `${esc(d.count)} kinds of NFT`}</b> of the collection ${a(d.contract)}${d.from && !same(d.from, mine) ? ` from ${a(d.from)}` : ''} to ${a(d.to)}.</div>`;
   return '';
 }
 
@@ -1443,6 +1447,22 @@ async function loadAssets(force) {
   call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); });
 }
 
+// a request the wallet cannot draw can still be rejected, and never stands in the way of the others (0.9.2)
+function approveScreen() {
+  const p = st.pending[0];
+  let why = 'The wallet cannot read this request, so it cannot be confirmed.';
+  if (p.lost) why = 'The wallet was stopped while it carried out this request. It may have been sent: look at your activity before you try again from the site.';
+  else {
+    try { return screens.approve(); } catch { /* shown as unreadable below */ }
+  }
+  return `${top(false)}<div class="pad">
+      <div class="head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(String(p.origin).replace(/^https?:\/\//, ''))}</div></div></div>
+      <h1 class="ask">${p.lost ? 'This request was interrupted' : 'This request cannot be read'}</h1><div class="note bad" id="unreadable">${why}</div>${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${p.lost ? 'Close' : 'Reject'}</button></div>
+    </div>`;
+}
+
 async function render() {
   st = await call('state');
   let name = view.name;
@@ -1462,7 +1482,7 @@ async function render() {
   else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone') name = 'home';
   if (isPrivate(name) && name !== 'privateDone') loadPrivate();
   app.dataset.screen = name;
-  app.innerHTML = screens[name]();
+  app.innerHTML = name === 'approve' ? approveScreen() : screens[name]();
   // the network picker stays open across a redraw of the screen under it (only where the header has the network)
   if (netSheet && app.querySelector('.net-pill')) app.insertAdjacentHTML('beforeend', netSheetHtml());
   else netSheet = null;
@@ -1522,12 +1542,18 @@ async function render() {
     }).catch(() => {});
   }
   if (name === 'approve' && st.pending[0].kind === 'tx') {
-    call('preview', { id: st.pending[0].id }).then((r) => {
+    const id = st.pending[0].id;
+    call('preview', { id }).then((r) => {
+      if (!st.pending[0] || st.pending[0].id !== id) return;
+      feeShown = { id, maxFee: r.quote ? r.quote.maxFee : null, priceAt: r.priceAt || null };
       const el = document.getElementById('fee');
       if (el) el.textContent = r.quote ? `${feeText(r.quote.maxFee)} ${st.network.symbol}${r.quote.enough ? '' : ' (balance too low)'}` : r.quoteError ? `Cannot estimate: ${r.quoteError}` : '—';
       const d = document.getElementById('describe');
-      if (d && r.describe) { d.innerHTML = describeHtml(r.describe); const w = document.getElementById('callwarn'); if (w) w.remove(); }
-    }).catch(() => {});
+      if (d && r.describe) d.innerHTML = describeHtml(r.describe);
+      holdConfirm(false);
+    }).catch(() => { feeShown = { id, maxFee: null }; holdConfirm(false); });
+    // Confirm waits for the fee, but never longer than six seconds
+    setTimeout(() => { if (feeShown.id !== id) { feeShown = { id, maxFee: null }; holdConfirm(false); } }, 6000);
   }
 }
 function tick() {
@@ -1702,7 +1728,7 @@ app.addEventListener('click', async (e) => {
     if (act === 'revoke') {
       const p = view.approvals.list[Number(b.dataset.index)];
       busy = true;
-      const r = await call('revoke', { kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key });
+      const r = await call('revoke', { kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key, priceAt: view.approvals.priceAt });
       busy = false;
       view.approvals.list.splice(Number(b.dataset.index), 1);
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
@@ -1825,7 +1851,7 @@ app.addEventListener('click', async (e) => {
       b.textContent = act === 'qcreate' ? 'Creating the vault…' : 'Sending…';
       let r;
       try {
-        r = await call(act === 'qcreate' ? 'quantumCreate' : 'quantumResend', { network: net, vault: view.qinfo.address });
+        r = await call(act === 'qcreate' ? 'quantumCreate' : 'quantumResend', { network: net, vault: view.qinfo.address, feeShown: view.qinfo.feeShown });
       } finally {
         busy = false;
       }
@@ -1837,10 +1863,11 @@ app.addEventListener('click', async (e) => {
     }
     if (act === 'remove-token') { await call('removeToken', { address: b.dataset.address }); pf = null; await render(); return loadAssets(true); }
     if (act === 'resolve') {
-      if (b.dataset.approve === '1' && (b.dataset.id !== heldId || Date.now() - heldAt < 1000)) return;
+      if (b.dataset.approve === '1' && (b.dataset.id !== heldId || Date.now() - heldAt < 1000 || !feeRead(b.dataset.id))) return;
       busy = true;
       await render();
-      const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1' });
+      // the fee that was shown bounds what is signed; without one, the price of gas when the request was read (final audit 21 Dec 2026, CL7)
+      const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1', ...(feeShown.id === b.dataset.id && feeShown.maxFee != null ? { maxFee: feeShown.maxFee } : feeShown.id === b.dataset.id && feeShown.priceAt ? { priceAt: feeShown.priceAt } : {}) });
       busy = false;
       pf = null; feed = null;
       // a private send that a site asked for: the user sees the outcome, the site hardly anything
@@ -1857,6 +1884,9 @@ app.addEventListener('click', async (e) => {
 // click on the previous request (or on a page under the window) cannot confirm this one (audit 3 Dec 2026)
 let heldId = null;
 let heldAt = 0;
+// the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most twice of it (0.9.2)
+let feeShown = { id: null, maxFee: null };
+const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id; };
 function holdConfirm(reset) {
   const b = document.querySelector('[data-hold="1"]');
   if (!b) return;
@@ -1865,7 +1895,7 @@ function holdConfirm(reset) {
   const left = Math.max(0, 1000 - (Date.now() - heldAt));
   setTimeout(() => {
     const x = document.querySelector('[data-hold="1"]');
-    if (x && x.dataset.id === heldId && !busy && !document.getElementById('moved') && Date.now() - heldAt >= 1000) x.disabled = false;
+    if (x && x.dataset.id === heldId && !busy && !document.getElementById('moved') && Date.now() - heldAt >= 1000) x.disabled = !feeRead(heldId);
     else if (x && x.dataset.id === heldId && !busy && !document.getElementById('moved')) holdConfirm(false);
   }, left + 20);
 }
@@ -2128,7 +2158,7 @@ app.addEventListener('submit', async (e) => {
         }
         busy = true;
         await render();
-        const r = await call('swap', { ...args, network: view.net, minOut: view.q.minOut });
+        const r = await call('swap', { ...args, network: view.net, minOut: view.q.minOut, priceAt: view.q.priceAt });
         busy = false;
         pf = null; feed = null;
         tab = 'activity';
@@ -2167,7 +2197,8 @@ app.addEventListener('submit', async (e) => {
         try {
           if (!reviewed) view = { ...view, quote: await call('privateAddQuote', args) };
           else {
-            const r = await call('privateAdd', args);
+            let r;
+            try { r = await call('privateAdd', { ...args, maxFee: view.quote.maxFee }); } catch (e) { view = { ...view, quote: null }; throw e; }
             busy = false;
             privReset();
             pf = null; feed = null;
@@ -2195,7 +2226,7 @@ app.addEventListener('submit', async (e) => {
         busy = true;
         if (btn) { btn.disabled = true; btn.textContent = 'Signing and sending…'; }
         let r;
-        try { r = await call('quantumSend', { ...args, network: view.net, vault: view.qquote.vault }); } finally { busy = false; }
+        try { r = await call('quantumSend', { ...args, network: view.net, vault: view.qquote.vault, maxFee: view.qquote.maxFee }); } finally { busy = false; }
         pf = null; feed = null;
         await go('quantum');
         note = r.success ? { kind: 'ok', text: `Sent with key #${r.key}. Transaction ${short(r.hash)}` } : { kind: 'bad', text: `Key #${r.key} is used, but the transfer failed inside the vault: nothing moved. Transaction ${short(r.hash)}` };
@@ -2215,7 +2246,8 @@ app.addEventListener('submit', async (e) => {
         busy = true;
         await render();
         // signed only on the network of the review: the wallet refuses if a site switched it since
-        const r = await call('send', { ...args, network: view.net });
+        let r;
+        try { r = await call('send', { ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e) { view.quote = null; throw e; }
         busy = false;
         pf = null; feed = null;
         tab = 'activity';

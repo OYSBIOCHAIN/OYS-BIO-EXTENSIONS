@@ -1,5 +1,6 @@
-import { createPublicClient, http, erc20Abi, erc721Abi, encodeFunctionData, decodeFunctionData, getAddress, isAddress, maxUint256, parseAbi, parseAbiItem } from 'viem';
+import { createPublicClient, http, erc20Abi, erc721Abi, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi, parseAbiItem } from 'viem';
 import { chainOf } from './networks.js';
+import { describeLocal } from './requests.js';
 
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
@@ -234,23 +235,19 @@ async function viaExplorer(n, nft, text) {
   }
 }
 
+// What a call does. The words come from the data alone (core/requests.js); an RPC only adds the name and the decimals of the
+// token, so a slow or lying RPC can never take away "an unlimited amount" (0.9.2).
 export async function describeCall(n, tx) {
-  if (!tx || !tx.to || !tx.data || tx.data.length < 10) return null;
-  let d;
-  try {
-    d = decodeFunctionData({ abi: erc20Abi, data: tx.data });
-  } catch {
-    try {
-      d = decodeFunctionData({ abi: erc721Abi, data: tx.data });
-    } catch {
-      return null;
-    }
-  }
-  if (d.functionName === 'setApprovalForAll') return { action: 'approveAll', operator: d.args[0], approved: d.args[1], contract: tx.to };
-  if (!['transfer', 'approve', 'transferFrom'].includes(d.functionName)) return null;
-  const token = await tokenInfo(n, tx.to).catch(() => null);
-  if (!token) return null;
-  if (d.functionName === 'approve') return { action: 'approve', token, spender: d.args[0], amount: d.args[1].toString(), unlimited: d.args[1] >= maxUint256 / 2n };
-  if (d.functionName === 'transfer') return { action: 'transfer', token, to: d.args[0], amount: d.args[1].toString() };
-  return { action: 'transfer', token, from: d.args[0], to: d.args[1], amount: d.args[2].toString() };
+  const d = describeLocal(tx);
+  if (!d || !d.tokenAddress) return d;
+  const token = await tokenInfo(n, d.tokenAddress).catch(() => null);
+  if (token) return { ...d, token };
+  // approve and transferFrom of an NFT collection look the same: there the number is the NFT, not an amount
+  const nft = d.action === 'approve' || d.from
+    ? await reader(n).readContract({ address: d.tokenAddress, abi: parseAbi(['function supportsInterface(bytes4) view returns (bool)']), functionName: 'supportsInterface', args: ['0x80ac58cd'] }).catch(() => false)
+    : false;
+  // an RPC can only turn a call into an NFT one when the number fits an NFT: below 2^128 (internal review, 21 December 2026, L6:
+  // a lying RPC made an unlimited approve read "take NFT number 1157…"; final audit 21 Dec 2026, CL6: 2^254 is as good as unlimited)
+  const fits = /^\d{1,80}$/.test(String(d.amount ?? '')) && BigInt(d.amount) < 2n ** 128n;
+  return nft === true && !d.unlimited && fits ? { ...d, nft: true, unlimited: false } : d;
 }

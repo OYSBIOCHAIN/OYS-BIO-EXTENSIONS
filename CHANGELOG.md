@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.9.2 — 2026-12-21
+
+An internal review of what a site may ask the wallet to sign.
+
+- A request is read by the wallet itself before anything is shown: whole addresses, and the whole data of a call when
+  you ask for it. A request the wallet cannot draw can still be rejected and never blocks the others.
+- Typed data that gives something away (a permit, Permit2, a market order) is put in words: who may take which token,
+  how much and until when, one line for each entry, the dangerous ones first. Only the signed fields choose these words;
+  an extra field outside the signature changes nothing.
+- A market order names its start amount and its end amount, and which items it offers: one NFT, any item of a group,
+  or any item of the collection.
+- Every entry of a long batch counts for its summary, so a dangerous one at the end is still named first.
+- A call written in capital letters gets the same words as the same call in small letters, and its approvals are
+  recorded.
+- An unlimited approval stays "an unlimited amount" even when the network's answer about the token is wrong or missing,
+  and only a number that fits an NFT can be read as one.
+- A request that gives two different data fields is refused.
+- The fee the screen shows is the limit: Confirm waits for it, and the wallet never signs more than twice of it, also
+  for the bridge, the private page and the quantum vault. Where no whole fee could be shown (an approval first, a swap,
+  a revoke, a fee that could not be estimated), the price of gas is the limit in the same way.
+- A request is confirmed once: not a second time from another window. Only what the wallet reads of a request is kept.
+- A sign-in text for another site is refused on the sites of OysBio and shown in red elsewhere.
+- Addresses of networks that use base58 are checked with their check sum, so one wrong letter is not an address.
+- Content scripts cannot read the wallet's storage.
+
 ## 0.9.1 — 2026-12-20
 
 An internal review of the private page, before 0.9.0 reached anybody through the store. 0.9.0 was not published.
