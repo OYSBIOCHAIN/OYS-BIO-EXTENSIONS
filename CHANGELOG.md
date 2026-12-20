@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.1 — 2026-12-20
+
+An internal review of the private page, before 0.9.0 reached anybody through the store. 0.9.0 was not published.
+
+- A list that is cut off in the middle (the wallet locks, another account is chosen, the page is closed by mistake) is
+  kept in the open page for the same account, with the number of wallets that are paid. The rest can be saved as a file.
+- Wallets of a list that got the same amount from you in the last seven days are named before anything is sent, so the
+  same file does not pay somebody twice.
+- Exactly the lines that an order has paid leave the list, also when the list is changed or a file arrives meanwhile.
+- An amount such as 1.500, which is one and a half in some countries and fifteen hundred in others, is asked about.
+- The label "To" no longer changes a private transfer into a withdrawal to your own wallet.
+- The page knows the disclosure keys that OysBio has announced, and seals nothing to another one before you agree.
+- It does not send with a state that is older than three hours or older than one it has seen before, and limits how long
+  an order is valid by itself.
+- The short description of the extension no longer lists networks.
+
 ## 0.9.0 — 2026-12-20
 
 Private transactions inside the wallet, and a new look. 0.8.0 was not published; what it changed is in this version.
