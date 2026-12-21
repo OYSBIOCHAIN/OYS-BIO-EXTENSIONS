@@ -173,6 +173,7 @@ npm run build:store   # the Chrome Web Store build
 | [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons, font and the film of the rings |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
 | [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
+| [`release-notes/`](release-notes) | The text of the GitHub release of each version; a change here on `main` makes the missing releases and updates the others |
 
 Changes per version are in [CHANGELOG.md](CHANGELOG.md).
 

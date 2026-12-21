@@ -1,0 +1,60 @@
+name: Release notes
+
+# The text of the GitHub release of version X.Y.Z is release-notes/X.Y.Z.md. When a file there changes on main, this
+# workflow makes the missing releases, oldest version first, and puts the new text on a release whose text differs.
+# It makes releases only for tags that are already on GitHub (it never makes a tag, so it never starts the Chrome Web
+# Store workflow), it uploads no file (the wallet is offered through the store only), and it marks the highest version
+# with a file here as Latest. A release without a file here is left as it is.
+
+on:
+  push:
+    branches: [main]
+    paths: ['release-notes/*.md', '.github/workflows/release-notes.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-notes
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    name: Make and update the releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Releases from release-notes/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          R="$GITHUB_REPOSITORY"
+          tagged=""
+          for v in $(ls release-notes | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\.md$/\1/p' | sort -V); do
+            if gh api "repos/$R/git/ref/tags/v$v" --silent 2>/dev/null; then
+              tagged="$tagged $v"
+            else
+              echo "::warning::v$v: the tag is not on GitHub, so no release is made"
+            fi
+          done
+          top=$(printf '%s\n' $tagged | tail -n 1)
+          for v in $tagged; do
+            f="release-notes/$v.md"
+            latest=false
+            if [ "$v" = "$top" ]; then latest=true; fi
+            if body=$(gh release view "v$v" -R "$R" --json body --jq .body 2>/dev/null); then
+              if [ "$(printf '%s' "$body" | tr -d '\r')" = "$(cat "$f")" ]; then echo "v$v: the same"; continue; fi
+              gh release edit "v$v" -R "$R" --notes-file "$f" >/dev/null
+              echo "v$v: text updated"
+            else
+              gh release create "v$v" -R "$R" --verify-tag --title "OysBio Wallet $v" --notes-file "$f" --latest="$latest" >/dev/null
+              echo "v$v: release made (latest: $latest)"
+            fi
+          done
