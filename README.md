@@ -104,7 +104,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   account's own keys. While it is locked the wallet still sees what the chain addresses to the account by name: public
   messages, private messages sent from a wallet (counted, never opened) and coins that wait in the private vault. The
   list lives in the browser's memory and is gone when the browser closes. On disk the wallet keeps, for each account,
-  the newest block it saw and the amount waiting, under a SHA-256 name of the network and the address (not the address
+  the newest block it saw, the amount waiting, and the time and the private service's public state of its last look
+  for private transfers, under a SHA-256 name of the network and the address (not the address
   itself, though anyone who tries the addresses of the chain can match it); the newest private transfer seen is
   encrypted with the wallet's key. It holds no text.
 - The check asks the OysBio explorer for the selected account once a minute, also while the wallet is locked. Alerts
