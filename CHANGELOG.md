@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 — 2026-12-21
+
+- Chat inside the wallet opens by itself while the wallet is unlocked, also from a notification: the wallet signs the
+  fixed text of the chat keys for its own page without a question, so Open chat was one more click. It never presses
+  Publish chat key, which is a transaction you confirm. A locked wallet still waits for Open chat.
+
 ## 0.10.0 — 2026-12-21
 
 Private and Chat inside the wallet, and notifications of what comes in.

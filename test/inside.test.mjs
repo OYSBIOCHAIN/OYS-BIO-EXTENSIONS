@@ -217,6 +217,11 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
   assert.match(popup, /if \(act === 'private-page' \|\| act === 'chat-page'\) return inside\(/);
   assert.match(popup, /location\.assign\(`app\.html\?view=\$\{v\}&net=\$\{n\}&in=popup\$\{who\}`\)/);
   assert.match(popup, /who = v === 'chat' && \/\^0x\[0-9a-f\]\{40\}\$\/\.test\(to\)/); // only an address goes into the link
+  // 0.10.1: an unlocked wallet opens its own chat page by itself; it presses Open chat only, never Publish (a transaction)
+  const pageVue = read(SRC, 'private', 'Page.vue'), once = pageVue.slice(pageVue.indexOf('function openChatOnce'), pageVue.indexOf('onMounted('));
+  assert.match(once, /if \(!inWallet \|\| VIEW !== 'chat'\) return;/);
+  assert.match(once, /!wallet\.unlocked \|\| !wallet\.account/);
+  assert.deepEqual([...once.matchAll(/data-test="([a-z-]+)"/g)].map((m) => m[1]).sort(), ['chat-open', 'chat-to']);
   assert.doesNotMatch(popup, /tabs\.create\(\{ url: chrome\.runtime\.getURL\(`private\.html/); // no tab any more
   assert.match(popup, /if \(first && first\.unlocked && !first\.pending\.length\) inside\(/); // a waiting site request comes first
   const page = read(SRC, 'private', 'Page.vue');

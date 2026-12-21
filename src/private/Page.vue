@@ -34,6 +34,18 @@ function toSide() {
 // what came in for this screen is read when it is open
 let reading = null;
 const seen = () => { if (!document.hidden) ui('inboxRead', { network: NET.key, view: VIEW }).catch(() => {}); };
+// Chat inside the wallet opens by itself while the wallet is unlocked: the wallet signs the fixed text of the chat keys for
+// its own page without a question (background ctText), so Open chat would only be one more click, also after a notification.
+// Once per page, for 20 seconds; a locked wallet waits for the button, and publishing a key (a transaction) is never pressed.
+function openChatOnce() {
+  if (!inWallet || VIEW !== 'chat') return;
+  const end = Date.now() + 20_000;
+  const t = setInterval(() => {
+    if (!wallet.unlocked || !wallet.account || Date.now() > end || document.querySelector('[data-test="chat-to"]')) return clearInterval(t);
+    const b = document.querySelector('[data-test="chat-open"]');
+    if (b && !b.disabled) { clearInterval(t); b.click(); }
+  }, 150);
+}
 onMounted(async () => {
   for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { stay(); remember(); }, { passive: true });
   follow();
@@ -44,6 +56,7 @@ onMounted(async () => {
   }
   await readState().catch(() => {});
   ready.value = true;
+  openChatOnce();
   seen();
   reading = setInterval(seen, 30_000);
 });
