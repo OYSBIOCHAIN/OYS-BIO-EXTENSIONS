@@ -79,7 +79,21 @@ export function wordsOf(item) {
   if (item.kind === 'transfer') return { title: `Private transfer received: ${item.amount} ${n.symbol}`, line: item.from ? `From ${short(item.from)}, by its private address.` : 'In your private balance.', net: n.name };
   return { title: `A private transfer waits for you: ${item.amount} ${n.symbol}`, line: 'Open Private to make it yours.', net: n.name };
 }
-export const alertOf = (item) => { const w = wordsOf(item); return { title: w.title, message: item.kind === 'public' ? `On ${w.net}. Open Chat in OysBio Wallet to read it.` : `${w.line} ${w.net}.` }; };
+// An alert of the computer can show on a locked screen and stays in its history, outside the wallet: for what is private it names neither the
+// writer nor the amount (internal review 21 Dec 2026). A public message names its writer, as the chain does.
+const PRIVATE_ALERT = {
+  private: ['Private message', 'Open Chat in OysBio Wallet to read it.'],
+  transfer: ['Private transfer received', 'Open Private in OysBio Wallet to see it.'],
+  waiting: ['A private transfer waits for you', 'Open Private in OysBio Wallet to make it yours.'],
+};
+export const alertOf = (item) => {
+  const w = wordsOf(item);
+  if (item.kind === 'public') return { title: w.title, message: `On ${w.net}. Open Chat in OysBio Wallet to read it.` };
+  const [title, line] = PRIVATE_ALERT[item.kind] || PRIVATE_ALERT.private;
+  return { title, message: `${line} ${w.net}.` };
+};
+// several at one look: one alert
+export const alertOfMany = (items) => ({ title: `${items.length} new in OysBio Wallet`, message: 'Messages or private transfers. Open the wallet to see them.' });
 
 // a public text, shortened and without characters that turn the line around
 export const preview = (text) => {

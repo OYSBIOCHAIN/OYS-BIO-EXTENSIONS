@@ -5,6 +5,7 @@
 import { reactive } from 'vue';
 import { hexToString } from 'viem';
 import { NET } from './net.js';
+import { NETWORKS as PRIVATE } from './app/lib/private-tx-core.js';
 
 export const wallet = reactive({ account: null, name: '', unlocked: false, exists: true });
 // What the page asks the user: { kind: 'unlock' } or { kind: 'confirm', title, lines, note, action }. answer(value) ends it.
@@ -78,10 +79,18 @@ export async function signTypedData(json) {
   if (!yes) throw new Error('You cancelled. Nothing was signed.');
   return (await ui('pvOrder', { ...at(), typed: json, sign: true })).signature;
 }
-// a transaction to the chat contract of this network, or a payment to the private vault: nothing else
-export const sendTransaction = (tx) => (String(tx.to || '').toLowerCase() === NET.chat ? chatTransaction(tx) : vaultPayment(tx));
+// a transaction to the chat contract of this network, or a payment to its private vault: nothing else, also when the explorer names another
+// contract (internal review 21 Dec 2026)
+const VAULT = String((PRIVATE[NET.chainId] || {}).vault || '').toLowerCase();
+export const sendTransaction = (tx) => {
+  const to = String(tx.to || '').toLowerCase();
+  if (to === NET.chat) return chatTransaction(tx);
+  if (VAULT && to === VAULT) return vaultPayment(tx);
+  return Promise.reject(new Error('This page sends only to the chat contract and the private vault of this network. Nothing was sent.'));
+};
 async function chatTransaction({ data, value = 0n }) {
-  const owner = wallet.account, v = BigInt(value || 0), q = await ui('ctQuote', { ...at(), data, value: v.toString() });
+  // the account shown is the one that sends: another account chosen meanwhile is refused (internal review 21 Dec 2026)
+  const owner = wallet.account, v = BigInt(value || 0), q = await ui('ctQuote', { network: NET.key, owner, data, value: v.toString() });
   const coins = v > 0n ? `${q.amount} ${NET.symbol}` : '';
   if (!q.enough) throw new Error(`Not enough ${NET.symbol} for ${coins ? 'the amount and ' : ''}the network fee. Nothing was sent.`);
   const key = q.kind === 'key';
@@ -92,7 +101,7 @@ async function chatTransaction({ data, value = 0n }) {
       : q.public ? 'Anyone can read a public message on the chain, for good.' : 'The chain shows your address and theirs, never the text: only the two of you can open it.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
-  return (await ui('ctSend', { ...at(), data, value: v.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
+  return (await ui('ctSend', { network: NET.key, owner, data, value: v.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
 }
 async function vaultPayment({ value }) {
   const owner = wallet.account, q = await ui('pvAddQuote', { ...at(), value: value.toString() });

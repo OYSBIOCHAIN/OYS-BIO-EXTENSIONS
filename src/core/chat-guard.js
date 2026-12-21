@@ -53,7 +53,7 @@ export function chatCall(chainId, data, value = '0') {
     const key = call.args[0];
     if (v !== 0n) throw new Error('Publishing a chat key sends no coins. Nothing was sent.');
     if ((key.length - 2) / 2 !== KEY_BYTES || !key.startsWith('0x01')) throw new Error('This is not a chat key of OysBio Chat. Nothing was sent.');
-    return { kind: 'key', to: null, public: false, value: 0n };
+    return { kind: 'key', to: null, public: false, value: 0n, key: key.toLowerCase() };
   }
   const [to, body] = call.args;
   const bytes = (body.length - 2) / 2;

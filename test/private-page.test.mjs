@@ -55,7 +55,8 @@ test('a long list is not cut off by the lock of the wallet: work on the page and
   assert.match(prover, /open = setInterval\(stay, 21_000\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => clearInterval\(open\)\)/);
   assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, \(\) => \{ stay\(\); remember\(\); \}/);
   assert.match(w, /if \(!wallet\.unlocked \|\| Date\.now\(\) - asked < 20_000\) return;/); // nothing is asked of a locked wallet
-  assert.match(bg, /lockIfIdle\(\)\s+\.then\(touch\)/); // and a wallet whose time is over locks before it counts the use
+  assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/); // and a wallet whose time is over locks before it counts the use
+  assert.ok(!/PASSIVE = new Set\(\[[^\]]*pvState/.test(bg)); // the page's own keep-alive (stay) is use; its timer of what was read is not
 });
 
 test('the page keeps no key and asks the background by name only; the background signs four things for it', () => {

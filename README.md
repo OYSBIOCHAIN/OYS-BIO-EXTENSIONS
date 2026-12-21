@@ -87,23 +87,30 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 **OysBio Chat (OysBio Chain Mainnet and Testnet)**
 - **Chat** opens in the wallet's own window too: write to any address on OysBio Chain. A public message is plain text
   that anyone can read on the chain. A private message is locked on your computer for the receiver and for you: only
-  those two wallets can open it. Every message stays on the chain.
+  those two wallets can open it. Before it is locked, the receiver's key is checked against the chat contract through
+  the wallet's own node. Every message stays on the chain.
 - Your chat key is published once, with one transaction. It is made from one signature of a fixed text, which the
   wallet signs for its own Chat page, app.oys.bio and the OysBio explorers only, word for word. The chat page may call
-  two functions of the chat contract (publish a key, send a message) and nothing else; each transaction is shown
-  first, with its fee.
+  two functions of the chat contract (publish the account's own key, send a message) and pay the private vault, and
+  nothing else; each transaction is shown first, with its fee, and sent from the account it shows.
 - A private message without coins goes through the OysBio relay, so it costs you nothing and the chain names neither
-  side. The relay takes messages from this wallet and the OysBio sites only.
+  side. In a browser, the relay takes messages only from this wallet and the OysBio sites.
 
 **Notifications**
 - Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
   messages, and (every two minutes) private transfers. Chat and Private show a count, the home a short line, and the
   wallet's icon a number. A message opens its conversation in the wallet.
-- Private messages and private transfers are found only while the wallet is unlocked, with the account's own keys;
-  public messages also while it is locked. The list lives in the browser's memory and is gone when the browser
-  closes; what is kept on disk names no address and holds no text.
-- Alerts of the computer are optional: Chrome asks for them when you turn them on, and they never show the text of a
-  message. Turn the whole watch off under Settings, Notifications.
+- Messages that the relay carried and private transfers are found only while the wallet is unlocked, with the
+  account's own keys. While it is locked the wallet still sees what the chain addresses to the account by name: public
+  messages, private messages sent from a wallet (counted, never opened) and coins that wait in the private vault. The
+  list lives in the browser's memory and is gone when the browser closes. On disk the wallet keeps, for each account,
+  the newest block it saw and the amount waiting, under a SHA-256 name of the network and the address (not the address
+  itself, though anyone who tries the addresses of the chain can match it); the newest private transfer seen is
+  encrypted with the wallet's key. It holds no text.
+- The check asks the OysBio explorer for the selected account once a minute, also while the wallet is locked. Alerts
+  of the computer are optional: Chrome asks for them when you turn them on; they never show the text of a message,
+  and for private messages and transfers neither the writer nor the amount. Turn the whole watch off under Settings,
+  Notifications.
 
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery

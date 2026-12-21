@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.2 — 2026-12-21
+
+Fixes from an internal review of 0.10.x.
+
+- The wallet locks on time again while Chat or Private stays open. The page marked what had been read every 30 seconds,
+  and that counted as use, so a page left open (in the side panel, for example) kept the wallet unlocked. Only what you
+  do on the page counts now.
+- Before a private message is locked, the receiver's chat key from the explorer is checked against the chat contract
+  through the wallet's own node, so a server that handed out another key could not read it.
+- A chat transaction is sent from the account shown in its confirmation; when another account was chosen meanwhile, it
+  is refused. A chat key that an account publishes must be its own. The page sends only to the chat contract and the
+  private vault of its network.
+- Notifications: one look at a time, so a slow one is never overtaken; the relay's list is read back to what was seen,
+  page by page; your own messages are never announced, also when the explorer is slow; the private balance is read
+  again only when the private book has changed. Several new items make one alert, and an alert names neither the
+  writer nor the amount of what is private. When Chrome closes the wallet while it asks for the alerts permission,
+  the permission still turns the alerts on.
+
 ## 0.10.1 — 2026-12-21
 
 - Chat inside the wallet opens by itself while the wallet is unlocked, also from a notification: the wallet signs the

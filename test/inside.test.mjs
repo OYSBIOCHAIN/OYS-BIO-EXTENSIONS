@@ -49,7 +49,7 @@ test('sites: the chat key text is signed for app.oys.bio and the explorers only,
 test('the chat page may send two calls of the chat contract, and nothing else', () => {
   const key = toHex(new Uint8Array(KEY_BYTES).fill(7).map((x, i) => (i === 0 ? 1 : x)));
   const to = person().low;
-  assert.deepEqual(chatCall(69797, encodeFunctionData({ abi: ABI, functionName: 'setKey', args: [key] })), { kind: 'key', to: null, public: false, value: 0n });
+  assert.deepEqual(chatCall(69797, encodeFunctionData({ abi: ABI, functionName: 'setKey', args: [key] })), { kind: 'key', to: null, public: false, value: 0n, key });
   assert.throws(() => chatCall(69797, encodeFunctionData({ abi: ABI, functionName: 'setKey', args: [key] }), '1'), /sends no coins/);
   assert.throws(() => chatCall(69797, encodeFunctionData({ abi: ABI, functionName: 'setKey', args: [key.slice(0, -2)] })), /not a chat key/);
   assert.throws(() => chatCall(69797, encodeFunctionData({ abi: ABI, functionName: 'setKey', args: ['0x02' + key.slice(4)] })), /not a chat key/);
@@ -237,4 +237,112 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
     const js = fs.readFileSync(path.join(out, 'private.js'), 'utf8');
     for (const s of ['chat-gate', 'chat-quick', 'sh-vault', 'iw-back', 'iw-side', 'ctText', 'ctQuote', 'ctSend']) assert.ok(js.includes(s), s);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+// ---- internal review of 21 December 2026 (0.10.2) ----
+test('an open Chat or Private page does not keep the wallet unlocked, and the chat sends from the account it showed', () => {
+  const bg = read(SRC, 'background.js');
+  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead'\]\);/);
+  assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/);
+  // what the page asks by itself, every 30 s: only passive actions
+  const pageVue = read(SRC, 'private', 'Page.vue');
+  assert.deepEqual([...pageVue.matchAll(/ui\('([a-zA-Z]+)'/g)].map((m) => m[1]), ['inboxRead']);
+  // a chat key published from an account is its own; quote and send check it
+  for (const a of ['ctQuote', 'ctSend']) assert.match(bg, new RegExp(`async ${a}\\(args\\) \\{\\s+const \\{[^}]*\\} = await ctAccount\\(args\\), c = chatCall\\([^)]*\\);\\s+await ownChatKey\\(account, address, c\\);`), a);
+  assert.match(bg, /keysFrom\(await account\.signMessage\(\{ message: chatKeyText\(address\) \}\)\)/);
+  const w = read(SRC, 'private', 'wallet.js'), chatTx = w.slice(w.indexOf('async function chatTransaction'), w.indexOf('async function vaultPayment'));
+  assert.doesNotMatch(chatTx, /\.\.\.at\(\)/); // never the account of the moment
+  assert.equal([...chatTx.matchAll(/\{ network: NET\.key, owner, data/g)].length, 2);
+  // the page sends to the chat contract or the vault of its network, nothing else
+  assert.match(w, /if \(to === NET\.chat\) return chatTransaction\(tx\);\s+if \(VAULT && to === VAULT\) return vaultPayment\(tx\);\s+return Promise\.reject\(/);
+});
+
+test('the wallet checks the receiver\'s chat key on the chain before it locks a message', () => {
+  const client = read(SRC, 'private', 'app', 'lib', 'chat-client.js');
+  const appFile = path.join(SRC, '..', '..', 'explorer', 'web', 'src', 'lib', 'chat-client.js');
+  if (fs.existsSync(appFile)) assert.equal(client.replace(/\r\n/g, '\n'), read(appFile).replace(/\r\n/g, '\n'), 'the copy is the app\'s'); // not in the wallet's own repository
+  assert.equal([...client.matchAll(/await lockKeyOf\(/g)].length, 3); // sendMessage, sendSealed, deliverWaiting
+  assert.doesNotMatch(client.slice(client.indexOf('export async function sendMessage')), /keyOf\((to|m\.to), \{ fresh: true \}\)/);
+  const lock = client.slice(client.indexOf('export async function lockKeyOf'), client.indexOf('export async function lockKeyOf') + 900);
+  assert.match(lock, /functionName: 'keyHash'/);
+  assert.match(lock, /cc\.bundleHash\(k\.key\)/);
+  assert.match(read(SRC, 'private', 'Page.vue'), /\npinContract\(NET\.chat\);/);
+});
+
+test('alerts of the computer name neither the writer nor the amount of what is private, and several make one', async () => {
+  const { alertOfMany } = await import('../src/core/inbox.js');
+  const from = person().low;
+  for (const kind of ['private', 'transfer', 'waiting']) {
+    const a = JSON.stringify(alertOf({ kind, chainId: 69797, from, amount: '12.5' }));
+    assert.ok(!a.includes(from.slice(2, 6)) && !a.includes(from.slice(-4)) && !a.includes('12.5'), a);
+  }
+  assert.match(alertOf({ kind: 'public', chainId: 69797, from }).title, /^Public message from 0x/);
+  assert.deepEqual(alertOfMany([1, 2, 3]), { title: '3 new in OysBio Wallet', message: 'Messages or private transfers. Open the wallet to see them.' });
+});
+
+test('one look at a time; the relay\'s list is read back to what was seen; my own messages are never announced', async () => {
+  const { makeWatch } = await import('../src/watch.js');
+  const { sealWithKey, openWithKey } = await import('../src/core/vault.js');
+  const me = person(), friend = person();
+  const [myKeys, friendKeys] = await Promise.all([keysOf(me), keysOf(friend)]);
+  const keyRaw = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  const pages = [[], []]; // newest page first; the second page is older
+  const asked = [];
+  let keyDown = false, slow = null;
+  globalThis.fetch = async (url) => {
+    const u = new URL(url), p = u.pathname.replace(/^\/api/, '');
+    asked.push(p + u.search);
+    if (slow) await slow;
+    const ok = (j) => ({ ok: true, status: 200, json: async () => j });
+    if (p === '/chat/messages') return ok({ messages: [] });
+    if (p === '/chat/sealed') {
+      const older = u.searchParams.get('before');
+      const page = older ? pages[1] : pages[0];
+      return ok({ messages: page.slice().reverse(), next: older ? 0 : (pages[1].length ? Math.max(...pages[1].map((m) => m.block)) : 0) });
+    }
+    if (p === '/chat/key') {
+      const a = u.searchParams.get('addr');
+      if (keyDown && u.searchParams.get('all')) return { ok: false, status: 503, json: async () => ({}) };
+      const k = a === me.low ? myKeys : a === friend.low ? friendKeys : null;
+      return ok(k ? { valid: true, key: k.bundleHex, keys: [{ key: k.bundleHex, block: 1 }] } : { valid: false, key: null, keys: [] });
+    }
+    if (p.startsWith('/shielded/waiting/')) return ok({ amount: '0' });
+    if (p === '/shielded/info') return ok({ open: false });
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const L = fakeStore(), S = fakeStore(), alerts = [];
+  const w = makeWatch({ L, S, sealWithKey, openWithKey, local: async () => ({ box: { x: 1 }, network: 'mainnet' }),
+    current: async () => ({ s: { keyRaw }, account: me.account, address: me.account.address }), notify: (id, a) => alerts.push([id, a]) });
+  await w.set({ desktop: true });
+  let block = 1000;
+  const add = (page, text, from = friend, to = me) => pages[page].push({ block: ++block, tx: `0x${block.toString(16).padStart(64, '0')}`, log: 0, value: '0',
+    data: toHex(cc.seal({ me: from === me ? myKeys : friendKeys, from: from.low, to: to.low, toBundle: (to === me ? myKeys : friendKeys).bundleHex, text, chain: 69797 })) });
+  add(0, 'seen before');
+  await w.look(); // the first look sets the marks
+  // two alarms at once: one look
+  let go;
+  slow = new Promise((r) => { go = r; });
+  const n = asked.length, a = w.look(), b = w.look();
+  assert.equal(a, b);
+  go(); slow = null;
+  await Promise.all([a, b]);
+  assert.equal(asked.filter((x, i) => i >= n && x.startsWith('/chat/messages')).length, 1);
+  // a busy relay: two pages came in since the last look; both are read, newest first
+  add(1, 'older new one');
+  add(0, 'newer new one');
+  pages[0].sort((x, y) => x.block - y.block);
+  // my own message through the relay, while the explorer cannot tell the writer's keys: not announced
+  keyDown = true;
+  add(0, 'mine', me, friend);
+  await w.look();
+  const got = await w.list();
+  assert.deepEqual(got.map((i) => [i.kind, i.from]), [['private', null], ['private', null]]); // the writer's key could not be read: no name
+  assert.equal(got.length, 2, 'the two from my friend, not mine');
+  assert.ok(asked.some((x) => /^\/chat\/sealed\?before=\d+$/.test(x)), 'the older page was read');
+  // one alert for both, naming nobody
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][0], /^69797:chat:many-\d+$/);
+  // the same again: nothing new, no alert
+  await w.look();
+  assert.equal(alerts.length, 1);
 });

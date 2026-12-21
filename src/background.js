@@ -19,6 +19,7 @@ import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE
 import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
+import { keysFrom } from './private/app/lib/chat-crypto.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -667,6 +668,13 @@ async function pvAccount({ network, owner }) {
   return { n, account, address };
 }
 // the chat page: OysBio Chain or its Testnet (whichever the page is on), the selected account only
+// a chat key that an account publishes is the one its own signature of the fixed text makes, never one of another account: that would
+// tie the two accounts together on the chain for good (internal review 21 Dec 2026)
+async function ownChatKey(account, address, c) {
+  if (c.kind !== 'key') return;
+  const mine = keysFrom(await account.signMessage({ message: chatKeyText(address) }));
+  if (mine.bundleHex.toLowerCase() !== c.key) throw new Error('This is not the chat key of this account. Nothing was sent.');
+}
 async function ctAccount({ network, owner }) {
   const l = await local();
   const n = (network === 'mainnet' || network === 'testnet') && networkByKey(network, l.customNetworks, l.rpcOverrides);
@@ -1221,11 +1229,13 @@ const uiActions = {
     return { signature: await account.signMessage({ message: { raw: data } }) };
   },
   async ctQuote(args) {
-    const { n, address } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    const { n, account, address } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    await ownChatKey(account, address, c);
     return { ...(await feeQuote(n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, address)), kind: c.kind, to: c.to, public: c.public, amount: formatEther(c.value) };
   },
   async ctSend(args) {
-    const { n, account } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    const { n, account, address } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    await ownChatKey(account, address, c);
     return { hash: await sendFrom(account, n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, args.maxFee) };
   },
   // ---- what came in (0.10.0, watch.js) ----
@@ -1736,6 +1746,7 @@ async function handleRpc(msg, sender) {
   }
 }
 
+const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead']);
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'oys-ui') {
@@ -1745,9 +1756,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       respond({ error: 'Not allowed.' });
       return false;
     }
-    // the lock time is checked before opening the popup counts as activity
+    // the lock time is checked before opening the popup counts as activity; what an open page asks by itself (the marks of what was
+    // read, chain reads) is no activity, so the wallet still locks while Chat or Private stays open (internal review 21 Dec 2026)
     lockIfIdle()
-      .then(touch)
+      .then(() => (PASSIVE.has(msg.action) ? null : touch()))
       .then(() => fn(msg.args || {}))
       .then((r) => respond({ ok: true, ...r }))
       .catch((e) => respond({ error: e.shortMessage || e.message || 'Something went wrong.' }));
@@ -1823,4 +1835,9 @@ function hookAlerts() {
   });
 }
 hookAlerts();
-if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener(hookAlerts);
+// the permission is asked only at the user's click in Settings; the popup can close while the browser asks (seen on some systems), so the
+// answer itself turns the alerts on (internal review 21 Dec 2026)
+if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener((p) => {
+  hookAlerts();
+  if (((p && p.permissions) || []).includes('notifications')) watch.set({ desktop: true }).catch(() => {});
+});

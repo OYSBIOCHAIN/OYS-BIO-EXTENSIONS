@@ -9,12 +9,13 @@
 import * as cc from './private/app/lib/chat-crypto.js';
 import * as sc from './private/app/lib/shielded-client.js';
 import { NETWORKS } from './core/networks.js';
-import { chatFinds, transferFinds, waitingFind, addItems, badgeText, markRead, alertOf, markOf } from './core/inbox.js';
+import { chatFinds, transferFinds, waitingFind, addItems, badgeText, markRead, alertOf, alertOfMany, markOf } from './core/inbox.js';
 
 const LIST = 'inbox', MARKS = 'inboxMarks', SEALED = 'inboxSealed', WATCH = 'inboxWatch', SETTINGS = 'alerts';
 const PRIVATE_EVERY = 2 * 60_000;
+const SEALED_PAGES = 5; // pages of the relay's list read at one look, back to what was seen before
 const read = async (base, path) => {
-  const r = await fetch(base + path, { credentials: 'omit', cache: 'no-store' });
+  const r = await fetch(base + path, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(30_000) });
   if (!r.ok) throw new Error(`${path.split('?')[0]}: ${r.status}`);
   return r.json();
 };
@@ -28,16 +29,30 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
       if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: '#062320' });
     } catch { /* a browser without a badge */ }
   }
+  // only what is new in the list is announced; several at one look make one alert (internal review 21 Dec 2026)
   async function put(fresh) {
     if (!fresh.length) return;
-    const list = addItems((await S.get(LIST))[LIST] || [], fresh);
+    const was = (await S.get(LIST))[LIST] || [], known = new Set(was.map((i) => i.id)), added = [];
+    for (const i of fresh) if (!known.has(i.id)) { known.add(i.id); added.push(i); }
+    if (!added.length) return;
+    const list = addItems(was, added);
     await S.set({ [LIST]: list });
     await show(list);
-    if ((await settings()).desktop && notify) for (const i of fresh.slice(0, 3)) notify(i.id, alertOf(i));
+    if ((await settings()).desktop && notify) {
+      if (added.length === 1) notify(added[0].id, alertOf(added[0]));
+      else notify(`${added[0].chainId}:${added.every((i) => i.kind === 'public' || i.kind === 'private') ? 'chat' : 'transfer'}:many-${Date.now()}`, alertOfMany(added));
+    }
   }
 
+  // one look at a time: a slow one (the private balance) is never overtaken by the next alarm, so marks never go back (internal review
+  // 21 Dec 2026)
+  let running = null;
+  function look() {
+    if (!running) running = lookOnce().finally(() => { running = null; });
+    return running;
+  }
   // one network: the one the wallet is on when it is OysBio's, else OysBio Chain
-  async function look() {
+  async function lookOnce() {
     const set = await settings();
     if (!set.watch) return;
     const l = await local();
@@ -74,10 +89,19 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
         if (k.valid && k.key) {
           const keys = cc.keysFrom(await account.signMessage({ message: cc.keyText(me) }));
           if (keys.bundleHex === String(k.key).toLowerCase()) {
-            const r = await read(base, '/chat/sealed');
+            // newest first, page after page back to the block seen before (at most SEALED_PAGES: a long pause skips the oldest)
+            const all = [];
+            let before = '';
+            for (let i = 0; i < SEALED_PAGES; i++) {
+              const r = await read(base, `/chat/sealed${before}`);
+              all.push(...(r.messages || []));
+              const next = Number(r.next) || 0;
+              if (mine.sealed === undefined || next <= 0 || next <= mine.sealed) break;
+              before = `?before=${next}`;
+            }
             const opened = new Map();
-            if (mine.sealed !== undefined) for (const m of r.messages || []) if (Number(m.block) > mine.sealed) opened.set(m, await openSealed(base, m, me, keys));
-            const f = chatFinds(r.messages || [], { me, chainId: n.id, mark: mine.sealed ?? null, kind: 'sealed', open: (m) => opened.get(m) || null });
+            if (mine.sealed !== undefined) for (const m of all) if (Number(m.block) > mine.sealed) opened.set(m, await openSealed(base, m, me, keys));
+            const f = chatFinds(all, { me, chainId: n.id, mark: mine.sealed ?? null, kind: 'sealed', open: (m) => opened.get(m) || null });
             found.push(...f.items);
             mine.sealed = f.seen;
           }
@@ -86,9 +110,10 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
       // private transfers to my private address
       if (due && s.keyRaw) {
         try {
-          const f = await transfers(n, base, account, me, await sealedMark(s.keyRaw, mk));
+          const f = await transfers(n, base, account, me, await sealedMark(s.keyRaw, mk), mine.privTag);
           found.push(...f.items);
-          await keepSealed(s.keyRaw, mk, f.seen);
+          if (!f.same) await keepSealed(s.keyRaw, mk, f.seen);
+          mine.privTag = f.tag;
         } catch { /* the next time */ }
       }
     }
@@ -101,6 +126,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
   async function openSealed(base, m, me, keys) {
     const o = cc.open(m.data, keys);
     if (!o) return null;
+    if (String(o.body.f).toLowerCase() === me) return { from: me, public: false, text: '' }; // my own, also when the writer's key cannot be read
     let check = 'unsigned';
     try {
       const k = await read(base, `/chat/key?addr=${String(o.body.f).toLowerCase()}&all=1`);
@@ -110,21 +136,25 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     return { from: check === 'ok' ? String(o.body.f).toLowerCase() : null, public: false, text: '' };
   }
 
-  // the private balance of version 2: the signed state, the list of private addresses, the pages, my notes. -> { items, seen }
-  async function transfers(n, base, account, me, mark) {
+  // the private balance of version 2: the signed state, the list of private addresses, the pages, my notes. -> { items, seen, tag, same }
+  // tag: what the signed state says of the pages and the list; while it stays the same nothing new came, and nothing is read or signed
+  // again (internal review 21 Dec 2026: every look read the whole book)
+  async function transfers(n, base, account, me, mark, known) {
     sc.useChain(n.id);
     const svc = sc.service(`${base}/shielded`);
     const info = await svc.get('/info');
-    if (!info.open || !info.final || info.chainId !== n.id) return { items: [], seen: mark };
+    if (!info.open || !info.final || info.chainId !== n.id) return { items: [], seen: mark, tag: known };
     const state = sc.checkStatement(await svc.get('/statement'), { chainId: n.id });
+    const tag = [state.feed.pages, state.feed.chain, state.feed.open, state.tree.root, state.tree.size, state.registrations.count].join('|');
+    if (Number.isSafeInteger(mark) && known === tag) return { items: [], seen: mark, tag, same: true };
     const dir = await new sc.Directory(n.id).update(state, (p) => svc.bytes(`/directory/${p}`));
     const listed = dir.find(me);
-    if (!listed) return { items: [], seen: Number.isSafeInteger(mark) ? mark : -1 }; // no private address: nothing came in yet (what is paid to it waits, above)
+    if (!listed) return { items: [], seen: Number.isSafeInteger(mark) ? mark : -1, tag }; // no private address: nothing came in yet (what is paid to it waits, above)
     const keys = await sc.openKeys({ owner: me, sign: (text) => account.signMessage({ message: text }), number: listed.number, twice: false, chainId: n.id });
-    if (keys.pk !== listed.pk) return { items: [], seen: mark }; // keys of another wallet registered this address
+    if (keys.pk !== listed.pk) return { items: [], seen: mark, tag }; // keys of another wallet registered this address
     const feed = await new sc.Feed(n.id).update(state, (p) => svc.bytes(`/page/${p}`));
     const w = await new sc.Wallet(keys).scan(feed);
-    return transferFinds(sc.historyOf(w, dir, { chainId: n.id }), { me, chainId: n.id, mark, format: sc.show });
+    return { ...transferFinds(sc.historyOf(w, dir, { chainId: n.id }), { me, chainId: n.id, mark, format: sc.show }), tag };
   }
   async function sealedMark(keyRaw, mk) {
     try { const box = (await L.get(SEALED))[SEALED]; return box ? ((await openWithKey(keyRaw, box))[mk] ?? null) : null; } catch { return null; } // another password: from now on
