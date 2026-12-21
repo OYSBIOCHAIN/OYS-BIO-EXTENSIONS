@@ -82,6 +82,8 @@ const PATHS = {
   hash: 'M5 9h14M5 15h14M10.5 4 8.5 20M15.5 4l-2 16',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   veil: 'M4 4l16 16M10.7 5.1A9 9 0 0 1 12 5c4.8 0 8.2 3.6 9.5 7a13 13 0 0 1-2.7 4.1M6.4 6.5A13 13 0 0 0 2.5 12c1.3 3.4 4.7 7 9.5 7 1.8 0 3.4-.5 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  chat: 'M4.5 5.5h15v10h-8l-4.5 3.5v-3.5H4.5zM8.5 9.5h7M8.5 12.5h4.5',
+  bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4',
   alert: 'M12 8v5M12 16.5h.01M12 3.5 2.5 20h19z',
   tune: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6M8 14.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6',
 };
@@ -367,6 +369,61 @@ function copied(b) {
   marks.set(b, { html, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.innerHTML = html; }, 2000) });
 }
 
+// ---- Private, Chat and what came in (0.10.0) ----
+// Private and Chat open in this window: the popup turns into their page (app.html) and Back there comes here again. Closed and opened again
+// within ten minutes, the wallet opens on that page (the end of this file).
+function inside(view, net, to = '') {
+  const v = view === 'chat' ? 'chat' : 'private', n = net === 'testnet' ? 'testnet' : 'mainnet', who = v === 'chat' && /^0x[0-9a-f]{40}$/.test(to) ? `&to=${to}` : '';
+  chrome.storage.session.set({ inside: { view: v, net: n, at: Date.now() } }).catch(() => {});
+  location.assign(`app.html?view=${v}&net=${n}&in=popup${who}`); // a message opens its conversation
+}
+// what came in for the account (watch.js in the background): the list, and whether the wallet looks at all
+let inbox = null;
+const unreadOf = (kinds) => (inbox ? inbox.list.filter((i) => !i.read && kinds.includes(i.kind)).length : 0);
+const dotHtml = (screen) => { const n = unreadOf(screen === 'chat' ? ['public', 'private'] : ['transfer', 'waiting']); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
+const NET_KEY = { 69797: 'mainnet', 69798: 'testnet' };
+const NET_WORD = { 69797: 'OysBio Chain', 69798: 'Testnet' };
+function inboxBandHtml() {
+  const n = unreadOf(['public', 'private', 'transfer', 'waiting']);
+  if (!n) return '';
+  const chats = unreadOf(['public', 'private']), money = n - chats;
+  const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
+}
+function itemWords(i) {
+  const who = i.from ? ` from ${short(i.from)}` : '', sym = i.chainId === 69798 ? 'tOYS' : 'OYS';
+  if (i.kind === 'public') return { icon: 'chat', title: `Public message${who}`, line: i.preview ? `“${i.preview}”` : 'Anyone can read it.' };
+  if (i.kind === 'private') return { icon: 'lock', title: `Private message${who}`, line: 'Locked: only you can open it.' };
+  if (i.kind === 'transfer') return { icon: 'veil', title: `Private transfer: ${i.amount} ${sym}`, line: i.from ? `From ${short(i.from)}, by its private address` : 'In your private balance' };
+  return { icon: 'clock', title: `Waits for you: ${i.amount} ${sym}`, line: 'Open Private to make it yours' };
+}
+function inboxListHtml() {
+  if (!inbox) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!inbox.settings.watch) return empty('bell', 'The wallet does not look for new messages and private transfers. Turn it on under Settings, Notifications.');
+  if (!inbox.list.length) return empty('bell', 'Nothing new. Messages and private transfers that come in while Chat and Private are closed show here.');
+  return inbox.list.map((i) => {
+    const w = itemWords(i), to = ['public', 'private'].includes(i.kind) ? 'chat' : 'private', from = to === 'chat' && /^0x[0-9a-f]{40}$/.test(i.from || '') ? i.from : '';
+    return `<button class="item inbox-item${i.read ? '' : ' new'}" data-act="inbox-open" data-to="${to}" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}" type="button" data-test="inbox-item">
+      <span class="fi">${ic(w.icon)}</span><span class="grow"><b>${esc(w.title)}</b><span class="small muted">${esc(w.line)}</span><span class="small muted">${esc(NET_WORD[i.chainId] || '')} · ${esc(ago(i.found))}</span></span>${i.read ? '' : '<span class="dot" aria-label="New"></span>'}</button>`;
+  }).join('');
+}
+async function loadInbox() {
+  try {
+    const was = JSON.stringify(inbox);
+    inbox = await call('inboxList');
+    if (JSON.stringify(inbox) === was) return;
+    const slot = document.getElementById('inbox-slot');
+    if (slot) slot.innerHTML = inboxBandHtml();
+    for (const k of ['private', 'chat']) {
+      const a = document.querySelector(`.action[data-act="${k}-page"]`);
+      if (a) { a.querySelector('.adot')?.remove(); a.insertAdjacentHTML('beforeend', dotHtml(k)); }
+    }
+    const list = document.getElementById('inbox-list');
+    if (list) list.innerHTML = inboxListHtml();
+    if (['alerts', 'inbox'].includes(view.name) && !list) render().catch(() => {});
+  } catch { /* the list stays as it was */ }
+}
+
 const screens = {
   welcome: () => `<div class="pad">
     ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
@@ -479,13 +536,15 @@ const screens = {
         <div id="fiat-slot">${fiatTotalHtml()}</div>
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
       </section>
-      <div class="actions${st.network.oysbio ? ' five' : ''}">
+      <div class="actions${st.network.oysbio ? ' six' : ''}">
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
         <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
         <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>${st.network.oysbio ? `
-        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private</button>` : ''}
+        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private${dotHtml('private')}</button>
+        <button class="action" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span>Chat${dotHtml('chat')}</button>` : ''}
       </div>
+      <div id="inbox-slot">${inboxBandHtml()}</div>
       ${noteHtml()}
       <section class="holdings">
       <div class="tabs" role="tablist">
@@ -1085,6 +1144,29 @@ const screens = {
     </form>`;
   },
 
+  // ---- what came in, and whether the wallet looks (0.10.0) ----
+  inbox: () => `${top(true)}<div class="pad">
+    ${head('Notifications', 'What came in while Chat and Private were closed')}
+    <section class="card list inbox-list" id="inbox-list">${inboxListHtml()}</section>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row">${backBtn()}<button class="btn ghost" data-act="inbox-clear" type="button"${inbox && inbox.list.length ? '' : ' disabled'}>Clear the list</button></div>
+  </div>`,
+  alerts: () => {
+    const set = (inbox && inbox.settings) || { watch: true, desktop: false };
+    return `${top(true)}<div class="pad">
+    ${head('Notifications', 'New messages and private transfers', 'settings')}
+    <label class="ntoggle"><span class="grow"><b>Look for what comes in</b><span class="small muted">Every minute: chat messages and private transfers to this account</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
+    <label class="ntoggle"><span class="grow"><b>Alerts on this computer</b><span class="small muted">A short alert on the screen, never with the text of a message</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
+    <ul class="facts small-facts">
+      <li>${ic('lock')}<div><b>Private messages and transfers</b><span>Found while the wallet is unlocked, with this account's keys, which never leave this browser. Public messages also while it is locked.</span></div></li>
+      <li>${ic('globe')}<div><b>What the wallet asks</b><span>The OysBio explorer, for this account's address. The list stays in memory until the browser closes.</span></div></li>
+    </ul>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="settings" type="button">Back</button><button class="btn" data-act="go" data-view="inbox" type="button">Open the list</button></div>
+  </div>`;
+  },
   settings: () => `${top(true)}<div class="pad">
     ${head('Settings')}
     <div class="card set">
@@ -1099,6 +1181,8 @@ const screens = {
     <button class="nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
     <button class="nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
     <button class="nav-row" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">A private balance; send to one wallet or many</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span><span class="grow"><b>Chat</b><span class="small muted">Public and private messages, kept on the chain</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="alerts" type="button"><span class="fi">${ic('bell')}</span><span class="grow"><b>Notifications</b><span class="small muted">New messages and private transfers</span></span>${ic('next')}</button>
     <button class="nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
     </div>
     <div class="card list"><h2>Connected sites</h2>${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
@@ -1487,6 +1571,7 @@ async function render() {
   if (netSheet && app.querySelector('.net-pill')) app.insertAdjacentHTML('beforeend', netSheetHtml());
   else netSheet = null;
   if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
+  if (st.unlocked && ['home', 'inbox', 'alerts'].includes(name)) loadInbox();
   if (name === 'swap' && !view.dex && !view.dexLoading) {
     view.dexLoading = true;
     call('swapInfo').then((d) => {
@@ -1734,9 +1819,10 @@ app.addEventListener('click', async (e) => {
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
       return render();
     }
-    // ---- private transactions (0.8.0) ----
-    // the private balance has a page of its own in this extension: a proof takes longer than this window stays open
-    if (act === 'private-page') { await chrome.tabs.create({ url: chrome.runtime.getURL(`private.html?net=${st.network.key === 'testnet' ? 'testnet' : 'mainnet'}`) }); return window.close(); }
+    // ---- Private and Chat (0.10.0): in this window, as pages of their own (app.html); Back there comes here again ----
+    if (act === 'private-page' || act === 'chat-page') return inside(act === 'chat-page' ? 'chat' : 'private', st.network.key === 'testnet' ? 'testnet' : 'mainnet');
+    if (act === 'inbox-open') return inside(b.dataset.to, b.dataset.net, b.dataset.from);
+    if (act === 'inbox-clear') { inbox = await call('inboxClear').then(() => ({ ...(inbox || {}), list: [] })); return render(); }
     if (act === 'prefresh') { privReset(); return go(view.name === 'private' || !isPrivate(view.name) ? 'private' : view.name); }
     if (act === 'phist') { priv.herr = ''; loadHistory(); return paintHistory(); }
     if (act === 'ppage') {
@@ -1925,7 +2011,18 @@ app.addEventListener('input', (e) => {
 app.addEventListener('change', async (e) => {
   const what = e.target.dataset.change;
   try {
-    if (what === 'net-test') {
+    if (what === 'alert-watch' || what === 'alert-desktop') {
+      const want = { watch: document.getElementById('al-watch').checked, desktop: document.getElementById('al-desk').checked };
+      // alerts of the computer need the browser's permission: asked here, at the user's click, never at install or update
+      if (what === 'alert-desktop' && want.desktop && !(await chrome.permissions.request({ permissions: ['notifications'] }).catch(() => false))) {
+        want.desktop = false;
+        note = { kind: 'bad', text: 'The browser did not allow alerts. The count on the wallet icon and the list here still work.' };
+      }
+      const r = await call('alertsSet', want);
+      inbox = { ...(inbox || { list: [] }), settings: r.settings };
+      if (!note) note = { kind: 'ok', text: r.settings.watch ? 'Saved.' : 'The wallet no longer looks for new messages and private transfers.' };
+      await render();
+    } else if (what === 'net-test') {
       showTest = e.target.checked;
       try { localStorage.setItem('oys_show_test', showTest ? '1' : '0'); } catch {}
       paintNets();
@@ -2304,4 +2401,9 @@ if (film) {
   calm.addEventListener('change', play);
 }
 
-render().catch(fail);
+// Closed on Private or Chat and opened again within ten minutes: the wallet opens there again (0.10.0). Back on that page forgets it.
+// Not while a site waits for an answer, and not while the wallet is locked: those screens come first.
+const opened = inTab || approveMode ? {} : await chrome.storage.session.get('inside').catch(() => ({}));
+const first = opened.inside && Date.now() - opened.inside.at < 10 * 60_000 ? await call('state').catch(() => null) : null;
+if (first && first.unlocked && !first.pending.length) inside(opened.inside.view, opened.inside.net);
+else render().catch(fail);

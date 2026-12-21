@@ -72,8 +72,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Lists the permissions you gave to contracts and revokes them.
 
 **Private transactions (an optional trial on OysBio Chain until June 2027, and the testnet)**
-- **Private** opens a page of the wallet: open a private balance, add coins, send to one wallet or to a list, take coins
-  out, and read the history. The zero-knowledge proofs are made on your computer, inside the extension, so no website is
+- **Private** opens in the wallet's own window, or in the browser's side panel: open a private balance, add coins, send
+  to one wallet or to a list, take coins out, and read the history. The zero-knowledge proofs are made on your computer, inside the extension, so no website is
   involved. Taking coins out costs 5% of the amount; a private transfer costs 0.01 OYS, whatever the amount.
 - Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
   transfer when the law requires it. Adding and taking out are ordinary, public transactions. Not independently audited,
@@ -83,6 +83,27 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - The page is the one of the App, and the programs that make the proofs are the published ones, byte for byte
   ([src/private/circuits.json](src/private/circuits.json) lists their SHA-256). The proving keys are loaded from the
   OysBio explorer and checked against their SHA-256 before they are used.
+
+**OysBio Chat (OysBio Chain Mainnet and Testnet)**
+- **Chat** opens in the wallet's own window too: write to any address on OysBio Chain. A public message is plain text
+  that anyone can read on the chain. A private message is locked on your computer for the receiver and for you: only
+  those two wallets can open it. Every message stays on the chain.
+- Your chat key is published once, with one transaction. It is made from one signature of a fixed text, which the
+  wallet signs for its own Chat page, app.oys.bio and the OysBio explorers only, word for word. The chat page may call
+  two functions of the chat contract (publish a key, send a message) and nothing else; each transaction is shown
+  first, with its fee.
+- A private message without coins goes through the OysBio relay, so it costs you nothing and the chain names neither
+  side. The relay takes messages from this wallet and the OysBio sites only.
+
+**Notifications**
+- Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
+  messages, and (every two minutes) private transfers. Chat and Private show a count, the home a short line, and the
+  wallet's icon a number. A message opens its conversation in the wallet.
+- Private messages and private transfers are found only while the wallet is unlocked, with the account's own keys;
+  public messages also while it is locked. The list lives in the browser's memory and is gone when the browser
+  closes; what is kept on disk names no address and holds no text.
+- Alerts of the computer are optional: Chrome asks for them when you turn them on, and they never show the text of a
+  message. Turn the whole watch off under Settings, Notifications.
 
 **Quantum vault (testnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
@@ -123,8 +144,8 @@ permissions scan and Swap are on OysBio Chain.
 | **Keys at rest** | Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived from your password with PBKDF2-SHA-256 (600,000 rounds) |
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
-| **Permissions** | `storage` and `alarms`, and host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (for private transfers also the proofs and the signed orders, which name nobody), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **Permissions** | `storage`, `alarms` and `sidePanel`; `notifications` only when you turn on alerts of the computer (Chrome asks you then). Host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (for private transfers also the proofs and the signed orders, which name nobody; for Chat the messages to and from your address, and private messages already locked, to the relay), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The private page of the wallet (src/private/) shows the same screen, with the same rules, as app.oys.bio/shielded. These files come
+// The private page and the chat of the wallet (src/private/) show the same screens, with the same rules, as app.oys.bio/shielded and
+// app.oys.bio/chat (0.10.0: inside the wallet's own window). These files come
 // from the app, byte for byte (apart from line ends): node sync-private.mjs copies them, node sync-private.mjs --check compares.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), FROM = path.join(HERE, '..', 'explorer', 'web', 'src'), TO = path.join(HERE, 'src', 'private', 'app');
 export const FILES = [
-  'pages/Shielded.vue',
+  'pages/Shielded.vue', 'pages/Chat.vue', 'components/ChatNote.vue', 'components/Icon.vue', 'lib/chat-client.js', 'lib/chat-crypto.js',
   'lib/shielded-client.js', 'lib/shielded-core.js', 'lib/shielded-worker.js', 'lib/private-tx-core.js', 'lib/private-switch.js', 'lib/format.js',
   'styles/app.css', 'styles/oysbio.css', 'styles/apphost.css', 'styles/dex.css', 'styles/programs.css', 'styles/night.css',
 ];

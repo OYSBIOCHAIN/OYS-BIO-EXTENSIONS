@@ -17,6 +17,8 @@ import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
 import { PRIVATE_NET, PRIVATE_ORIGIN, isVault, isMainnetVault, historyTextRequest, privateTyped, pagePrivateSend, checkRecipients } from './core/private-guard.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, recipientProblem, amountProblem, formatAmount } from './core/private-tx-core.js';
 import MARKET from './core/market-assets.json';
+import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
+import { makeWatch } from './watch.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -664,6 +666,16 @@ async function pvAccount({ network, owner }) {
   if (!owner || String(owner).toLowerCase() !== address.toLowerCase()) throw new Error('The wallet uses another account now. Nothing was signed.');
   return { n, account, address };
 }
+// the chat page: OysBio Chain or its Testnet (whichever the page is on), the selected account only
+async function ctAccount({ network, owner }) {
+  const l = await local();
+  const n = (network === 'mainnet' || network === 'testnet') && networkByKey(network, l.customNetworks, l.rpcOverrides);
+  if (!n || !CHAT[n.id]) throw new Error('OysBio Chat runs on OysBio Chain and its Testnet only.');
+  const { account, address } = await current();
+  if (!account) throw new Error('The wallet is locked.');
+  if (!owner || String(owner).toLowerCase() !== address.toLowerCase()) throw new Error('The wallet uses another account now. Nothing was signed.');
+  return { n, account, address };
+}
 function pvDeposit(n, value) {
   const v = /^\d{1,27}$/.test(String(value)) ? BigInt(value) : 0n;
   if (v < PRIVATE_LIMITS.minDeposit) throw new Error(`At least ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${n.symbol}. Nothing was sent.`);
@@ -1199,6 +1211,45 @@ const uiActions = {
     if (!PV_READ.has(method)) throw new Error('This page cannot ask the network that.');
     return { result: await reader(await pvNet(network)).request({ method, params }) };
   },
+  // ---- the chat inside the wallet (0.10.0): the fixed key text of the selected account, word for word, and two calls of the chat contract of
+  // the page's network (core/chat-guard.js). The page asks the user before ctSend, with the fee that ctQuote gave; that fee bounds it.
+  async ctText({ network, owner, data }) {
+    const { account, address } = await ctAccount({ network, owner });
+    let text = null;
+    try { text = isHex(data) ? hexToString(data) : null; } catch { text = null; }
+    if (text !== chatKeyText(address)) throw new Error('This is not the text that opens OysBio Chat for this account. Nothing was signed.');
+    return { signature: await account.signMessage({ message: { raw: data } }) };
+  },
+  async ctQuote(args) {
+    const { n, address } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    return { ...(await feeQuote(n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, address)), kind: c.kind, to: c.to, public: c.public, amount: formatEther(c.value) };
+  },
+  async ctSend(args) {
+    const { n, account } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
+    return { hash: await sendFrom(account, n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, args.maxFee) };
+  },
+  // ---- what came in (0.10.0, watch.js) ----
+  async inboxList() {
+    const [list, settings] = await Promise.all([watch.list(), watch.settings()]);
+    const desktop = await alertsAllowed();
+    return { list, settings: { ...settings, desktop: settings.desktop && desktop } };
+  },
+  async inboxRead({ network, view }) {
+    const n = network === 'testnet' ? NETWORKS.testnet : network === 'mainnet' ? NETWORKS.mainnet : null;
+    return { list: await watch.read({ chainId: n ? n.id : undefined, view: ['chat', 'private'].includes(view) ? view : 'all' }) };
+  },
+  async inboxClear() {
+    await watch.clear();
+    return { list: [] };
+  },
+  // watch: look for what comes in; desktop: alerts of the computer (the popup asks the browser for the permission first)
+  async alertsSet({ watch: on, desktop }) {
+    const may = await alertsAllowed();
+    const now = await watch.set({ watch: on !== false, desktop: !!desktop && may });
+    hookAlerts();
+    if (now.watch) watch.look().catch(() => {});
+    return { settings: now };
+  },
   async privateAddQuote(args) {
     const { n, address } = await privateContext(args, true);
     const value = await privateAddValue(args);
@@ -1330,7 +1381,10 @@ const uiActions = {
         } else if (p.kind === 'sign') {
           // asked again here, with the account that signs: the text of the private history is signed for the app only
           const h = historyTextRequest(p.payload.data, p.origin);
+          // the text of OysBio Chat likewise: app.oys.bio and the explorers only, and only for the account it names (0.10.0)
+          const ct = chatTextRequest(p.payload.data, p.origin);
           if (h && (h.refuse || (!h.claim && h.owner !== address.toLowerCase()))) out = E.internal(h.refuse || 'This text is for another account. Nothing was signed.');
+          else if (ct && (ct.refuse || ct.owner !== address.toLowerCase())) out = E.internal(ct.refuse || 'This text is for another account. Nothing was signed.');
           else {
             out = { result: await account.signMessage({ message: { raw: p.payload.data } }) };
             if (h && !h.claim) told = { secret: true };
@@ -1459,6 +1513,7 @@ const uiActions = {
       priv.clear();
       if (Object.keys(keep).length) await L.set(keep);
     });
+    await watch.show([]); // the list of what came in went with the session
     await broadcast('accountsChanged', null);
     return {};
   },
@@ -1612,6 +1667,11 @@ async function handleRpc(msg, sender) {
       if (h && h.refuse) return rpcError(4100, h.refuse);
       if (h && !h.claim && address && h.owner !== address.toLowerCase()) return E.unauthorized();
       if (h && h.claim && !isAddress(String(who || ''))) return E.params('personal_sign needs the account of this text.');
+      // the text that opens OysBio Chat (its signature reads the messages and writes in the account's name): app.oys.bio and the explorers
+      // only, word for word, for the account it names (0.10.0)
+      const ct = chatTextRequest(data, origin);
+      if (ct && ct.refuse) return rpcError(4100, ct.refuse);
+      if (ct && address && ct.owner !== address.toLowerCase()) return E.unauthorized();
       let text = null;
       let hidden = false;
       try {
@@ -1737,4 +1797,30 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   const s = await session();
   // waiting site requests do not keep the wallet open (any page can make one); approving them asks for the password
   if (idleTooLong(await local(), s)) await lock();
+  // what came in for the account (0.10.0): with the same alarm, so the worker wakes no more often than before
+  await watch.look().catch(() => {});
 });
+
+// whether the browser allows alerts of the computer (the optional permission)
+async function alertsAllowed() {
+  try { return !!(chrome.permissions && (await chrome.permissions.contains({ permissions: ['notifications'] }))); } catch { return false; }
+}
+// ---- notifications (0.10.0): the count on the wallet's icon, the list in the wallet, and, when the user turned them on and the browser
+// allowed it, alerts of the computer (an optional permission: nothing is asked at install or update) ----
+const watch = makeWatch({ L, S, current, local, sealWithKey, openWithKey, notify: (id, a) => { if (chrome.notifications) chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', title: a.title, message: a.message, priority: 0 }, () => void chrome.runtime.lastError); } });
+watch.list().then((list) => watch.show(list)).catch(() => {});
+// an alert opens the wallet on the screen it speaks of, where the browser allows it (Chrome 127 and later)
+let hooked = false;
+function hookAlerts() {
+  if (hooked || !chrome.notifications) return;
+  hooked = true;
+  chrome.notifications.onClicked.addListener(async (id) => {
+    const [chainId, kind] = id.split(':');
+    const net = Number(chainId) === NETWORKS.testnet.id ? 'testnet' : 'mainnet';
+    await S.set({ inside: { view: kind === 'chat' ? 'chat' : 'private', net, at: Date.now() } });
+    chrome.notifications.clear(id);
+    if (chrome.action.openPopup) chrome.action.openPopup().catch(() => {});
+  });
+}
+hookAlerts();
+if (chrome.permissions && chrome.permissions.onAdded) chrome.permissions.onAdded.addListener(hookAlerts);

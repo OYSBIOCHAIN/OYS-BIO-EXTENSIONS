@@ -152,6 +152,31 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 a.action { text-decoration: none; }
 .badge { position: absolute; top: -8px; right: 50%; transform: translateX(50%); background: var(--pop); color: var(--muted); border: 1px solid var(--line); font-size: 10px; font-weight: 550; padding: 0 6px; line-height: 15px; border-radius: 999px; }
 .actions.five { grid-template-columns: repeat(5, 1fr); }
+/* six on OysBio (0.10.0): Send, Receive, Swap, Bridge, Private, Chat */
+.actions.six { grid-template-columns: repeat(6, 1fr); gap: 0; }
+#app[data-screen="home"] .actions.six { padding: 14px 6px 12px; }
+.actions.six .action { font-size: 11.5px; gap: 6px; }
+.actions.six .action .fi { width: 44px; height: 44px; }
+.actions.six .action .fi svg.ic { width: 18px; height: 18px; }
+.adot { position: absolute; top: -3px; right: calc(50% - 27px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center; background: var(--lime); color: var(--lime-ink); font-size: 10.5px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--ground); }
+/* what came in (0.10.0) */
+.inbox-band { display: flex; align-items: center; gap: 10px; width: calc(100% - 32px); margin: 0 16px 10px; padding: 9px 12px; border-radius: 14px; border: 1px solid rgba(185, 240, 85, .28); background: rgba(185, 240, 85, .08); color: var(--ink); font: inherit; font-size: 13px; font-weight: 550; text-align: left; cursor: pointer; }
+.inbox-band .fi { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--lime); color: var(--lime-ink); }
+.inbox-band .fi svg.ic { width: 15px; height: 15px; }
+.inbox-band .grow { flex: 1; min-width: 0; }
+.inbox-band .small { color: var(--t2); font-weight: 500; }
+.inbox-band > svg.ic { width: 15px; height: 15px; color: var(--t2); }
+.inbox-band:hover { background: rgba(185, 240, 85, .13); }
+.inbox-band:focus-visible, .inbox-item:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.inbox-item { width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.inbox-item .grow { display: grid; gap: 2px; }
+.inbox-item, .inbox-band { font-feature-settings: 'calt' 0; } /* the font draws 0x as 0× between digits */
+.inbox-item b { font-size: 13.5px; font-weight: 550; overflow-wrap: anywhere; }
+.inbox-item .small { font-size: 11.5px; overflow-wrap: anywhere; }
+.inbox-item.new .fi { background: rgba(185, 240, 85, .14); color: var(--lime); border-color: rgba(185, 240, 85, .3); }
+.inbox-list { max-height: 330px; overflow-y: auto; }
+.small-facts { margin-top: 10px; }
+.small-facts li span { font-size: 11.5px; }
 .actions.three { grid-template-columns: repeat(3, 1fr); }
 
 /* the holdings: one sheet from edge to edge that the rings' light falls on */

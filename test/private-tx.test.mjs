@@ -58,9 +58,9 @@ test('the service is asked at the Testnet RPC the wallet already may read, with 
   assert.equal(PRIVATE_NET.attestors.length, 3);
   assert.equal(PRIVATE_NET.threshold, 2);
   const m = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'src', 'manifest.json'), 'utf8'));
-  assert.deepEqual(m.permissions, ['storage', 'alarms']);
+  assert.deepEqual(m.permissions, ['storage', 'alarms', 'sidePanel']); // the side panel (0.10.0) adds no host
   assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*']);
-  assert.equal(m.optional_permissions, undefined);
+  assert.deepEqual(m.optional_permissions, ['notifications']); // alerts of the computer, asked when the user turns them on (0.10.0)
 });
 
 test('vectors: the wallet makes the same key, hashes and signatures', async () => {

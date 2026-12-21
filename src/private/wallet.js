@@ -1,7 +1,9 @@
-// The wallet, for its own private page. The page of the app asks a wallet through its provider; here the same questions go to the background
-// of this extension. The background signs only what this page may ask for (background.js, "the private page"): the fixed key text of version 2,
-// the registration of the private address, the way back of what waits or comes from version 1, and a payment to the private vault.
+// The wallet, for its own pages (Private and Chat). The pages of the app ask a wallet through its provider; here the same questions go to the
+// background of this extension. The background signs only what these pages may ask for (background.js, "the pages inside the wallet"): the
+// fixed key text of version 2, the registration of the private address, the way back of what waits or comes from version 1, a payment to the
+// private vault, and for the chat (0.10.0) its fixed key text and the two calls of the chat contract of this network (publish a key, send).
 import { reactive } from 'vue';
+import { hexToString } from 'viem';
 import { NET } from './net.js';
 
 export const wallet = reactive({ account: null, name: '', unlocked: false, exists: true });
@@ -60,8 +62,9 @@ export async function connect() {
 export const ensureChain = async () => NET;
 
 const at = () => ({ network: NET.key, owner: wallet.account });
+const isChatText = (hex) => { try { return hexToString(hex).startsWith('OysBio Chat key\n'); } catch { return false; } };
 export async function rpcCall(method, params) {
-  if (method === 'personal_sign') return (await ui('pvText', { ...at(), owner: params[1], data: params[0] })).signature;
+  if (method === 'personal_sign') return (await ui(isChatText(params[0]) ? 'ctText' : 'pvText', { ...at(), owner: params[1], data: params[0] })).signature;
   return (await ui('pvRead', { network: NET.key, method, params })).result;
 }
 export async function signTypedData(json) {
@@ -75,7 +78,23 @@ export async function signTypedData(json) {
   if (!yes) throw new Error('You cancelled. Nothing was signed.');
   return (await ui('pvOrder', { ...at(), typed: json, sign: true })).signature;
 }
-export async function sendTransaction({ value }) {
+// a transaction to the chat contract of this network, or a payment to the private vault: nothing else
+export const sendTransaction = (tx) => (String(tx.to || '').toLowerCase() === NET.chat ? chatTransaction(tx) : vaultPayment(tx));
+async function chatTransaction({ data, value = 0n }) {
+  const owner = wallet.account, v = BigInt(value || 0), q = await ui('ctQuote', { ...at(), data, value: v.toString() });
+  const coins = v > 0n ? `${q.amount} ${NET.symbol}` : '';
+  if (!q.enough) throw new Error(`Not enough ${NET.symbol} for ${coins ? 'the amount and ' : ''}the network fee. Nothing was sent.`);
+  const key = q.kind === 'key';
+  const yes = await put({
+    kind: 'confirm', title: key ? 'Publish your chat key?' : q.public ? 'Send a public message?' : 'Send a private message?', action: key ? 'Publish' : coins ? `Send with ${coins}` : 'Send',
+    lines: [['From', owner], ...(key ? [] : [['To', q.to]]), ...(coins ? [['Sent with it', coins]] : []), ['Network', NET.name], ['Network fee', `at most ${q.maxFee} ${NET.symbol}`]],
+    note: key ? 'Others can then write to this account privately. The key is public; what it locks only your wallet opens.'
+      : q.public ? 'Anyone can read a public message on the chain, for good.' : 'The chain shows your address and theirs, never the text: only the two of you can open it.',
+  });
+  if (!yes) throw new Error('You cancelled. Nothing was sent.');
+  return (await ui('ctSend', { ...at(), data, value: v.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
+}
+async function vaultPayment({ value }) {
   const owner = wallet.account, q = await ui('pvAddQuote', { ...at(), value: value.toString() });
   if (!q.enough) throw new Error(`Not enough ${NET.symbol} for the amount and the network fee. Nothing was sent.`);
   const yes = await put({

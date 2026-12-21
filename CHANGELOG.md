@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0 — 2026-12-21
+
+Private and Chat inside the wallet, and notifications of what comes in.
+
+- **Chat** is new on the home of OysBio Chain, next to **Private**. Both open in the wallet's own window: no tab and no
+  website. Back returns to the home; Private and Chat switch at the top; a button moves the page into the browser's side
+  panel. A page left open less than ten minutes ago opens again when the wallet does.
+- Chat writes public messages (plain text on the chain) and private messages (locked for the receiver and the writer on
+  this computer). Private messages without coins go through the OysBio relay, which takes them from the store copy of
+  this wallet. The chat key is signed for the wallet's own page, app.oys.bio and the OysBio explorers only, word for
+  word, and the page may call two functions of the chat contract, each shown first with its fee.
+- **Notifications**: every minute the wallet looks for new public and private messages and, every two minutes, for
+  private transfers to the selected account. A count on Chat and Private, a line on the home, a number on the wallet's
+  icon, and a list under Settings, Notifications, where a message opens its conversation. Private ones are found only
+  while the wallet is unlocked. Nothing of it names an address or holds text on disk.
+- Alerts of the computer are optional: Chrome asks for the permission when you turn them on, never at install or
+  update, and an alert never shows the text of a message.
+- The pages of the explorer get a time limit, so a slow answer shows an error instead of waiting for ever.
+- New permission `sidePanel`; `notifications` is optional. Chrome 116 or newer.
+
 ## 0.9.2 — 2026-12-21
 
 An internal review of what a site may ask the wallet to sign.

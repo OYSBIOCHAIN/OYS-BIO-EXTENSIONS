@@ -36,7 +36,7 @@ test('the page speaks to OysBio only', () => {
   const m = JSON.parse(read(WALLET, 'src', 'manifest.json')), csp = m.content_security_policy.extension_pages;
   assert.match(csp, /script-src 'self' 'wasm-unsafe-eval';/); // WebAssembly, no eval and no other origin
   assert.doesNotMatch(csp, /'unsafe-eval'|'unsafe-inline'|script-src[^;]*https?:/);
-  assert.deepEqual(m.permissions, ['storage', 'alarms']); assert.equal(m.web_accessible_resources, undefined); assert.equal(m.externally_connectable, undefined);
+  assert.deepEqual(m.permissions, ['storage', 'alarms', 'sidePanel']); assert.equal(m.web_accessible_resources, undefined); assert.equal(m.externally_connectable, undefined);
 });
 
 test('the build: no code from elsewhere, nothing that a strict page would refuse', async () => {
@@ -53,15 +53,19 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
 test('a long list is not cut off by the lock of the wallet: work on the page and every proof count as use', () => {
   const prover = code(read(PAGE, 'prover.js')), w = code(read(PAGE, 'wallet.js')), bg = code(read(WALLET, 'src', 'background.js'));
   assert.match(prover, /open = setInterval\(stay, 21_000\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => clearInterval\(open\)\)/);
-  assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, stay/);
+  assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, \(\) => \{ stay\(\); remember\(\); \}/);
   assert.match(w, /if \(!wallet\.unlocked \|\| Date\.now\(\) - asked < 20_000\) return;/); // nothing is asked of a locked wallet
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(touch\)/); // and a wallet whose time is over locks before it counts the use
 });
 
 test('the page keeps no key and asks the background by name only; the background signs four things for it', () => {
-  for (const f of ['page.js', 'Page.vue', 'net.js', 'store.js', 'parts.js', 'wallet.js', 'prover.js']) assert.doesNotMatch(code(read(PAGE, f)), /localStorage|sessionStorage|indexedDB|chrome\.storage\.(local|session|sync|managed)|innerHTML|v-html|eval\(|new Function/, f);
+  // Page.vue keeps one thing in the browser's memory (0.10.0): which screen and network the wallet's window showed, so that it opens there again
+  const allowed = (f, s) => (f === 'Page.vue' ? s.replace("chrome.storage.session.set({ inside: { view: VIEW, net: NET.key, at: Date.now() } })", '').replace("chrome.storage.session.remove('inside')", '') : s);
+  for (const f of ['page.js', 'Page.vue', 'net.js', 'store.js', 'parts.js', 'wallet.js', 'prover.js', 'api.js']) assert.doesNotMatch(allowed(f, code(read(PAGE, f))), /localStorage|sessionStorage|indexedDB|chrome\.storage\.(local|session|sync|managed)|innerHTML|v-html|eval\(|new Function/, f);
   const bg = code(read(WALLET, 'src', 'background.js'));
   for (const a of ['pvText', 'pvOrder', 'pvAddQuote', 'pvAdd']) assert.match(bg, new RegExp(`async ${a}\\([^)]*\\) \\{\\s+const \\{[^}]*\\} = await pvAccount\\(`), `${a} checks network and account first`);
+  // and the chat (0.10.0): its key text and two calls of the chat contract, likewise after network and account
+  for (const a of ['ctText', 'ctQuote', 'ctSend']) assert.match(bg, new RegExp(`async ${a}\\([^)]*\\) \\{\\s+const \\{[^}]*\\} = await ctAccount\\(`), `${a} checks network and account first`);
   const reads = /const PV_READ = new Set\(\[([^\]]*)\]\)/.exec(bg)[1];
   assert.deepEqual(reads.match(/eth_\w+/g).sort(), ['eth_blockNumber', 'eth_call', 'eth_getBalance', 'eth_getCode', 'eth_getTransactionReceipt']); // reads, nothing that sends
   assert.equal(FILES.length, new Set(FILES).size);

@@ -1,4 +1,5 @@
-// Builds the private page (src/private/) with esbuild: the Vue files are compiled here, nothing is compiled in the browser.
+// Builds the pages inside the wallet (src/private/: Private and Chat, 0.10.0) with esbuild: the Vue files are compiled here, nothing is
+// compiled in the browser.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,14 +8,21 @@ import { build } from 'esbuild';
 import { parse, compileScript, compileStyle } from 'vue/compiler-sfc';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), PAGE = path.join(HERE, 'src', 'private');
-// what the page of the app takes from around it: here from the extension
-const OWN = { '../lib/wallet.js': 'wallet.js', '../lib/store.js': 'store.js', '../lib/net.js': 'net.js', '../lib/private-v2.js': 'parts.js', '../lib/shielded-prover.js': 'prover.js', '../components/Ui.js': 'parts.js', '../components/ChatNote.vue': 'chat-note.js', 'vue-router': 'parts.js' };
+// what the files of the app take from around them, named by the file they ask for: here from the extension
+const APP = path.join(PAGE, 'app');
+const OWN = { 'lib/wallet.js': 'wallet.js', 'lib/store.js': 'store.js', 'lib/net.js': 'net.js', 'lib/api.js': 'api.js', 'lib/private-v2.js': 'parts.js', 'lib/shielded-prover.js': 'prover.js', 'components/Ui.js': 'parts.js' };
+const inApp = (file) => file.startsWith(APP + path.sep);
 const FLAGS = { __VUE_OPTIONS_API__: 'false', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' };
 
 const vue = {
   name: 'vue',
   setup(b) {
-    b.onResolve({ filter: /.*/ }, (a) => (a.path in OWN && a.importer.includes(`${path.sep}app${path.sep}pages${path.sep}`) ? { path: path.join(PAGE, OWN[a.path]) } : undefined));
+    b.onResolve({ filter: /^vue-router$/ }, (a) => (inApp(a.importer) ? { path: path.join(PAGE, 'parts.js') } : undefined));
+    b.onResolve({ filter: /^\.\.?\/[^?]*$/ }, (a) => {
+      if (!inApp(a.importer)) return undefined;
+      const want = path.relative(APP, path.resolve(a.resolveDir, a.path)).replace(/\\/g, '/');
+      return want in OWN ? { path: path.join(PAGE, OWN[want]) } : undefined;
+    });
     b.onResolve({ filter: /\.vue\?style=\d+$/ }, (a) => ({ path: path.resolve(a.resolveDir, a.path), namespace: 'vue-style' }));
     b.onResolve({ filter: /^fonts\// }, (a) => ({ path: a.path, external: true })); // beside the page in the extension
     const read = (file) => { const { descriptor, errors } = parse(fs.readFileSync(file, 'utf8'), { filename: file }); if (errors.length) throw errors[0]; return descriptor; };
@@ -38,7 +46,9 @@ export async function buildPrivate(out, common) {
   const shared = { ...common, define: { ...common.define, ...FLAGS, 'process.env.NODE_ENV': '"production"' }, platform: 'browser' };
   await build({ ...shared, entryPoints: { private: path.join(PAGE, 'page.js') }, outdir: out, format: 'esm', plugins: [vue], loader: { '.svg': 'dataurl' } });
   await build({ ...shared, entryPoints: { 'private-worker': path.join(PAGE, 'app', 'lib', 'shielded-worker.js') }, outdir: out, format: 'iife' });
-  fs.copyFileSync(path.join(PAGE, 'private.html'), path.join(out, 'private.html'));
+  // app.html: the page in the wallet's window (?in=popup), in the side panel (?in=panel) or, for links of 0.9, in a tab; private.html is the
+  // name 0.9 opened
+  for (const name of ['app.html', 'private.html']) fs.copyFileSync(path.join(PAGE, 'app.html'), path.join(out, name));
   // the two circuit programs travel in the extension, each with the SHA-256 that its name and circuits.json give
   fs.mkdirSync(path.join(out, 'circuits'), { recursive: true });
   for (const c of Object.values(JSON.parse(fs.readFileSync(path.join(PAGE, 'circuits.json'), 'utf8')).circuits)) {

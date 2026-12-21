@@ -202,7 +202,11 @@ test('manifest: least privilege', () => {
   const m = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'src', 'manifest.json'), 'utf8'));
   assert.equal(m.manifest_version, 3);
   assert.ok(m.description.length <= 132, 'Chrome refuses a description above 132 characters');
-  assert.deepEqual([...m.permissions].sort(), ['alarms', 'storage']);
+  // sidePanel (0.10.0): Private and Chat can go on beside the page; it shows no warning. Alerts of the computer only when the user turns them
+  // on (an optional permission: nothing more is asked at install or at the update)
+  assert.deepEqual([...m.permissions].sort(), ['alarms', 'sidePanel', 'storage']);
+  assert.deepEqual(m.optional_permissions, ['notifications']);
+  assert.equal(m.side_panel.default_path, 'app.html?in=panel');
   assert.ok(m.host_permissions.every((h) => /^https:\/\/[a-z-]+\.oys\.bio\/\*$/.test(h)));
   assert.ok(!('web_accessible_resources' in m));
   // WebAssembly for the proofs of the private page (0.9.0); no eval, no inline code, nothing from another origin

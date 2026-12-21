@@ -1,30 +1,89 @@
 <script setup>
-// The private page of OysBio Wallet: the screen of app.oys.bio/shielded inside the extension, without a website in between.
-import { onMounted, ref } from 'vue';
+// The pages inside OysBio Wallet: the screens of app.oys.bio/shielded and app.oys.bio/chat in the extension itself, without a website in
+// between. Since 0.10.0 they open in the wallet's own window (?in=popup), with Back to the wallet, Private | Chat and the network at the top;
+// a long piece of work can go on in Chrome's side panel (?in=panel), which stays open while other tabs are used. Without ?in, a tab (0.9).
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import Shielded from './app/pages/Shielded.vue';
-import { NET } from './net.js';
+import Chat from './app/pages/Chat.vue';
+import { NET, VIEW, MODE, pageHref } from './net.js';
 import { store } from './store.js';
-import { wallet, question, answer, unlock, readState, follow, stay } from './wallet.js';
+import { mayLeave } from './parts.js';
+import { wallet, question, answer, unlock, readState, follow, stay, ui } from './wallet.js';
 
-const password = ref(''), ready = ref(false);
+const password = ref(''), ready = ref(false), sideNote = ref('');
 const other = NET.key === 'mainnet' ? { net: 'testnet', name: 'Testnet' } : { net: 'mainnet', name: 'OysBio Chain' };
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
+const inWallet = MODE !== 'tab';
+const canSide = MODE === 'popup' && !!(globalThis.chrome && chrome.sidePanel && chrome.sidePanel.open);
 async function open() { const p = password.value; password.value = ''; await unlock(p); }
-onMounted(async () => { for (const e of ['pointerdown', 'keydown']) addEventListener(e, stay, { passive: true }); follow(); await readState().catch(() => {}); ready.value = true; });
+// where the wallet opens next time: this screen, for a while after it was last used (popup.js)
+const remember = () => { if (MODE === 'popup') chrome.storage.session.set({ inside: { view: VIEW, net: NET.key, at: Date.now() } }).catch(() => {}); };
+function go(href) { if (mayLeave()) location.assign(href); }
+async function home() {
+  if (!mayLeave()) return;
+  await chrome.storage.session.remove('inside').catch(() => {});
+  location.assign('popup.html');
+}
+// the side panel opens on a click only, so the window it belongs to is known before
+let windowId = null;
+function toSide() {
+  sideNote.value = '';
+  if (windowId === null) { sideNote.value = 'This browser did not tell which window to open the side panel in.'; return; }
+  chrome.sidePanel.open({ windowId }).then(() => window.close(), () => { sideNote.value = 'This browser could not open the side panel. Keep this window open instead.'; });
+}
+// what came in for this screen is read when it is open
+let reading = null;
+const seen = () => { if (!document.hidden) ui('inboxRead', { network: NET.key, view: VIEW }).catch(() => {}); };
+onMounted(async () => {
+  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { stay(); remember(); }, { passive: true });
+  follow();
+  remember();
+  if (canSide) {
+    chrome.windows.getCurrent().then((w) => { windowId = w.id; }).catch(() => {});
+    chrome.sidePanel.setOptions({ path: pageHref({ mode: 'panel' }), enabled: true }).catch(() => {});
+  }
+  await readState().catch(() => {});
+  ready.value = true;
+  seen();
+  reading = setInterval(seen, 30_000);
+});
+onBeforeUnmount(() => clearInterval(reading));
 </script>
 
 <template>
-  <div class="sky" aria-hidden="true"><div class="sky-dots" /></div>
-  <header class="pw-top">
-    <span class="pw-brand"><img src="icons/icon-48.png" alt="" width="30" height="30"><b>OysBio Wallet</b></span>
-    <span class="pw-right">
-      <span class="pw-net" data-test="pw-net">{{ NET.name }}</span>
-      <a class="pw-switch" :href="`private.html?net=${other.net}`" data-test="pw-switch">Switch to {{ other.name }}</a>
-      <span class="pw-acct" data-test="pw-account">{{ wallet.account ? `${wallet.name} · ${short(wallet.account)}` : wallet.exists ? 'Locked' : 'No wallet yet' }}</span>
-    </span>
-  </header>
-  <main><Shielded v-if="ready" /></main>
-  <p class="pw-foot">To use another account, choose it in the window of OysBio Wallet. The balance of the account before it closes by itself.</p>
+  <template v-if="inWallet">
+    <header class="iw-top" data-test="iw-top">
+      <button v-if="MODE === 'popup'" class="iw-ic" type="button" aria-label="Back to the wallet" title="Back to the wallet" data-test="iw-back" @click="home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+      </button>
+      <img v-else class="iw-logo" src="icons/icon-48.png" alt="OysBio Wallet" width="26" height="26">
+      <nav class="iw-tabs" aria-label="Screens">
+        <a :href="pageHref({ view: 'private' })" :aria-current="VIEW === 'private' ? 'page' : null" data-test="iw-private" @click.prevent="VIEW !== 'private' && go(pageHref({ view: 'private' }))">Private</a>
+        <a :href="pageHref({ view: 'chat' })" :aria-current="VIEW === 'chat' ? 'page' : null" data-test="iw-chat" @click.prevent="VIEW !== 'chat' && go(pageHref({ view: 'chat' }))">Chat</a>
+      </nav>
+      <a class="iw-net" :href="pageHref({ net: other.net })" :title="`Switch to ${other.name}`" data-test="iw-net" @click.prevent="go(pageHref({ net: other.net }))"><i :class="NET.key" />{{ NET.short }}</a>
+      <button v-if="canSide" class="iw-ic" type="button" aria-label="Keep open at the side" title="Keep open at the side: it goes on while you use other tabs" data-test="iw-side" @click="toSide">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM14 5v14M16.5 9h1.5M16.5 12h1.5" /></svg>
+      </button>
+    </header>
+    <p v-if="sideNote" class="iw-note" role="status">{{ sideNote }}</p>
+    <p class="iw-who" data-test="pw-account">{{ wallet.account ? `${wallet.name} · ${short(wallet.account)}` : wallet.exists ? 'The wallet is locked' : 'No wallet yet' }}</p>
+    <main class="iw-main" data-test="iw-main"><template v-if="ready"><Chat v-if="VIEW === 'chat'" /><Shielded v-else /></template></main>
+  </template>
+  <template v-else>
+    <div class="sky" aria-hidden="true"><div class="sky-dots" /></div>
+    <header class="pw-top">
+      <span class="pw-brand"><img src="icons/icon-48.png" alt="" width="30" height="30"><b>OysBio Wallet</b></span>
+      <span class="pw-right">
+        <span class="pw-net" data-test="pw-net">{{ NET.name }}</span>
+        <a class="pw-switch" :href="pageHref({ net: other.net })" data-test="pw-switch">Switch to {{ other.name }}</a>
+        <a class="pw-switch" :href="pageHref({ view: VIEW === 'chat' ? 'private' : 'chat' })" data-test="pw-view">{{ VIEW === 'chat' ? 'Private transfers' : 'Chat' }}</a>
+        <span class="pw-acct" data-test="pw-account">{{ wallet.account ? `${wallet.name} · ${short(wallet.account)}` : wallet.exists ? 'Locked' : 'No wallet yet' }}</span>
+      </span>
+    </header>
+    <main><template v-if="ready"><Chat v-if="VIEW === 'chat'" /><Shielded v-else /></template></main>
+    <p class="pw-foot">To use another account, choose it in the window of OysBio Wallet. The page of the account before it closes by itself.</p>
+  </template>
   <div v-if="question.open" class="pw-veil" @keydown.esc="answer(null)">
     <form v-if="question.open.kind === 'unlock'" class="card pw-ask" role="dialog" aria-modal="true" aria-label="Unlock OysBio Wallet" data-test="pw-unlock" @submit.prevent="open">
       <h2>Unlock OysBio Wallet</h2>
@@ -63,4 +122,34 @@ onMounted(async () => { for (const e of ['pointerdown', 'keydown']) addEventList
 .pw-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
 .pw-acts .btn { justify-content: center; min-height: 46px; }
 .pw-note { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: 999px; background: #e9f3ee; color: #062320; font: 500 13px var(--sans); }
+
+/* ---- inside the wallet: its window (380 by 580, as popup.css) or the side panel ---- */
+html.in-popup, html.in-popup body { width: 380px; height: 580px; overflow: hidden; }
+html.in-panel, html.in-panel body { height: 100vh; overflow: hidden; }
+html.inwallet body { margin: 0; display: flex; flex-direction: column; background: radial-gradient(120% 70% at 50% -10%, #0e3a35 0%, #072421 55%, #041815 100%); }
+html.inwallet #app { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.iw-top { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--hair); }
+.iw-ic { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--hair-2); background: rgba(232, 246, 236, .04); color: var(--t1); cursor: pointer; }
+.iw-ic:hover { background: rgba(232, 246, 236, .09); }
+.iw-ic:focus-visible, .iw-tabs a:focus-visible, .iw-net:focus-visible { outline: 2px solid #b6f36a; outline-offset: 2px; }
+.iw-ic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.iw-logo { flex: none; border-radius: 8px; }
+.iw-tabs { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, .28); border: 1px solid var(--hair); }
+.iw-tabs a { display: grid; place-items: center; height: 30px; border-radius: 9px; font: 500 13px var(--sans); color: var(--t2); text-decoration: none; }
+.iw-tabs a[aria-current='page'] { background: #e9f3ee; color: #062320; }
+.iw-net { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--hair-2); font: 500 12px var(--sans); color: var(--t1); text-decoration: none; }
+.iw-net i { width: 7px; height: 7px; border-radius: 50%; background: #b6f36a; }
+.iw-net i.testnet { background: #f2c66d; }
+.iw-who { flex: none; margin: 0; padding: 6px 14px 0; font: 500 11.5px var(--mono); color: var(--t3); }
+.iw-note { flex: none; margin: 6px 12px 0; font: 400 12px/1.5 var(--sans); color: #f2c66d; }
+.iw-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(214, 236, 226, .2) transparent; padding-bottom: 18px; }
+html.inwallet .sky, html.inwallet .page-head { display: none; }
+html.inwallet .wrap { padding-left: 12px; padding-right: 12px; }
+html.inwallet .pw-ask { padding: 20px; gap: 12px; }
+html.inwallet .pw-ask h2 { font-size: 20px; }
+html.inwallet .pw-veil { padding: 12px; }
+html.in-popup .notice { font-size: 12.5px; line-height: 1.5; padding: 10px 13px; }
+html.in-popup .sh-acts h2 { font-size: 22px; }
+html.in-popup .sh-acts dd { font-size: 13px; }
+html.inwallet .pw-note { bottom: 16px; }
 </style>
