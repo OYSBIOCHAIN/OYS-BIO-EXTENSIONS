@@ -736,9 +736,18 @@ const uiActions = {
         const fresh = await createBox(String(password || ''), data);
         const check = await openBox(String(password || ''), fresh.box); // the new box must open before it replaces the old one
         if (JSON.stringify(check.data) === JSON.stringify(data)) {
-          await L.set({ box: fresh.box, ...(marksOpen ? { inboxSealed: await sealWithKey(fresh.keyRaw, marksOpen) } : {}) });
-          keyRaw = fresh.keyRaw;
-          await S.set({ keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
+          // everything is sealed first; the box and the session key change together, and a failed session write puts the old box back
+          // (a new box with the old session key would seal the vault under a key the password no longer gives)
+          const sealedMarks = marksOpen ? await sealWithKey(fresh.keyRaw, marksOpen) : null;
+          const sealedNotes = Object.keys(notes).length ? await sealWithKey(fresh.keyRaw, notes) : null;
+          await L.set({ box: fresh.box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}) });
+          try {
+            await S.set({ keyRaw: fresh.keyRaw, ...(sealedNotes ? { [PRIVATE_STORE]: sealedNotes } : {}) });
+            keyRaw = fresh.keyRaw;
+          } catch (e) {
+            await L.set({ box: l.box, ...(marks ? { inboxSealed: marks } : {}) });
+            throw e;
+          }
         }
       } catch { /* the old box stays */ }
     }
@@ -812,7 +821,7 @@ const uiActions = {
   async renameWallet({ id, name } = {}) {
     const s = await session();
     if (!s.vault) throw new Error('Unlock the wallet first.');
-    const out = renameWallet(s.vault, Number(id) || 0, name);
+    const out = renameWallet(s.vault, Number.isInteger(Number(id)) && Number(id) >= 0 && id !== '' && id !== null ? Number(id) : -1, name);
     await saveVault(s.vault);
     return { name: out };
   },

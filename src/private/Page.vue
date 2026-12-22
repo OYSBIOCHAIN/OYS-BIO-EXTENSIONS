@@ -21,11 +21,12 @@ const inWallet = MODE !== 'tab';
 const canSide = MODE === 'popup' && !!(globalThis.chrome && chrome.sidePanel && chrome.sidePanel.open);
 async function open() { const p = password.value; password.value = ''; await unlock(p); }
 // where the wallet opens next time: this screen, for a while after it was last used (popup.js)
-const remember = () => { if (MODE === 'popup') chrome.storage.session.set({ inside: { view: VIEW, net: NET.key, at: Date.now() } }).catch(() => {}); };
+const MARK = MODE === 'panel' ? 'insidePanel' : 'inside'; // the popup and the side panel each remember their own page
+const remember = () => { if (MODE === 'popup' || MODE === 'panel') chrome.storage.session.set({ [MARK]: { view: VIEW, net: NET.key, at: Date.now() } }).catch(() => {}); };
 function go(href) { if (mayLeave()) location.assign(href); }
 async function home() {
   if (!mayLeave()) return;
-  await chrome.storage.session.remove('inside').catch(() => {});
+  await chrome.storage.session.remove(MARK).catch(() => {});
   location.assign(MODE === 'panel' ? 'popup.html?in=panel' : 'popup.html');
 }
 // the side panel opens on a click only, so the window it belongs to is known before

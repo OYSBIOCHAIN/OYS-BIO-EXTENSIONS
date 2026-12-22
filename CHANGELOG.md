@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.5 — 2026-12-22
+
+Fixes from an internal review of 0.10.4.
+
+- Unlock: the vault upgrade to more password rounds changes the vault and the session key together; a failed step puts the old vault back.
+- Names: the remaining invisible and formatting characters are removed.
+- The popup and the side panel each remember their own last page.
+- Rename refuses a malformed wallet number.
+- Chat relay proof of work yields to the page and is limited to 20 bits.
+
 ## 0.10.4 — 2026-12-22
 
 New: names and the side panel. Fixes from an internal review (register 12.4).

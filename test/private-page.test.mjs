@@ -63,7 +63,7 @@ test('a long list is not cut off by the lock of the wallet: work on the page and
 
 test('the page keeps no key and asks the background by name only; the background signs four things for it', () => {
   // Page.vue keeps one thing in the browser's memory (0.10.0): which screen and network the wallet's window showed, so that it opens there again
-  const allowed = (f, s) => (f === 'Page.vue' ? s.replace("chrome.storage.session.set({ inside: { view: VIEW, net: NET.key, at: Date.now() } })", '').replace("chrome.storage.session.remove('inside')", '') : s);
+  const allowed = (f, s) => (f === 'Page.vue' ? s.replace("chrome.storage.session.set({ [MARK]: { view: VIEW, net: NET.key, at: Date.now() } })", '').replace("chrome.storage.session.remove(MARK)", '') : s);
   for (const f of ['page.js', 'Page.vue', 'net.js', 'store.js', 'parts.js', 'wallet.js', 'prover.js', 'api.js']) assert.doesNotMatch(allowed(f, code(read(PAGE, f))), /localStorage|sessionStorage|indexedDB|chrome\.storage\.(local|session|sync|managed)|innerHTML|v-html|eval\(|new Function/, f);
   const bg = code(read(WALLET, 'src', 'background.js'));
   for (const a of ['pvText', 'pvOrder', 'pvAddQuote', 'pvAdd']) assert.match(bg, new RegExp(`async ${a}\\([^)]*\\) \\{\\s+const \\{[^}]*\\} = await pvAccount\\(`), `${a} checks network and account first`);

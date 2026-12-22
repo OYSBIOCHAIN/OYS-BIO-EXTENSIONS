@@ -46,7 +46,8 @@ jobs:
       - name: The tagged commit is on main
         run: |
           # only a commit that went through main may reach the store (OYS-825)
-          git fetch --no-tags origin main:refs/remotes/origin/main
+          # fetch-depth 0 already brought origin/main; a second fetch has no credentials here
+          git rev-parse --verify -q refs/remotes/origin/main >/dev/null || { echo "::error::origin/main is missing in the checkout."; exit 1; }
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
             echo "::error::The commit of $GITHUB_REF_NAME is not on main. Merge it to main first, then tag."; exit 1
           fi

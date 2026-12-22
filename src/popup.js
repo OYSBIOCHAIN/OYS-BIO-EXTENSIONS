@@ -384,7 +384,7 @@ function copied(b) {
 // within ten minutes, the wallet opens on that page (the end of this file).
 function inside(view, net, to = '') {
   const v = view === 'chat' ? 'chat' : 'private', n = net === 'testnet' ? 'testnet' : 'mainnet', who = v === 'chat' && /^0x[0-9a-f]{40}$/.test(to) ? `&to=${to}` : '';
-  chrome.storage.session.set({ inside: { view: v, net: n, at: Date.now() } }).catch(() => {});
+  chrome.storage.session.set({ [inPanel ? 'insidePanel' : 'inside']: { view: v, net: n, at: Date.now() } }).catch(() => {}); // one marker per mode
   location.assign(`app.html?view=${v}&net=${n}&in=${inPanel ? 'panel' : 'popup'}${who}`); // a message opens its conversation
 }
 // what came in for the account (watch.js in the background): the list, and whether the wallet looks at all
@@ -2456,7 +2456,7 @@ if (film) {
 
 // Closed on Private or Chat and opened again within ten minutes: the wallet opens there again (0.10.0). Back on that page forgets it.
 // Not while a site waits for an answer, and not while the wallet is locked: those screens come first.
-const opened = inTab || approveMode ? {} : await chrome.storage.session.get('inside').catch(() => ({}));
+const opened = inTab || approveMode ? {} : await chrome.storage.session.get(inPanel ? 'insidePanel' : 'inside').then((o) => ({ inside: o[inPanel ? 'insidePanel' : 'inside'] })).catch(() => ({}));
 const first = opened.inside && Date.now() - opened.inside.at < 10 * 60_000 ? await call('state').catch(() => null) : null;
 if (first && first.unlocked && !first.pending.length) inside(opened.inside.view, opened.inside.net);
 else render().catch(fail);

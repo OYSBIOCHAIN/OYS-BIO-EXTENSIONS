@@ -1,14 +1,15 @@
 {
   "name": "oysbio-wallet",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "private": true,
   "description": "OysBio Wallet: browser extension wallet for OysBio Chain and other EVM networks",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS.git"
+    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-Chain.git",
+    "directory": "wallet"
   },
-  "homepage": "https://wallet.oys.bio",
+  "homepage": "https://oys.bio",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -17,6 +18,8 @@
     "build": "node build.mjs",
     "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs test/private.test.mjs test/bridge.test.mjs test/quantum.test.mjs test/sites.test.mjs test/requests.test.mjs test/private-tx.test.mjs test/private-page.test.mjs test/inside.test.mjs",
     "build:store": "node build.mjs --store",
+    "e2e": "node build.mjs && node test/e2e-local.mjs && node test/e2e-private.mjs",
+    "test:live": "node test/e2e.mjs",
     "release": "node build.mjs --store && node pack.mjs store && node build.mjs && node pack.mjs site"
   },
   "dependencies": {
@@ -33,9 +36,6 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
-  },
-  "bugs": {
-    "url": "https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS/issues"
   },
   "overrides": {
     "underscore": "1.13.8",

@@ -8,20 +8,24 @@ import { sha256 } from '@noble/hashes/sha2';
 import { utf8ToBytes } from '@noble/hashes/utils';
 
 // Small proof of work for the relay (OYS-791): a nonce so that sha256(hex + ":" + nonce) starts with `bits` zero bits.
-export function relayWork(hex, bits) {
-  const lower = hex.toLowerCase();
+// The prefix is hashed once (a sha256 state that is copied per nonce), the page gets a turn every few thousand tries, and the
+// number of bits a server asks for is held to 20 (a server asking for more must not freeze the tab).
+export async function relayWork(hex, bits) {
+  const want = Math.max(0, Math.min(20, bits | 0));
+  const base = sha256.create().update(utf8ToBytes(hex.toLowerCase() + ':'));
   for (let i = 0; ; i++) {
     const nonce = i.toString(36);
-    const d = sha256(utf8ToBytes(lower + ':' + nonce));
+    const d = base.clone().update(utf8ToBytes(nonce)).digest();
     let n = 0;
     for (const b of d) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; }
-    if (n >= bits) return nonce;
+    if (n >= want) return nonce;
+    if (i % 4096 === 4095) await new Promise((r) => setTimeout(r, 0));
   }
 }
 let powBits = null;
 async function relayBody(hex) {
   if (powBits == null) powBits = await api('/chat').then((c) => (c && c.relay && Number.isInteger(c.relay.powBits) ? c.relay.powBits : 0)).catch(() => 0);
-  return powBits > 0 ? { data: hex, pow: relayWork(hex, powBits) } : { data: hex };
+  return powBits > 0 ? { data: hex, pow: await relayWork(hex, powBits) } : { data: hex };
 }
 
 const ABI = parseAbi(['function setKey(bytes key)', 'function send(address to, bytes data) payable']);
