@@ -11,4 +11,9 @@ async function call(path, init = {}) {
   return j;
 }
 export const api = (path) => call(path);
-export const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+// Group messages (0.10.8): the explorer takes /chat/relay from the wallet's origin; where it does not take /chat/relay-many from it (403),
+// the app's own fallback for a server without that route (404) sends them one by one through /chat/relay.
+export const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }).catch((e) => {
+  if (path === '/chat/relay-many' && e.status === 403) throw Object.assign(new Error(e.message), { status: 404 });
+  throw e;
+});

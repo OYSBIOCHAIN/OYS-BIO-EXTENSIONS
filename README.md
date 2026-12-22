@@ -165,14 +165,16 @@ Node.js 22.13 or later.
 npm ci
 npm test              # unit tests: vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge, private transactions
 npm run build         # the extension in dist/ (load it with "Load unpacked" to develop)
-npm run build:store   # the Chrome Web Store build
+npm run build:store   # the store build
+node pack.mjs stores  # release/: the Chrome Web Store package, the Firefox package and its source package
 ```
 
 | Path | Content |
 | :-- | :-- |
 | [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons, font and the film of the rings |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
-| [`.github/`](.github) | CI, and the Chrome Web Store release: a pushed tag `v<version>` runs the tests, builds the store package and submits it for review |
+| [`.github/`](.github) | CI, and the store releases: a pushed tag `v<version>` runs the tests, builds the packages and submits them for review to the Chrome Web Store and to Firefox Add-ons |
+| [`tools/`](tools), [`scripts/`](scripts), [`store/`](store) | The Firefox manifest and the packages, the Firefox Add-ons upload, the store texts and pictures, and `tools/vault-lookup.mjs`, a read-only check of a quantum vault against any RPC (see [`docs/quantum-vault.md`](docs/quantum-vault.md)) |
 | [`release-notes/`](release-notes) | The text of the GitHub release of each version; a change here on `main` makes the missing releases and updates the others |
 
 Changes per version are in [CHANGELOG.md](CHANGELOG.md).

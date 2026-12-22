@@ -1,11 +1,13 @@
-import { createPublicClient, createWalletClient, http, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi } from 'viem';
-import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, EXECUTE_SELECTOR, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, signedBy } from './core/quantum.js';
+import { createPublicClient, http, keccak256, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi, toHex } from 'viem';
+import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, derivationsFor, dryRun, dryRunVerdict, callDataCheck, tokenSaidNo, findPublished } from './core/quantum.js';
 import { feeMoved, priceMoved } from './core/fee-cap.js';
 import { createBox, openBox, resealBox, sealWithKey, openWithKey, needsUpgrade } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, renameAccount, renameWallet, cleanName } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
 import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, checkCustomNetwork, checkRpcUrl, MAX_CUSTOM } from './core/networks.js';
 import { allViewNetworks } from './core/all-networks.js';
+import { combinedOys, planSend, maxSend } from './core/combined.js';
+import { swapRecipient } from './core/own-vault.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
@@ -193,9 +195,13 @@ class FeeMoved extends Error {}
 const perGas = (fees) => fees.maxFeePerGas || fees.gasPrice || 0n;
 const priceAt = async (n) => perGas(await feesOf(n)).toString();
 const shownWei = (wei) => (/^\d{1,40}$/.test(String(wei ?? '')) ? formatEther(BigInt(wei)) : undefined);
+// Every field of the transaction is filled here and it is signed in this browser: the RPC gets only the signed bytes
+// (eth_sendRawTransaction). Until 0.10.8 viem's sendTransaction first asked the RPC to fill it (eth_fillTransaction): the
+// RPC saw the calldata before the broadcast (for a quantum vault, the real one-time signature), and its answer replaced
+// the gas, the fees, the nonce and the chain id after the fee cap check (review of 0.10.8, QR1/QR2).
 async function sendFrom(account, n, txIn, shown, at) {
   const { approval, ...tx } = txIn;
-  const w = createWalletClient({ account, chain: chainOf(n), transport: http(n.rpc) });
+  const c = reader(n);
   const [gas, fees] = await Promise.all([gasFor(n, account.address, tx), feesOf(n)]);
   if (/^\d{1,30}(\.\d{1,18})?$/.test(String(shown ?? ''))) {
     const most = gas * perGas(fees);
@@ -203,7 +209,14 @@ async function sendFrom(account, n, txIn, shown, at) {
   } else if (/^\d{1,40}$/.test(String(at ?? '')) && BigInt(at) > 0n && priceMoved(perGas(fees), at)) {
     throw new FeeMoved(`The price of gas went up while you were looking: now at most ${formatEther(gas * perGas(fees))} ${n.symbol} for this transaction. Nothing was sent. Look at it again.`);
   }
-  const hash = await w.sendTransaction({ ...tx, gas, ...fees });
+  const nonce = await c.getTransactionCount({ address: account.address, blockTag: 'pending' });
+  const signed = await account.signTransaction({
+    to: tx.to, data: tx.data, value: tx.value, gas, nonce, chainId: n.id,
+    ...(fees.maxFeePerGas ? { type: 'eip1559', maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas } : { type: 'legacy', gasPrice: fees.gasPrice }),
+  });
+  // the hash is worked out here: an RPC cannot make the wallet record another transaction
+  const hash = keccak256(signed);
+  await c.sendRawTransaction({ serializedTransaction: signed });
   await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') });
   return hash;
 }
@@ -244,6 +257,9 @@ async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
   if (lost) throw new Error(lost);
   // the page adds coins only for an address that has a private address; sent from here they could end up waiting in public under the sender
   if (isMainnetVault(to)) throw new Error('That is the private vault. Add coins to a private balance under Private instead. Nothing was sent.');
+  // your own quantum vault exists on one OysBio network only: sent to its address anywhere else, coins are lost (QV-5)
+  const home = await ownVaultElsewhere(n, to);
+  if (home) throw new Error(`That is your quantum vault on ${home.name}. It exists on ${home.name} only: what is sent to that address on ${n.name} is lost for good. Switch to ${home.name} first. Nothing was sent.`);
   if (nft) {
     if (!isAddress(String(nft)) || !/^\d+$/.test(String(tokenId))) throw new Error('Unknown NFT.');
     if (kind === 'ERC-1155') {
@@ -319,6 +335,8 @@ const qGasShown = (minGas) => {
 };
 // the genesis block each vault network's RPC has reported, checked against the pin once per worker
 const quantumGenesisSeen = new Map();
+// RPCs where the dry run could not run (no state overrides: 'unsupported'; overrides ignored: 'ignored'), review QR6
+const quantumDryRunSkipped = new Map();
 // one vault operation at a time: two transfers signed at once could otherwise both take the same key
 let quantumQueue = Promise.resolve();
 const quantumLocked = (fn) => {
@@ -337,13 +355,149 @@ function quantumWalletOf(vault, index) {
   const mnemonic = w.id === 0 ? vault.mnemonic : (vault.phrases || []).find((p) => p.id === w.id).mnemonic;
   return { id: w.id, name: w.name, mnemonic };
 }
-function quantumVault(mnemonic, n) {
-  const k = `${n.id}|${mnemonic}`;
+// the vault of one derivation (core/quantum.js DERIVATIONS; the newest by default)
+function quantumVault(mnemonic, n, d = quantumDerivations(n)[0]) {
+  const k = `${n.id}|${d.id}|${mnemonic}`;
   if (!quantumCache.has(k)) {
-    if (quantumCache.size > 8) quantumCache.clear();
-    quantumCache.set(k, { ...vaultOf(mnemonic, n.id, QUANTUM_NETWORKS[n.key].genesis), keys: new Map() });
+    if (quantumCache.size > 16) quantumCache.clear();
+    quantumCache.set(k, { ...vaultOf(mnemonic, n.id, QUANTUM_NETWORKS[n.key].genesis, 0, d), keys: new Map() });
   }
   return quantumCache.get(k);
+}
+// every derivation a release has used on this network and genesis, newest first (QV-2)
+function quantumDerivations(n) {
+  const ds = derivationsFor(n.key, QUANTUM_NETWORKS[n.key].genesis);
+  if (!ds.length) throw new Error(`The quantum vault of this wallet does not know ${n.name} yet. Nothing was signed.`);
+  return ds;
+}
+// all vaults of a phrase on a network, newest derivation first, with whether each one exists on chain. A vault made by
+// an earlier release (another creation code or tag) is still found here, so no update can hide it.
+async function quantumVaults(c, mnemonic, n) {
+  const vs = quantumDerivations(n).map((d) => quantumVault(mnemonic, n, d));
+  const codes = await Promise.all(vs.map((v) => c.getCode({ address: v.address })));
+  return vs.map((v, i) => ({ v, deployed: !!codes[i] && codes[i] !== '0x' }));
+}
+// the vault the user works with: the one the review named (`want`), else the newest one that exists, else the newest
+function quantumPick(list, want) {
+  if (want !== undefined) return list.find((x) => same(x.v.address, want)) || null;
+  return list.find((x) => x.deployed) || list[0];
+}
+// One wallet (0.10.8, owner): the vault's OYS balance beside the account's, on the same network only. 'none' when the
+// network has no vault or this phrase has not created one; 'unavailable' when it cannot be read now (never counted).
+async function quantumBalanceOf(n, s, index, wait = ALL_WAIT) {
+  const none = { state: 'none', chainId: n.id };
+  if (!QUANTUM_NETWORKS[n.key] || !s.vault) return none;
+  const w = quantumWalletOf(s.vault, index);
+  if (!w) return none;
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('late')), wait); });
+  try {
+    return await Promise.race([late, (async () => {
+      const c = reader(n);
+      await quantumGenesis(n, c);
+      const picked = quantumPick(await quantumVaults(c, w.mnemonic, n));
+      if (!picked || !picked.deployed) return none;
+      const balance = await c.getBalance({ address: picked.v.address });
+      return { state: 'ok', chainId: n.id, balance: balance.toString(), address: picked.v.address, trial: !n.testnet };
+    })()]);
+  } catch {
+    return { state: 'unavailable', chainId: n.id };
+  } finally { clearTimeout(timer); }
+}
+
+// The plan of one OYS payment from the account and its vault (core/combined.js planSend). The vault part goes through
+// the vault's own review (quantumQuote: the journal, the lookup of a key's public signature, refusing what it cannot
+// read), so every rule of the vault holds for it. Nothing here moves coins into the vault.
+async function totalPlan(args) {
+  const { s, l, account, address, index } = await current();
+  if (!account) throw new Error('Unlock the wallet first.');
+  sameAccount(args && args.from, address);
+  const n = reviewedNet(l, args, true);
+  if (!QUANTUM_NETWORKS[n.key]) throw new Error(`The combined balance is on OysBio Chain only. Nothing was sent.`);
+  if (args.token) throw new Error('Only OYS is sent from the combined balance.');
+  const mode = ['auto', 'account', 'vault'].includes(args.mode) ? args.mode : 'auto';
+  const tx = await buildSend(n, address, { to: args.to, amount: args.amount });
+  const c = reader(n);
+  const [balance, fees, vault] = await Promise.all([c.getBalance({ address }), feesOf(n), quantumBalanceOf(n, s, index, 15000)]);
+  // the account's part is at most its balance: the gas is estimated for what it can send, not for the whole amount
+  const gas = await gasFor(n, address, { to: tx.to, value: tx.value <= balance ? tx.value : 0n });
+  if (vault.address && tx.to.toLowerCase() === vault.address.toLowerCase()) throw new Error('This is your quantum vault: add to it with a plain Send from the account. Nothing was sent.');
+  const price = fees.maxFeePerGas || fees.gasPrice || 0n;
+  const accFee = gas * price;
+  let vaultFee = qGasShown(Q_MIN_GAS_COIN) * price;
+  const plan = () => planSend({ chainId: n.id, amount: tx.value, mode, symbol: n.symbol, account: { balance, fee: accFee }, vault: { ...vault, fee: vaultFee } });
+  let p = plan();
+  if (p.error) throw new Error(p.error);
+  let vq = null;
+  for (let round = 0; round < 2 && BigInt(p.fromVault) > 0n; round++) {
+    vq = await uiActions.quantumQuote({ network: n.key, to: tx.to, amount: formatEther(BigInt(p.fromVault)), vault: vault.address });
+    const real = parseEther(vq.maxFee);
+    if (real <= vaultFee) break;
+    // the vault's call needs more gas than a plain coin transfer: the account keeps that much more
+    vaultFee = real;
+    p = plan();
+    if (p.error) throw new Error(p.error);
+    vq = null;
+  }
+  if (BigInt(p.fromVault) > 0n && !vq) throw new Error('The vault part could not be priced. Nothing was sent.');
+  return { n, address, to: tx.to, amount: tx.value, p, vq, vault, accFee };
+}
+// the user's own vault addresses on every vault network, made once per set of recovery phrases and kept in memory
+// (review QR7: the derivations ran on every send before). Map: address (small letters) → the network it lives on.
+let ownVaults = { key: '', map: null };
+function ownVaultMap(vault) {
+  const phrases = [];
+  for (const w of walletsOf(vault)) {
+    const mnemonic = w.id === 0 ? vault.mnemonic : ((vault.phrases || []).find((p) => p.id === w.id) || {}).mnemonic;
+    if (mnemonic) phrases.push(mnemonic);
+  }
+  const key = keccak256(stringToHex(phrases.join('\n')));
+  if (ownVaults.key !== key) {
+    const map = new Map();
+    for (const mnemonic of phrases) {
+      for (const k of Object.keys(QUANTUM_NETWORKS)) {
+        const net = NETWORKS[k];
+        if (!net) continue;
+        for (const d of derivationsFor(k, QUANTUM_NETWORKS[k].genesis)) map.set(vaultOf(mnemonic, net.id, QUANTUM_NETWORKS[k].genesis, 0, d).address.toLowerCase(), net);
+      }
+    }
+    ownVaults = { key, map };
+  }
+  return ownVaults.map;
+}
+// your own quantum vault exists on one OysBio network only (QV-5): the network whose address `to` is, when that is
+// another chain than `n` (compared by chain id: a custom entry for the same chain is the same network). Errors are
+// not hidden: a send that cannot be checked is not sent.
+async function ownVaultElsewhere(n, to) {
+  if (!isAddress(String(to || ''))) return null;
+  const { s } = await current();
+  if (!s || !s.vault) return null;
+  const home = ownVaultMap(s.vault).get(String(to).toLowerCase());
+  return home && home.id !== n.id ? home : null;
+}
+// the same for a site's transaction: its recipient, and the recipient of an ERC-20 transfer or transferFrom in it
+async function ownVaultInTx(n, tx) {
+  const to = [tx.to];
+  const sel = String(tx.data || '').slice(0, 10).toLowerCase();
+  if (sel === '0xa9059cbb' || sel === '0x23b872dd') {
+    try {
+      const { functionName, args } = decodeFunctionData({ abi: erc20Abi, data: tx.data });
+      to.push(functionName === 'transfer' ? args[0] : args[1]);
+    } catch { /* not a token transfer after all */ }
+  }
+  // review QR7 (remainder, 0.10.8): the receiver of a swap on a Uniswap V2 style router (OysBio DEX and most others)
+  const swapTo = swapRecipient(tx.data);
+  if (swapTo) to.push(swapTo);
+  for (const a of to) {
+    const home = await ownVaultElsewhere(n, a);
+    if (home) throw new Error(`That goes to your quantum vault on ${home.name}. It exists on ${home.name} only: what is sent to that address on ${n.name} is lost for good. Nothing was sent.`);
+  }
+}
+// review QR7 (remainder, 0.10.8): a bridge whose receiver is the user's own quantum vault must arrive on the vault's
+// own network (compared by chain id; a destination that is not an EVM chain has no such address anyway)
+async function ownVaultBridgeProblem(recipient, dest) {
+  const home = await ownVaultElsewhere({ id: dest && dest.chainId != null ? Number(dest.chainId) : -1 }, recipient);
+  return home ? `That is your quantum vault on ${home.name}. It exists on ${home.name} only: what is bridged to that address on ${(dest && dest.chain) || 'another chain'} is lost for good. Nothing was sent.` : '';
 }
 const quantumKey = (v, i) => {
   if (!v.keys.has(i)) v.keys.set(i, keyHash(v.salt, v.master, i));
@@ -354,11 +508,13 @@ const quantumKey = (v, i) => {
 // new genesis (core/quantum.js mixes it into the master).
 async function quantumGenesis(n, c) {
   const pin = QUANTUM_NETWORKS[n.key].genesis.toLowerCase();
-  if (quantumGenesisSeen.get(n.key) !== pin) {
+  // per network AND per RPC address (QV-9): another RPC for the same network is checked again
+  const seen = `${n.key}|${n.rpc}`;
+  if (quantumGenesisSeen.get(seen) !== pin) {
     const b = await c.getBlock({ blockNumber: 0n });
     const got = String(b && b.hash).toLowerCase();
     if (got !== pin) throw new Error(`${n.name} reports another genesis block than this wallet knows (${got.slice(0, 10)}…): the network may have been restarted. The quantum vault waits for a wallet update. Nothing was signed.`);
-    quantumGenesisSeen.set(n.key, pin);
+    quantumGenesisSeen.set(seen, pin);
   }
 }
 const qjKey = (chainId, vault) => `${QJ_PREFIX}${chainId}:${String(vault).toLowerCase()}`;
@@ -387,11 +543,12 @@ async function quantumContext(args, required) {
   if (!w) throw new Error(QUANTUM_PHRASE);
   const c = reader(n);
   await quantumGenesis(n, c);
-  const v = quantumVault(w.mnemonic, n);
+  // the vault the review named, among every derivation of these words (QV-2); else the newest that exists
+  const picked = quantumPick(await quantumVaults(c, w.mnemonic, n), args && args.vault !== undefined ? args.vault : undefined);
   // a transfer reviewed for one vault is never signed by another (the selected account changed meanwhile)
-  if (args && args.vault !== undefined && !same(args.vault, v.address)) throw new Error('The selected account changed while you were reviewing: this is another vault. Nothing was signed. Review again.');
-  const code = await c.getCode({ address: v.address });
-  if (!code || code === '0x') throw new Error('Create the vault first.');
+  if (!picked) throw new Error('The selected account changed while you were reviewing: this is another vault. Nothing was signed. Review again.');
+  const v = picked.v;
+  if (!picked.deployed) throw new Error('Create the vault first.');
   const read = (functionName) => c.readContract({ address: v.address, abi: VAULT_ABI, functionName });
   const [nonceBig, onKey] = await Promise.all([read('nonce'), read('keyHash')]);
   const nonce = Number(nonceBig);
@@ -400,33 +557,34 @@ async function quantumContext(args, required) {
 
 // A signature of the current key that is already public: sent from another browser or device, or before a reinstall,
 // which this browser's journal cannot know. A transaction to the vault that carries one (still pending, or mined and
-// reverted) holds the only message this key may ever sign. Looked up in the pending block and in the vault's last
-// transactions on the explorer; if the explorer cannot be asked, nothing is signed.
+// reverted) holds the only message this key may ever sign. core/quantum.js findPublished (QV-1, 0.10.8): the pending
+// block, EVERY execute() call to the vault on the explorer (/api/vault-calls, review QR5) since this key became current
+// (found from the vault's Executed events on chain), and the blocks the explorer has not indexed yet. If any part
+// cannot be read, nothing is signed.
 async function quantumPublished(ctx) {
   const { n, v, c, nonce, onKey } = ctx;
-  const look = { chainId: n.id, vault: v.address, salt: v.salt, index: nonce, keyHash: onKey };
-  const inputs = [];
-  try {
-    const b = await c.getBlock({ blockTag: 'pending', includeTransactions: true });
-    for (const t of (b && b.transactions) || []) if (t && same(t.to, v.address)) inputs.push({ hash: t.hash, input: t.input });
-  } catch { /* an RPC without a pending block: the explorer below still answers */ }
-  let rows;
-  try {
-    const r = await fetch(`${n.explorer}/api/address/${v.address}?tab=txs`, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
-    if (!r.ok) throw new Error(String(r.status));
-    const j = await r.json();
-    rows = Array.isArray(j.txs) ? j.txs : [];
-  } catch {
-    throw new Error(`The explorer could not be reached to check that key #${nonce} has not signed a transfer elsewhere. Nothing was signed. Try again in a moment.`);
-  }
-  const listed = rows.filter((t) => t && same(t.method, EXECUTE_SELECTOR) && !inputs.some((x) => same(x.hash, t.hash))).slice(0, 12);
-  const got = await Promise.all(listed.map((t) => c.getTransaction({ hash: t.hash }).catch(() => null)));
-  got.forEach((tx, i) => { if (tx && same(tx.to, v.address)) inputs.push({ hash: listed[i].hash, input: tx.input }); });
-  for (const x of inputs) {
-    const f = signedBy(x.input, look);
-    if (f) return { ...f, hash: x.hash };
-  }
-  return null;
+  if (!n.explorer) throw new Error(`${n.name} has no explorer to check that key #${nonce} has not signed a transfer elsewhere. Nothing was signed.`);
+  const io = {
+    pending: async () => ((await c.getBlock({ blockTag: 'pending', includeTransactions: true })) || {}).transactions || [],
+    executed: async () => (await c.getContractEvents({ address: v.address, abi: VAULT_ABI, eventName: 'Executed', fromBlock: 0n, toBlock: 'latest' }))
+      .map((e) => ({ nonce: e.args.nonce, blockNumber: e.blockNumber })),
+    head: () => c.getBlockNumber(),
+    // the vault's execute() calls only (review QR5); 404 on an explorer that does not have the list yet
+    calls: async (from, before) => {
+      const q = `from=${Number(from)}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
+      const r = await fetch(`${n.explorer}/api/vault-calls/${v.address}?${q}`, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw Object.assign(new Error(String(r.status)), { status: r.status });
+      return r.json();
+    },
+    page: async (p) => {
+      const r = await fetch(`${n.explorer}/api/address/${v.address}?tab=txs&page=${p}`, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    },
+    tx: (hash) => c.getTransaction({ hash }),
+    block: async (b) => ((await c.getBlock({ blockNumber: BigInt(b), includeTransactions: true })) || {}).transactions || [],
+  };
+  return findPublished(io, { chainId: n.id, vault: v.address, salt: v.salt, index: nonce, keyHash: onKey });
 }
 
 // Before a key signs for the first time: an earlier public signature of it is recorded in the journal (it becomes the
@@ -463,11 +621,14 @@ async function quantumCall(ctx, args) {
     if (held < value) throw new Error(`The vault holds ${formatEther(held)} ${n.symbol}. Nothing was signed.`);
   }
   const call = { account: v.address, to: tx.to, value, data: data === '0x' ? undefined : data };
+  let answer;
   try {
-    await c.call(call);
+    answer = (await c.call(call)).data;
   } catch (e) {
     throw new Error(`The vault cannot make this transfer: ${(e.shortMessage || e.message || 'the call fails').slice(0, 160)}. Nothing was signed.`);
   }
+  // a token that answers false without a revert would use up a key and move nothing (QV-10)
+  if (tokenSaidNo(data, answer)) throw new Error('The token refuses this transfer from the vault (it answers false). Nothing was signed.');
   // the gas the call needs, from its own estimate (which also counts the 21,000 of a transaction: a margin)
   let minGas = data === '0x' ? Q_MIN_GAS_COIN : Q_MIN_GAS_CALL;
   const est = await c.estimateGas(call).catch(() => 0n);
@@ -478,19 +639,39 @@ async function quantumCall(ctx, args) {
 const sameCall = (e, call) => e && same(e.to, call.to) && String(e.value) === call.value.toString() && String(e.data).toLowerCase() === call.data.toLowerCase() && String(e.minGas) === call.minGas.toString();
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
-// Signs the call with the vault's current key and sends it. Order: the journal records the message first (from the
-// simulation on, the signature leaves this browser), the signature is checked against the key on chain here, the
-// call is simulated, then sent. Any account may send it; the selected account pays the network fee. Call inside
-// quantumLocked.
+// Signs the call with the vault's current key and sends it. Order (0.10.8, QV-1): a dry run with a throw-away key
+// (core/quantum.js dryRun: the real signature never goes into an eth_call), the journal records the message, the
+// signature is made and checked against the key on chain here, then it is sent with a fixed gas limit (no
+// eth_estimateGas with the real signature either): the only way the real signature leaves this browser is the
+// broadcast transaction. Any account may send it; the selected account pays the network fee. Call inside quantumLocked.
 async function quantumSign(ctx, call, resend, shown) {
   const { n, v, c, nonce, account, jkey } = ctx;
   if (!ctx.keyOk) throw new Error(`The vault's current key is not key #${nonce} of these words. Nothing was signed.`);
+  // SC3: no new signature over calldata above 32 KB (a transfer already signed is only sent again, unchanged)
+  if (!resend) callDataCheck(call.data);
   const next = quantumKey(v, nonce + 1);
   const m = messageHash({ chainId: n.id, vault: v.address, nonce, to: call.to, value: call.value, data: call.data, minGas: call.minGas, nextKeyHash: next });
   // keys the chain has retired (the vault's key is ours at this nonce) keep only their last few records
   let j = journalPrune(await quantumJournal(jkey), nonce);
   j = await quantumAdopt(ctx, j);
-  if (journalCheck(j, nonce, m) === 'new') {
+  const fresh = journalCheck(j, nonce, m) === 'new';
+  if (fresh && !resend) {
+    // the whole execute, with a key that is not the vault's: does the transfer go through inside the vault?
+    const dry = dryRun({ chainId: n.id, vault: v.address, salt: v.salt, nonce, ...call }, toHex(crypto.getRandomValues(new Uint8Array(32))));
+    let ok = null;
+    try {
+      ({ result: ok } = await c.simulateContract({ account, address: v.address, abi: VAULT_ABI, functionName: 'execute', args: dry.args, stateOverride: dry.stateOverride }));
+    } catch (e) {
+      // a revert is told apart from an RPC without state overrides (review QR6): then the check of the call from the
+      // vault (quantumCall) stands alone, and the RPC is remembered
+      const verdict = dryRunVerdict(e);
+      if (verdict.refuse) throw new Error(verdict.refuse);
+      quantumDryRunSkipped.set(n.rpc, verdict.why);
+    }
+    if (ok === false) throw new Error('The transfer would fail inside the vault. Nothing was signed.');
+    if (ok === true) quantumDryRunSkipped.delete(n.rpc);
+  }
+  if (fresh) {
     j = journalAdd(j, nonce, { m, to: call.to, value: call.value.toString(), data: call.data, minGas: call.minGas.toString(), at: Date.now() });
     await quantumJournalSave(jkey, j);
   } else {
@@ -501,15 +682,14 @@ async function quantumSign(ctx, call, resend, shown) {
   const sig = sign(v.salt, v.master, nonce, m);
   if (!same(proves(v.salt, m, sig), ctx.onKey)) throw new Error('The signature does not match the vault key. Nothing was sent.');
   const args = [call.to, call.value, call.data, call.minGas, next, sig];
-  const { result } = await c.simulateContract({ account, address: v.address, abi: VAULT_ABI, functionName: 'execute', args });
-  if (!result && !resend) throw new Error('The transfer would fail inside the vault. Nothing was sent. It stays signed as the vault\'s next transfer: open the vault and choose "Send it now" to use up the key (nothing moves if it still fails).');
-  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }) }, shown);
+  // gas fixed to the shown bound: sendFrom estimates nothing, so the signature is not in an eth_estimateGas
+  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }), gas: qGasShown(call.minGas) }, shown);
   j = await quantumJournal(jkey);
   if (j.e[String(nonce)]) await quantumJournalSave(jkey, journalAdd(j, nonce, { ...j.e[String(nonce)], hash }));
   const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 });
   const ev = parseEventLogs({ abi: VAULT_ABI, logs: r.logs, eventName: 'Executed' }).find((x) => same(x.address, v.address));
   if (r.status !== 'success' || !ev) throw new Error(`The vault did not run the transfer (transaction ${hash.slice(0, 10)}…). It stays signed as the next transfer: open the vault and choose "Send it now".`);
-  return { hash, key: nonce, success: !!ev.args.success, to: call.to, value: call.value.toString(), data: call.data };
+  return { hash, key: nonce, success: !!ev.args.success, to: call.to, value: call.value.toString(), data: call.data, dryRun: quantumDryRunSkipped.get(n.rpc) || 'ran' };
 }
 
 // a signed transfer that has not run yet, in words: the coin, a token transfer, or another call
@@ -885,6 +1065,8 @@ const uiActions = {
     const builtIn = NETWORKS[key];
     const added = l.customNetworks.find((x) => x.key === key);
     if (!builtIn && !added) throw new Error('Unknown network.');
+    // the vault's genesis check runs again on the next RPC (QV-9): it is kept per network and RPC address anyway
+    for (const k of [...quantumGenesisSeen.keys()]) if (k.startsWith(`${key}|`)) quantumGenesisSeen.delete(k);
     const id = builtIn ? builtIn.id : added.id;
     if (!String(rpc || '').trim()) {
       // back to the built-in RPC (an added network always keeps one of its own)
@@ -932,6 +1114,30 @@ const uiActions = {
     ]);
     const reserve = gas * (fees.maxFeePerGas || fees.gasPrice || 0n) * 2n;
     return { balance: balance.toString(), reserve: reserve.toString() };
+  },
+  // The Max chip of Send OYS with the combined balance (0.10.8): what the chosen source can send (core/combined.js
+  // maxSend). 'auto' = account + vault minus the fees of both transactions; 'account' / 'vault' = that source only.
+  // As for spendable, each fee is counted twice (the fee can move before the review), so the review accepts the amount.
+  async spendableTotal(args) {
+    const { s, l, address, index } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const n = netOf(l);
+    if (!QUANTUM_NETWORKS[n.key]) throw new Error('The combined balance is on OysBio Chain only.');
+    const mode = ['auto', 'account', 'vault'].includes(args && args.mode) ? args.mode : 'auto';
+    const c = reader(n);
+    const to = isAddress(String((args && args.to) || '')) ? getAddress(args.to) : address;
+    const [balance, fees, gas, vault] = await Promise.all([
+      c.getBalance({ address }),
+      feesOf(n),
+      c.estimateGas({ account: address, to, value: 0n }).catch(() => 21000n),
+      quantumBalanceOf(n, s, index, 15000),
+    ]);
+    const price = fees.maxFeePerGas || fees.gasPrice || 0n;
+    const accFee = gas * price * 2n;
+    const vaultFee = qGasShown(Q_MIN_GAS_COIN) * price * 2n;
+    const r = maxSend({ chainId: n.id, mode, symbol: n.symbol, account: { balance, fee: accFee }, vault: { ...vault, fee: vaultFee } });
+    if (r.error) throw new Error(r.error);
+    return { ...r, mode, account: balance.toString(), vault: vault.state === 'ok' ? vault.balance : null, chainId: n.id };
   },
   async quote(args) {
     const { address, l } = await current();
@@ -993,7 +1199,10 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     const info = bridgeCache.info || (await bridgeInfo());
     if (!info.enabled) throw new Error(info.reason);
-    const plan = await bridgePrepare({ info, mode: args.mode === 'private' ? 'private' : 'standard', router: String(args.router || ''), from: String(args.from), to: String(args.to), amount: String(args.amount), sender: address, recipient: String(args.recipient || '').trim() || address, estimates: Array.isArray(args.estimates) ? args.estimates : [], usd: await bridgePrices() });
+    const recipient = String(args.recipient || '').trim() || address;
+    const lost = await ownVaultBridgeProblem(recipient, (info.assets || []).find((a) => a.id === String(args.to)));
+    if (lost) throw new Error(lost);
+    const plan = await bridgePrepare({ info, mode: args.mode === 'private' ? 'private' : 'standard', router: String(args.router || ''), from: String(args.from), to: String(args.to), amount: String(args.amount), sender: address, recipient, estimates: Array.isArray(args.estimates) ? args.estimates : [], usd: await bridgePrices() });
     const n = networkById(plan.chainId, l.customNetworks, l.rpcOverrides);
     if (!n) throw new Error(`Add ${plan.fromChain} under Settings, Networks first.`);
     // the network fee: of the transfer itself (the approval, when one is needed, comes on top and is shown apart)
@@ -1109,11 +1318,14 @@ const uiActions = {
     if (!w) return { ...base, available: true, noPhrase: true };
     const c = reader(n);
     await quantumGenesis(n, c);
-    const v = quantumVault(w.mnemonic, n);
-    const [code, payerBalance, fees] = await Promise.all([c.getCode({ address: v.address }), c.getBalance({ address }), c.estimateFeesPerGas().catch(() => ({}))]);
+    // every derivation a release has used (QV-2): the newest vault that exists is shown, the others are listed
+    const [list, payerBalance, fees] = await Promise.all([quantumVaults(c, w.mnemonic, n), c.getBalance({ address }), c.estimateFeesPerGas().catch(() => ({}))]);
+    const shownVault = quantumPick(list);
+    const v = shownVault.v;
+    const others = list.filter((x) => x.deployed && x !== shownVault).map((x) => x.v.address);
     const price = fees.maxFeePerGas || fees.gasPrice || 0n;
-    const out = { ...base, available: true, address: v.address, payerBalance: payerBalance.toString() };
-    if (!code || code === '0x') {
+    const out = { ...base, available: true, address: v.address, others, payerBalance: payerBalance.toString() };
+    if (!shownVault.deployed) {
       let gas = 900000n;
       try {
         gas = await c.estimateContractGas({ account, address: CREATEX, abi: CREATEX_ABI, functionName: 'deployCreate2', args: [createxSalt(0), v.initCode] });
@@ -1123,7 +1335,7 @@ const uiActions = {
       // feeShown binds the creation too (OYS-817): quantumCreate refuses when the fee went above what this screen showed
       return { ...out, deployed: false, fee: fee.toString(), feeShown: fee.toString(), enough: payerBalance >= fee };
     }
-    const ctx = await quantumContext({ network: n.key }, true);
+    const ctx = await quantumContext({ network: n.key, vault: v.address }, true);
     // read only: the journal is written by the signing actions alone, inside quantumLocked
     const j = await quantumJournal(ctx.jkey);
     const waiting = j.e[String(ctx.nonce)];
@@ -1136,7 +1348,8 @@ const uiActions = {
       pending: waiting ? await quantumDescribe(n, waiting) : null,
       // a key this browser used before whose record is gone: it never signs again (the vault needs its old transfer)
       spent: !waiting && ctx.nonce <= j.max,
-      feeShown: (Q_GAS_SHOWN * price).toString(), enough: payerBalance >= Q_GAS_SHOWN * price,
+      // a waiting transfer is sent with the gas its own minimum needs (quantumSign), so the shown fee counts that
+      feeShown: (qGasShown(waiting ? BigInt(waiting.minGas || 0) : 0n) * price).toString(), enough: payerBalance >= qGasShown(waiting ? BigInt(waiting.minGas || 0) : 0n) * price,
     };
   },
   // creates the vault through CreateX (CREATE2): its address follows from the recovery phrase alone
@@ -1185,7 +1398,12 @@ const uiActions = {
       const fees = await ctx.c.estimateFeesPerGas();
       const maxFee = qGasShown(call.minGas) * (fees.maxFeePerGas || fees.gasPrice || 0n);
       const bal = await ctx.c.getBalance({ address: ctx.address });
-      return { maxFee: formatEther(maxFee), payerBalance: formatEther(bal), enough: bal >= maxFee, key: ctx.nonce, vault: ctx.v.address };
+      // QV-1: this browser has never signed for a vault that has signed before (a new browser, a reinstall): the lookup
+      // above had to succeed, and the review says what it cannot see
+      const fresh = j.max < 0 && ctx.nonce > 0;
+      // review QR11: the lookup trusts the RPC; one the user set instead of the built-in one can hide a signature from it
+      const customRpc = !!(ctx.l.rpcOverrides && ctx.l.rpcOverrides[ctx.n.key]);
+      return { maxFee: formatEther(maxFee), payerBalance: formatEther(bal), enough: bal >= maxFee, key: ctx.nonce, vault: ctx.v.address, fresh, customRpc };
     });
   },
   // `vault` is the address the review showed: the transfer is signed only by that vault
@@ -1207,6 +1425,60 @@ const uiActions = {
       return quantumSign(ctx, { to: getAddress(e.to), value: BigInt(e.value), data: e.data, minGas: BigInt(e.minGas) }, true, shownWei(args.feeShown));
     });
   },
+  // ---- one wallet (0.10.8): the account and its quantum vault as one OYS balance, on the same network only ----
+  async oysTotal() {
+    const { s, l, address, index } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const n = netOf(l);
+    const c = reader(n);
+    const [account, vault] = await Promise.all([c.getBalance({ address }).then(String).catch(() => null), quantumBalanceOf(n, s, index)]);
+    return { network: n.key, chainId: n.id, symbol: n.symbol, ...combinedOys({ chainId: n.id, account, vault }), trial: !n.testnet, vaultAddress: vault.address || null };
+  },
+  // the review of one payment from the combined balance: where each part comes from and the fees, nothing signed
+  async quoteTotal(args) {
+    const { p, vq, vault, accFee } = await totalPlan(args || {});
+    const fromAccount = BigInt(p.fromAccount), fromVault = BigInt(p.fromVault);
+    const accMax = fromAccount > 0n ? accFee : 0n;
+    const vaultMax = fromVault > 0n ? parseEther(vq.maxFee) : 0n;
+    return {
+      split: true, mode: args.mode || 'auto', fromAccount: formatEther(fromAccount), fromVault: formatEther(fromVault),
+      maxFee: formatEther(accMax), vaultMaxFee: formatEther(vaultMax), totalFee: formatEther(accMax + vaultMax),
+      vault: fromVault > 0n ? vault.address : null, key: vq ? vq.key : null, fresh: !!(vq && vq.fresh), customRpc: !!(vq && vq.customRpc), trial: vault.trial !== false, enough: true,
+    };
+  },
+  // sends what quoteTotal showed. The vault part goes FIRST: it is the part that can still be refused (the lookup, the
+  // journal, a call that fails inside the vault). If it fails, the account part is not sent, so no part leaves alone.
+  // The account part is a plain transfer, checked again before the vault part (balance for both fees).
+  async sendTotal(args) {
+    const { account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(args && args.from, address);
+    const n = reviewedNet(l, args, true);
+    if (!QUANTUM_NETWORKS[n.key]) throw new Error('The combined balance is on OysBio Chain only. Nothing was sent.');
+    const fromAccount = parseEther(String(args.fromAccount || '0'));
+    const fromVault = parseEther(String(args.fromVault || '0'));
+    if (fromAccount + fromVault !== parseEther(String(args.amount))) throw new Error('Review again: the parts do not add up to the amount. Nothing was sent.');
+    if (fromVault > 0n && !args.vault) throw new Error('Review again: this screen did not say which vault it was for. Nothing was sent.');
+    if (args.mode === 'account' && fromVault > 0n) throw new Error('Review again. Nothing was sent.');
+    if (args.mode === 'vault' && fromAccount > 0n) throw new Error('Review again. Nothing was sent.');
+    const accMax = fromAccount > 0n ? parseEther(String(args.maxFee || '0')) : 0n;
+    const vaultMax = fromVault > 0n ? parseEther(String(args.vaultMaxFee || '0')) : 0n;
+    const bal = await reader(n).getBalance({ address });
+    if (bal < fromAccount + accMax + vaultMax) throw new Error('The account balance changed while you were reviewing. Nothing was sent. Review again.');
+    let vaultPart = null;
+    if (fromVault > 0n) {
+      vaultPart = await uiActions.quantumSend({ network: n.key, to: args.to, amount: formatEther(fromVault), vault: args.vault, maxFee: args.vaultMaxFee });
+      if (!vaultPart.success) return { vault: vaultPart, account: null, stopped: true };
+    }
+    if (fromAccount === 0n) return { vault: vaultPart, account: null };
+    try {
+      const hash = await sendFrom(account, n, await buildSend(n, address, { to: args.to, amount: formatEther(fromAccount) }), args.maxFee);
+      return { vault: vaultPart, account: { hash } };
+    } catch (e) {
+      if (!vaultPart) throw e;
+      return { vault: vaultPart, account: null, accountError: `${e.message || e}`.slice(0, 200) };
+    }
+  },
   async portfolio() {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
@@ -1215,15 +1487,15 @@ const uiActions = {
   // every network at once for the all view (0.10.7), each through its own RPC as on its own page; a network that does
   // not answer within ALL_WAIT is left out and counted. Nothing is stored.
   async portfolioAll(args) {
-    const { address, l } = await current();
+    const { address, l, s, index } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
     const list = allViewNetworks(allNetworks(l.customNetworks, l.rpcOverrides), !!(args && args.test === true));
     const parts = await Promise.all(list.map(async (n) => {
       let timer;
       const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('late')), ALL_WAIT); });
       try {
-        const pf = await Promise.race([portfolio(n, address, l.tokens[n.key] || [], { nfts: false, rpc: { timeout: ALL_WAIT, retryCount: 0 } }), late]);
-        return { key: n.key, pf: { balance: pf.balance, tokens: pf.tokens.map((t) => ({ address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, balance: t.balance, logo: t.logo || null })) } };
+        const [pf, vault] = await Promise.all([Promise.race([portfolio(n, address, l.tokens[n.key] || [], { nfts: false, rpc: { timeout: ALL_WAIT, retryCount: 0 } }), late]), quantumBalanceOf(n, s, index)]);
+        return { key: n.key, vault: vault.state === 'none' ? undefined : { state: vault.state, chainId: vault.chainId, balance: vault.balance }, pf: { balance: pf.balance, tokens: pf.tokens.map((t) => ({ address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, balance: t.balance, logo: t.logo || null })) } };
       } catch {
         return { key: n.key, failed: true };
       } finally { clearTimeout(timer); }
@@ -1542,6 +1814,7 @@ const uiActions = {
         } else if (p.kind === 'tx') {
           const tx = dappTx(p.payload.tx, address, netOf(l));
           const d = describeLocal(tx);
+          await ownVaultInTx(netOf(l), tx);
           out = { result: await sendFrom(account, netOf(l), tx, maxFee, at) };
           if (d && !d.permit2 && !d.owner && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
             const who = address.toLowerCase();

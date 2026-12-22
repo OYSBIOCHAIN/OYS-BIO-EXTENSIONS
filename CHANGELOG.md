@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.8 — 2026-12-23
+
+- Total OYS: on OysBio Chain the home screen shows one total of the account and its quantum vault; a tap shows both parts.
+- One Send from account and vault: Send OYS takes the amount from the account, the vault or both (Auto, or choose Account or Quantum vault). The review shows each part and one fee; Max knows the total and the fees of both transactions.
+- The quantum vault signature leaves the browser only in the transaction itself, and the check for keys used on another device no longer passes when the explorer answer is incomplete.
+- Bridge and swap refuse to send to your own quantum vault on a chain where it does not exist.
+- tools/vault-lookup.mjs: a read-only check of a quantum vault against any RPC, for when the wallet refuses to sign.
+- Chat groups (private and public) inside the wallet, as on app.oys.bio.
+- Firefox: a Firefox package (Firefox 128 or later) and its source package are built with the Chrome one.
+
 ## 0.10.7 — 2026-12-22
 
 - All networks: one list with the balances of every network, with one total on top. Picking a single network works as before. Sites keep seeing the network that is really chosen.

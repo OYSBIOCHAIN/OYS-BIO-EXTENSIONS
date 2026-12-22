@@ -12,7 +12,7 @@ export function priceKeyFor(market, n, token) {
   return priceKeyOf(market, n.key, token || null);
 }
 
-// parts: [{ net, pf: { balance, tokens } } | { net, failed: true }] in network order.
+// parts: [{ net, pf: { balance, tokens }, vault? } | { net, failed: true }] in network order.
 // Returns the rows with a balance above zero, sorted by value in the currency, then by amount, then by name; the total
 // of the priced rows with its 24-hour move; and how many networks did not answer.
 export function combineAll(parts, { market = { chains: [] }, prices = null, fiat = 'usd' } = {}) {
@@ -29,7 +29,14 @@ export function combineAll(parts, { market = { chains: [] }, prices = null, fiat
       const v = prices ? valueOf(amount, price, prices, fiat) : null;
       rows.push({ net: n.key, asset: asset || '', symbol, name, balance: String(balance), decimals, logo: logo || null, amount, price, value: v ? v.value : null, change24h: v ? v.change24h : null });
     };
-    add('', n.symbol, n.name, p.pf.balance, 18, null);
+    // the quantum vault of the account on this network (0.10.8): added to the coin line of the SAME network only; a vault
+    // that could not be read is not counted and the line says so
+    const v = p.vault && (p.vault.chainId === undefined || Number(p.vault.chainId) === Number(n.id)) ? p.vault : null;
+    const inVault = v && v.state === 'ok' && positive(v.balance) ? BigInt(v.balance) : 0n;
+    // a balance that is not a number is skipped by add(), as before; the vault is then not shown alone either
+    add('', n.symbol, n.name, inVault && positive(p.pf.balance) ? String(BigInt(p.pf.balance) + inVault) : inVault && /^0+$/.test(String(p.pf.balance)) ? String(inVault) : p.pf.balance, 18, null);
+    const coin = rows[rows.length - 1];
+    if (coin && coin.net === n.key && !coin.asset) { if (inVault) coin.vault = String(inVault); if (v && v.state === 'unavailable') coin.vaultUnavailable = true; }
     for (const t of p.pf.tokens || []) add(t.address, t.symbol, t.name, t.balance, t.decimals, t.logo);
   }
   rows.sort((a, b) => ((b.value ?? -1) - (a.value ?? -1)) || (b.amount - a.amount) || String(a.symbol).localeCompare(String(b.symbol)) || a.net.localeCompare(b.net));

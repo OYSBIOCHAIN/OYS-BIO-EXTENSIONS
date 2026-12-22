@@ -403,3 +403,36 @@ test('WP2: send, swap and revoke refuse when the account the window showed is no
   }
   assert.equal(chain.sent.length, 0);
 });
+
+test('QR1/QR2: what is signed reaches the RPC only in eth_sendRawTransaction, and the RPC cannot change nonce, chain or fees', async () => {
+  await clean();
+  const marker = 'c0ffee' + 'ab'.repeat(200) + 'feed';
+  const seen = [];
+  chain.onMethod = async (m) => { seen.push(m); };
+  chain.nonce = () => 41;
+  try {
+    // gas given, as the quantum vault sends it: nothing needs the calldata before the broadcast
+    await page('qr1', 'eth_sendTransaction', [{ from: me, to, value: '0x0', gas: '0x30d40', data: '0x' + marker }]);
+    await ui('resolve', { id: await first(), approve: true });
+    for (let i = 0; i < 50 && !chain.sent.length; i++) await sleep(20);
+    assert.equal(chain.sent.length, 1);
+    const carrying = seen.filter((m) => JSON.stringify(m.params || []).toLowerCase().includes(marker));
+    assert.deepEqual(carrying.map((m) => m.method), ['eth_sendRawTransaction'], 'the calldata went nowhere else');
+    assert.ok(!seen.some((m) => m.method === 'eth_fillTransaction' || m.method === 'eth_sendTransaction' || m.method === 'eth_signTransaction'), 'no fill by the RPC');
+    const tx = parseTransaction(chain.sent[0]);
+    assert.equal(tx.nonce, 41, 'the pending nonce');
+    assert.equal(tx.chainId, 0x110a5, 'the chain of the wallet');
+    assert.equal(tx.gas, 0x30d40n);
+    assert.equal(tx.to.toLowerCase(), to.toLowerCase());
+    // the hash given to the site is the hash of what was signed, not the RPC's answer
+    const a = answers('qr1');
+    assert.equal(a[0].result, (await import('viem')).keccak256(chain.sent[0]));
+    const nonceAsk = seen.find((m) => m.method === 'eth_getTransactionCount');
+    assert.equal(nonceAsk.params[1], 'pending');
+  } finally {
+    chain.onMethod = null; chain.nonce = null;
+    await clean();
+  }
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(bg, /createWalletClient|\.sendTransaction\(/, 'one send path, signed in the wallet');
+});

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), FROM = path.join(HERE, '..', 'explorer', 'web', 'src'), TO = path.join(HERE, 'src', 'private', 'app');
 export const FILES = [
-  'pages/Shielded.vue', 'pages/Chat.vue', 'components/ChatNote.vue', 'components/Icon.vue', 'lib/chat-client.js', 'lib/chat-crypto.js',
+  'pages/Shielded.vue', 'pages/Chat.vue', 'components/ChatNote.vue', 'components/Icon.vue', 'lib/chat-client.js', 'lib/chat-crypto.js', 'lib/chat-group.js',
   'lib/shielded-client.js', 'lib/shielded-core.js', 'lib/shielded-worker.js', 'lib/private-tx-core.js', 'lib/private-switch.js', 'lib/format.js',
   'styles/app.css', 'styles/oysbio.css', 'styles/apphost.css', 'styles/dex.css', 'styles/programs.css', 'styles/night.css',
 ];

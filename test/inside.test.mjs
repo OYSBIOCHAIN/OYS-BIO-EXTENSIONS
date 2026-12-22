@@ -274,7 +274,7 @@ test('the wallet checks the receiver\'s chat key on the chain before it locks a 
   const client = read(SRC, 'private', 'app', 'lib', 'chat-client.js');
   const appFile = path.join(SRC, '..', '..', 'explorer', 'web', 'src', 'lib', 'chat-client.js');
   if (fs.existsSync(appFile)) assert.equal(client.replace(/\r\n/g, '\n'), read(appFile).replace(/\r\n/g, '\n'), 'the copy is the app\'s'); // not in the wallet's own repository
-  assert.equal([...client.matchAll(/await lockKeyOf\(/g)].length, 3); // sendMessage, sendSealed, deliverWaiting
+  assert.equal([...client.matchAll(/await lockKeyOf\(/g)].length, 4); // sendMessage, sendSealed, deliverWaiting, group invites
   assert.doesNotMatch(client.slice(client.indexOf('export async function sendMessage')), /keyOf\((to|m\.to), \{ fresh: true \}\)/);
   const lock = client.slice(client.indexOf('export async function lockKeyOf'), client.indexOf('export async function lockKeyOf') + 900);
   assert.match(lock, /functionName: 'keyHash'/);

@@ -1,0 +1,20 @@
+{
+  "categories": ["other"],
+  "summary": {
+    "en-US": "Self-custody wallet for OysBio Chain and other EVM networks. Swap, bridge, private transfers and chat. Keys stay encrypted here."
+  },
+  "description": {
+    "en-US": "OysBio Wallet is a self-custody wallet for OysBio Chain and other EVM networks. Hold, send, swap and bridge your assets in one place. Before you approve anything, the wallet tells you in plain words what it will do.\n\n<b>Know what you sign</b>\n• Every connection, signature and transaction needs your approval.\n• A request to spend your tokens is explained before you sign, and marked in red when it has no limit.\n• You choose which account a site can see, and you can take a permission back later.\n\n<b>Your keys stay with you</b>\n• Recovery phrases and private keys are encrypted with your password and never leave your browser.\n• The wallet locks itself after the time you choose.\n• Create a new wallet, or bring one with a recovery phrase, a private key or a keystore file.\n\n<b>Everyday use</b>\n• Common networks are ready to use, and you can add others yourself.\n• Copy the address of any account with one tap, or show it as a QR code.\n• See your balances and what they are worth in your currency.\n• Compare the routes of a bridge by what arrives, the cost and the time before you choose one.\n\n<b>Private transfers (optional trial)</b>\n• Keep a private balance and pay one person or many from it, inside the wallet's window. The proof is made on your computer.\n• Adding to the private balance and withdrawing from it are ordinary, visible transactions. A withdrawal costs 5% of the amount.\n• Not anonymous: an offline disclosure key can open a single transfer when the law requires it. Not available in every country.\n\n<b>Chat between wallets</b>\n• Write to another wallet's address from inside the wallet. Anyone can read a public message; a private message is locked on your computer, so only you and the receiver can read it.\n• A count and a short note show when a message or a private transfer comes in. Alerts on your computer are optional and never show the text of a message.\n\n<b>Stay safe</b>\n• Write your recovery phrase on paper and keep it offline. Nobody at OysBio can recover it for you, and nobody will ask you for it.\n• The wallet has not had an independent security audit yet. Start with small amounts.\n\nNo ads. No analytics. No tracking.\n\nWebsite: https://wallet.oys.bio\nPrivacy policy: https://oys.bio/wallet-privacy"
+  },
+  "homepage": { "en-US": "https://oys.bio" },
+  "support_url": { "en-US": "https://oys.bio" },
+  "is_experimental": false,
+  "requires_payment": false,
+  "version": {
+    "license": "MIT",
+    "release_notes": {
+      "en-US": "One OYS figure for the account and its quantum vault on the same network (the vault is a trial on Mainnet). Send can take from both, and Max counts both, keeping the fees. Sends, bridges and swaps to your own vault on another network are refused."
+    },
+    "approval_notes": "Built code: the source package is attached; build steps are in its README-BUILD.txt (npm ci, npm run build:store, node pack.mjs firefox; Node.js 22). esbuild bundles and minifies src/; no remote code (the proving keys of the private page are data, checked against a SHA-256 in the package).\n\nTo test on the Testnet: create a wallet, switch to Testnet, open https://explorer-testnet.oys.bio/faucet to get test coins, then use Send. To test a site connection, open https://explorer-testnet.oys.bio and press Sign in. Chat: on the Testnet press Chat on the home, Publish chat key, then write to any address in public or in private. Private transactions: on the Testnet press Private, open the private address, Add an amount (it counts after about a minute), then Send or Withdraw.\n\nFirefox package: the Chrome package with background scripts instead of a service worker and without the side panel (the side panel button is hidden where the browser has none)."
+  }
+}

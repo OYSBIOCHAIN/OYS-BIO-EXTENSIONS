@@ -149,6 +149,21 @@ let busy = false;
 let pf = null;
 let feed = null;
 let pfKey = '';
+// One wallet (0.10.8): the account and its quantum vault on this network as one OYS figure (oysTotal). Display only;
+// keyed like pf, so a figure of another network or account is never shown.
+let tot = null;
+let splitOpen = false;
+const withVault = () => (tot && st.network.oysbio && tot.key === pfKey && tot.network === st.network.key && tot.hasVault && tot.total != null ? tot : null);
+// the coin balance the home card shows: the total with the vault, else the account
+const coinShown = () => { const t = withVault(); return t ? t.total : pf ? pf.balance : null; };
+const coinPic = (vault) => `<span class="mini-coin${vault ? ' locked' : ''}"><img src="icons/coin.svg" alt="">${vault ? ic('lock') : ''}</span>`;
+function splitHtml() {
+  const t = withVault();
+  if (!t) return '';
+  if (t.unavailable) return `<div class="split" id="split">${coinPic(false)}<span>${esc(st.network.symbol)} in the account</span><span class="muted">· vault balance unavailable</span></div>`;
+  if (!splitOpen) return '';
+  return `<div class="split" id="split">${coinPic(false)}<span>Account ${esc(units(t.account, 18, 4))}</span><span class="muted">·</span>${coinPic(true)}<span>Quantum vault ${esc(units(t.vault, 18, 4))}${t.trial ? ' <span class="muted">(Trial)</span>' : ''}</span></div>`;
+}
 let px = null; // market prices (GET /api/prices of the OysBio explorer), for the value of balances (0.7.0)
 // "All networks" (0.10.7): the home page lists every network at once. Display only: the wallet keeps a real network for
 // sites, Send and the rest; pfAll is held in memory only, like pf.
@@ -178,7 +193,7 @@ function valueLine(raw, decimals, token) {
 // the network's total in money under the coin balance on the home card, with its 24-hour move
 function fiatTotalHtml() {
   if (!pf || !px || st.network.testnet) return '';
-  const rows = [{ amount: toAmount(pf.balance, 18), price: priceKey(null) }, ...pf.tokens.map((t) => ({ amount: toAmount(t.balance, t.decimals), price: priceKey(t.address) }))];
+  const rows = [{ amount: toAmount(coinShown(), 18), price: priceKey(null) }, ...pf.tokens.map((t) => ({ amount: toAmount(t.balance, t.decimals), price: priceKey(t.address) }))];
   const s = summarize(rows, px, st.fiat);
   const priced = rows.some((r) => r.amount > 0 && valueOf(r.amount, r.price, px, st.fiat));
   if (!priced && rows.some((r) => r.amount > 0)) return '<div class="fiat muted-band">No market price yet</div>';
@@ -378,7 +393,7 @@ function allListHtml() {
     if (!n) return '';
     const pic = r.asset ? `<span class="av-wrap">${r.logo ? `<img class="av coin" src="${esc(r.logo)}" alt="">` : avatar(r.symbol)}${netIcon(n, 'badge')}</span>` : n.oysbio ? `<span class="av-wrap"><img class="av coin" src="icons/coin.svg" alt="">${n.testnet ? netIcon(n, 'badge') : ''}</span>` : netIcon(n);
     const val = r.value != null ? `<span class="val">${esc(money(r.value, fiatNow()))}${r.change24h != null ? ` <span class="chg${moveTone(r.change24h)}">${esc(pct(r.change24h))}</span>` : ''}</span>` : '';
-    return `<button class="item as-btn" data-act="all-row" data-net="${esc(r.net)}" data-asset="${esc(r.asset)}" type="button">${pic}<span class="grow"><span>${esc(r.symbol)}</span><span class="small muted">${esc(n.short || n.name)}</span></span><span class="amount">${esc(units(r.balance, r.decimals))}${val}</span></button>`;
+    return `<button class="item as-btn" data-act="all-row" data-net="${esc(r.net)}" data-asset="${esc(r.asset)}" type="button">${pic}<span class="grow"><span>${esc(r.symbol)}</span><span class="small muted">${esc(n.short || n.name)}${r.vault ? ' · with vault' : r.vaultUnavailable ? ' · vault balance unavailable' : ''}</span></span><span class="amount">${esc(units(r.balance, r.decimals))}${val}</span></button>`;
   }).join('');
   const missed = c.failed ? `<span class="small muted">${c.failed} network${c.failed === 1 ? '' : 's'} did not answer</span>` : '';
   if (!rows) return `${empty('coins', 'No balance on any network.')}${missed ? `<div class="list-foot">${missed}</div>` : ''}`;
@@ -469,7 +484,7 @@ function copied(b) {
   if (old) clearTimeout(old.timer);
   const html = old ? old.html : b.innerHTML;
   b.classList.add('done');
-  b.innerHTML = b.classList.contains('btn') ? 'Address copied' : `${ic('check')}Copied`;
+  b.innerHTML = b.classList.contains('btn') ? 'Address copied' : `${ic('check')}${esc(b.dataset.done || 'Copied')}`;
   marks.set(b, { html, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.innerHTML = html; }, 2000) });
 }
 
@@ -633,11 +648,14 @@ const screens = {
   home: () => {
     if (allNow()) return homeAll();
     const a = st.accounts[st.selected];
-    const bal = pf ? units(pf.balance, 18, 4) : '…';
+    const raw = coinShown();
+    const bal = raw != null ? units(raw, 18, 4) : '…';
+    const t = withVault();
     return `${top(true)}<div class="pad">
       <section class="wallet-card">
         <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
-        <div class="balance"><span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small>${esc(st.network.symbol)}</small></div>
+        ${t ? `<button class="balance tot" data-act="tot-split" type="button" aria-expanded="${splitOpen}" aria-controls="split-slot" title="Account and Quantum vault">` : '<div class="balance">'}${st.network.oysbio ? '<img class="bal-coin" src="icons/coin.svg" alt="">' : ''}<span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small id="bal-unit">${t && !t.unavailable ? `Total ${esc(st.network.symbol)}` : esc(st.network.symbol)}</small>${t ? '</button>' : '</div>'}
+        <div id="split-slot">${splitHtml()}</div>
         <div id="fiat-slot">${fiatTotalHtml()}</div>
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
       </section>
@@ -680,25 +698,31 @@ const screens = {
     const q = view.quote;
     if (q) {
       const a = st.accounts[st.selected];
-      const total = t ? null : (() => { const x = toUnits(view.amount, 18), f = toUnits(q.maxFee, 18); return x == null || f == null ? null : plain(x + f, 18); })();
+      const fee = q.split ? q.totalFee : q.maxFee;
+      const total = t ? null : (() => { const x = toUnits(view.amount, 18), f = toUnits(fee, 18); return x == null || f == null ? null : plain(x + f, 18); })();
+      const parts = q.split ? [Number(q.fromAccount) > 0 ? `${coinPic(false)}from account ${esc(trim(q.fromAccount))} ${esc(st.network.symbol)}` : '', Number(q.fromVault) > 0 ? `${coinPic(true)}from Quantum vault ${esc(trim(q.fromVault))} ${esc(st.network.symbol)}${q.trial ? ' (Trial)' : ''}` : ''].filter(Boolean) : [];
       const own = st.accounts.find((x) => same(x.address, view.to));
       return `${top(true)}<form class="pad" data-form="send">
         ${head('Check and send')}
         <input type="hidden" id="as" name="asset" value="${esc(view.asset || '')}"><input type="hidden" id="to" name="to" value="${esc(view.to || '')}"><input type="hidden" id="am" name="amount" value="${esc(view.amount || '')}">
         <section class="card rev">
           <div class="rev-sum">${icon}<b>${esc(view.amount)}<small>${esc(sym)}</small></b>${amountWorth(view.amount, view.asset)}</div>
+          ${parts.length ? `<p class="rev-split" id="rev-split">${parts.join(' <span class="muted">+</span> ')}</p>` : ''}
           <div class="rev-way"><span class="rail"><i></i></span>
             <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
             <div class="stop">To${own ? ` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
-          <dl class="kv"><dt>Network</dt><dd>${esc(st.network.name)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(st.network.symbol)}</dd>${total == null ? `<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : `<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
+          <dl class="kv"><dt>Network</dt><dd>${esc(st.network.name)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(fee))} ${esc(st.network.symbol)}${parts.length > 1 ? ' <span class="muted">(2 transactions)</span>' : ''}</dd>${total == null ? `<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : `<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
         </section>
+        ${q.split && Number(q.fromVault) > 0 ? `${q.customRpc ? `<div class="note warn">This network uses your own RPC. The check that key #${esc(String(q.key))} has not signed elsewhere trusts that RPC.</div>` : ''}${q.fresh ? '<div class="note warn">This browser has not signed for this vault before. If another device signed a vault transfer that never arrived, send that one from there first.</div>' : ''}${parts.length > 1 ? '<p class="small muted r-fine">The vault part is sent first. If it fails, the account part is not sent.</p>' : ''}` : ''}
         ${q.enough ? (own || sentBefore(view.to) ? '' : '<p class="small muted r-fine">First payment to this address from this wallet. A payment cannot be taken back: compare the address once more.</p>') : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row"><button class="btn ghost" data-act="send-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send now'}</button></div>
       </form>`;
     }
-    const held = t ? units(t.balance, t.decimals) : pf ? units(pf.balance) : '…';
+    const tv = !t && withVault() && !same(view.to, withVault().vaultAddress) ? withVault() : null;
+    const src = tv ? view.src || 'auto' : '';
+    const held = t ? units(t.balance, t.decimals) : tv ? units(src === 'vault' ? tv.vault || '0' : src === 'account' ? tv.account : tv.total) : pf ? units(pf.balance) : '…';
     const amount = view.amount || '';
     return `${top(true)}<form class="pad" data-form="send">
       ${head('Send', esc(st.network.name))}
@@ -709,6 +733,7 @@ const screens = {
           <div class="s-fiat" id="am-fiat">${amountWorth(amount, view.asset)}</div>
           <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
           <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
+          ${tv ? `<input type="hidden" name="src" value="${esc(src)}"><div class="chips s-src" role="group" aria-label="Pay from"><span class="small muted">From</span>${[['auto', 'Auto'], ['account', 'Account'], ['vault', 'Quantum vault']].map(([k, l]) => `<button class="chip" data-act="src" data-src="${k}" type="button" aria-pressed="${src === k}">${l}</button>`).join('')}</div>` : ''}
         </div>
       </section>
       <section class="card s-to">
@@ -1017,9 +1042,10 @@ const screens = {
       return `${top(true)}<div class="pad">
         ${head(title, 'Hash-based one-time keys')}
         <div class="card">${empty('hash', `The quantum vault runs on OysBio Chain only, not on ${esc(q.networkName)}.`)}</div>
+        <p class="small muted">Switch takes you to OysBio Mainnet, where the vault is a trial and uses real OYS. The OysBio Testnet has it too: choose it in the network list.</p>
         ${noteHtml()}
         <div class="spacer"></div>
-        <div class="row">${backBtn()}<button class="btn" data-act="qswitch" type="button">Switch to OysBio Chain</button></div>
+        <div class="row">${backBtn()}<button class="btn" data-act="qswitch" type="button">Switch to OysBio Mainnet</button></div>
       </div>`;
     }
     if (q.noPhrase) {
@@ -1040,9 +1066,9 @@ const screens = {
           <li>${ic('key')}<div><b>A new key for every transfer</b><span>Each one names the next. A used key never signs again.</span></div></li>
           <li>${ic('words')}<div><b>From your recovery phrase</b><span>Same words, same vault. Nothing new to write down.</span></div></li>
         </ul>
-        <dl class="card kv flat"><dt>Vault address</dt><dd class="mono">${esc(short(q.address))}</dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
+        <dl class="card kv flat"><dt>Vault address</dt><dd><span class="mono">${esc(short(q.address))}</span> <span class="small muted">${esc(`${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only`)}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
         ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee.${q.testnet ? ' Get test coins from the faucet first.' : ''}</div>`}
-        <p class="small muted">${q.trial ? 'Trial on Mainnet: the vault contract is verified, not audited.' : 'The vault contract is verified, not audited.'}</p>
+        <p class="small muted">${q.trial ? 'Trial on Mainnet. ' : ''}The vault's source code is published (OysBioQuantumVault.sol); it is not audited, and your vault may show as unverified on the explorer.</p>
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row">${backBtn()}<button class="btn" data-act="qcreate" type="button"${busy || !q.enough ? ' disabled' : ''}>Create vault</button></div>
@@ -1056,11 +1082,12 @@ const screens = {
     return `${top(true)}<div class="pad">
       ${head(title, `From ${esc(q.wallet)} · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet · Trial'}`)}
       <section class="card qcard">
-        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" type="button" title="Copy the vault address">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Not audited'}</span></div>
+        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" data-done="${esc(`Copied · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only`)}" type="button" title="${esc(`Copy the vault address: it works on ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only. Coins sent to it on any other network are lost.`)}">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Not audited'}</span></div>
         <div class="qbal"><span id="qbal">${esc(units(q.balance, 18, 4))}</span><small>${esc(q.symbol)}</small></div>
         ${q.tokens && q.tokens.length ? `<p class="small muted qtok">${q.tokens.slice(0, 3).map((t) => `${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`).join(' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
         <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
       </section>
+      ${(q.others || []).length ? `<div class="note warn">These words also have a vault made by an earlier wallet version: ${q.others.map((a) => `<span class="mono">${esc(short(a))}</span>`).join(', ')}. It is not lost: its keys still come from your words.</div>` : ''}
       ${q.keyOk ? '' : `<div class="note bad">The key on chain is not key #${esc(q.nonce)} of ${esc(q.wallet)}. Nothing can be signed from this browser.</div>`}
       ${p ? `<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it${p.found ? ' (from another browser or device)' : ''}, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
       ${q.spent ? `<div class="note bad">Key #${esc(q.nonce)} has signed in this browser before, and that record is gone. It will not sign again: send its transfer from the browser that signed it.</div>` : ''}
@@ -1069,7 +1096,7 @@ const screens = {
         <button class="action" data-act="qfund" type="button"><span class="fi">${ic('receive')}</span>Add ${esc(q.symbol)}</button>
         ${q.explorer ? `<a class="action" href="${esc(q.explorer)}/address/${esc(q.address)}" target="_blank" rel="noreferrer"><span class="fi">${ic('globe')}</span>Explorer</a>` : ''}
       </div>
-      <p class="small muted">Fees are paid by ${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span>, which has no power over the vault. Use the vault from one browser at a time.</p>
+      <p class="small muted">Fees are paid by ${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span>, which has no power over the vault. Use the vault from one browser at a time. Its address works on ${esc(q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet')} only: coins sent to it on another network are lost.</p>
       ${noteHtml()}
       <div class="spacer"></div>
     </div>`;
@@ -1089,7 +1116,9 @@ const screens = {
         <div><label for="am">Amount</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="qmax" type="button">Max</button></div></div>
       </div>
       ${qq ? `<dl class="card kv"><dt>Signed by</dt><dd>Key #${esc(qq.key)} · next #${esc(qq.key + 1)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(qq.maxFee))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} · ${esc(trim(qq.payerBalance))} ${esc(q.symbol)}</dd></dl>
-        ${qq.enough ? '' : `<div class="note bad">${esc(payer.name)} has not enough ${esc(q.symbol)} for the fee.</div>`}` : ''}
+        ${qq.enough ? '' : `<div class="note bad">${esc(payer.name)} has not enough ${esc(q.symbol)} for the fee.</div>`}
+        ${qq.customRpc ? `<div class="note warn">This network uses your own RPC, not the built-in one. The check that key #${esc(String(qq.key))} has not signed elsewhere trusts that RPC.</div>` : ''}
+        ${qq.fresh ? `<div class="note warn">This browser has not signed for this vault before. If another browser or device signed a vault transfer that never arrived, send that one from there first: a one-time key must never sign two different transfers.</div>` : ''}` : ''}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="quantum" type="button">Cancel</button><button class="btn" type="submit"${busy || (qq && !qq.enough) ? ' disabled' : ''}>${qq ? 'Sign and send' : 'Review'}</button></div>
@@ -1645,7 +1674,7 @@ function loadAll(force) {
   };
   call('portfolioAll', { test: showTest }).finally(() => { if (pfAllBusy === key) pfAllBusy = ''; }).then((r) => {
     if (key !== pfAllKey) return;
-    pfAll = { parts: (r.parts || []).map((p) => ({ net: st.networks.find((n) => n.key === p.key), pf: p.pf || null, failed: !!p.failed })).filter((p) => p.net) };
+    pfAll = { parts: (r.parts || []).map((p) => ({ net: st.networks.find((n) => n.key === p.key), pf: p.pf || null, vault: p.vault, failed: !!p.failed })).filter((p) => p.net) };
     paint();
   }).catch(() => { if (key === pfAllKey) { pfAll = { parts: [] }; paint(); } });
   call('prices').then((r) => { px = r; paint(); }).catch(() => {});
@@ -1654,14 +1683,21 @@ function loadAll(force) {
 async function loadAssets(force) {
   if (allNow()) return loadAll(force);
   const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
-  if (key !== pfKey) { pf = null; feed = null; pfKey = key; } else if (!force && pf && feed) return;
+  if (key !== pfKey) { pf = null; feed = null; tot = null; splitOpen = false; pfKey = key; } else if (!force && pf && feed) return;
   let first = !pf;
   const paint = () => {
     if (key !== pfKey) return;
     const l = document.getElementById('list');
     if (l) l.innerHTML = listHtml();
     const b = document.getElementById('bal');
-    if (b && pf) { b.textContent = units(pf.balance, 18, 4); b.dataset.size = sizeOf(b.textContent); }
+    if (b && coinShown() != null) {
+      b.textContent = units(coinShown(), 18, 4); b.dataset.size = sizeOf(b.textContent);
+      // the vault became known (or not) after the card was drawn: draw the card once more
+      const card = b.closest('.balance');
+      if (card && card.classList.contains('tot') !== !!withVault() && view.name === 'home') { render().catch(() => {}); return; }
+    }
+    const sp = document.getElementById('split-slot');
+    if (sp) sp.innerHTML = splitHtml();
     // Send opened before the balances were read
     if (first && view.name === 'send' && !view.quote && !busy && document.getElementById('as')) { first = false; sendKeep(); render().catch(() => {}); }
     const f = document.getElementById('fiat-slot');
@@ -1670,6 +1706,8 @@ async function loadAssets(force) {
     if (c && pf && pf.nfts.length && !c.querySelector('.count')) c.insertAdjacentHTML('beforeend', ` <span class="count">${pf.nfts.length}</span>`);
   };
   call('portfolio').then((r) => { if (key === pfKey) { pf = r; paint(); } }).catch(() => {});
+  // the account and its quantum vault as one OYS figure (0.10.8); without it the account alone is shown
+  if (st.network.oysbio) call('oysTotal').then((r) => { if (key === pfKey) { tot = { ...r, key }; paint(); } }).catch(() => { if (key === pfKey) { tot = null; paint(); } });
   // prices are the same for every network and account; a failure only leaves the values out
   if (!st.network.testnet) call('prices').then((r) => { px = r; paint(); }).catch(() => {});
   call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); });
@@ -1827,6 +1865,23 @@ async function fillAmount(pct) {
       if (raw <= 0n) throw new Error(`You hold no ${t.symbol}.`);
       amount = plain(share(raw), t.decimals);
       hint = `${pct >= 100 ? 'All' : pct + '%'} of ${units(t.balance, t.decimals)} ${t.symbol}`;
+    } else if (view.name === 'send' && withVault() && !same(v.to, withVault().vaultAddress)) {
+      // the combined balance (0.10.8): Auto = account + vault minus the fees of both transactions; Account / Quantum
+      // vault = that source only (core/combined.js maxSend, in the background with fresh balances and fees)
+      const src = v.src || view.src || 'auto';
+      const r = await call('spendableTotal', { to: v.to, mode: src });
+      const max = BigInt(r.max);
+      const held = src === 'vault' ? BigInt(r.vault || '0') : src === 'account' ? BigInt(r.account) : BigInt(r.account) + BigInt(r.vault || '0');
+      const want = share(held);
+      amount = plain(want > max ? max : want, 18);
+      const kept = BigInt(r.fee);
+      hint = pct < 100 && want <= max
+        ? `${pct}% of ${units(held)} ${st.network.symbol}`
+        : src === 'vault'
+          ? `All of the quantum vault; the account pays the fee (up to ${feeText(plain(kept, 18))} ${st.network.symbol})`
+          : BigInt(r.fromVault) > 0n && BigInt(r.fromAccount) > 0n
+            ? `Max: account + quantum vault, keeping ${feeText(plain(kept, 18))} ${st.network.symbol} for the fees of both transactions`
+            : `Max keeps ${feeText(plain(kept, 18))} ${st.network.symbol} for the fee`;
     } else {
       const r = await call('spendable', { to: view.name === 'swap' ? undefined : v.to });
       // a swap uses up to about 20 times the gas of a plain transfer: keep that much back for its fee
@@ -1910,6 +1965,15 @@ app.addEventListener('click', async (e) => {
       return;
     }
     if (act === 'send-edit') { view = { ...view, quote: null }; note = null; return render(); }
+    if (act === 'tot-split') {
+      splitOpen = !splitOpen;
+      b.setAttribute('aria-expanded', String(splitOpen));
+      const sp = document.getElementById('split-slot');
+      if (sp) sp.innerHTML = splitHtml();
+      return;
+    }
+    // where one OYS payment comes from (0.10.8): the wallet chooses (Auto), or the account or the vault alone
+    if (act === 'src') { sendKeep({ src: b.dataset.src, quote: null }); note = null; return render(); }
     if (act === 'soon') { note = { kind: 'ok', text: b.dataset.what + ' is coming soon to OysBio Wallet.' }; return render(); }
     if (act === 'backup-done') return go('home');
     if (act === 'hide-phrase') return go('settings');
@@ -2518,9 +2582,13 @@ app.addEventListener('submit', async (e) => {
         const nft = f.dataset.form === 'send-nft';
         const multi = nft && view.nft.kind === 'ERC-1155';
         const args = nft ? { to: v.to, nft: view.nft.token, tokenId: view.nft.tokenId, kind: view.nft.kind, amount: multi ? v.amount : undefined, network: st.network.key } : { to: v.to, amount: v.amount, token: v.asset || undefined, network: st.network.key };
-        if (!view.quote || view.net !== st.network.key || view.to !== v.to || ((!nft || multi) && view.amount !== v.amount) || (!nft && (view.asset || '') !== (v.asset || ''))) {
-          const quote = await call('quote', args);
-          view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', quote, net: args.network };
+        // OYS with a quantum vault on this network: one payment from the combined balance (0.10.8)
+        // a payment INTO the vault is the plain transfer from the account it always was (adding to the vault stays explicit)
+        const combined = !nft && !v.asset && !!withVault() && !same(v.to, withVault().vaultAddress);
+        const src = combined ? v.src || view.src || 'auto' : '';
+        if (!view.quote || view.net !== st.network.key || view.to !== v.to || ((!nft || multi) && view.amount !== v.amount) || (!nft && (view.asset || '') !== (v.asset || '')) || !!view.quote.split !== combined || (combined && view.quote.mode !== src)) {
+          const quote = combined ? await call('quoteTotal', { from: shown(), to: v.to, amount: v.amount, network: st.network.key, mode: src }) : await call('quote', args);
+          view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', src: src || view.src, quote, net: args.network };
           note = null;
           return render();
         }
@@ -2528,9 +2596,24 @@ app.addEventListener('submit', async (e) => {
         await render();
         // signed only on the network of the review: the wallet refuses if a site switched it since
         let r;
+        const q = view.quote;
+        if (q.split) {
+          try {
+            r = await call('sendTotal', { from: shown(), to: view.to, amount: view.amount, network: view.net, mode: q.mode, fromAccount: q.fromAccount, fromVault: q.fromVault, vault: q.vault, maxFee: q.maxFee, vaultMaxFee: q.vaultMaxFee });
+          } catch (e) { view.quote = null; throw e; }
+          busy = false;
+          pf = null; feed = null; tot = null;
+          tab = 'activity';
+          await go('home');
+          const hs = [r.vault && r.vault.hash ? `vault ${short(r.vault.hash)}` : '', r.account && r.account.hash ? `account ${short(r.account.hash)}` : ''].filter(Boolean).join(', ');
+          note = r.stopped ? { kind: 'bad', text: `The vault part failed inside the vault (${short(r.vault.hash)}); its coins stayed there. The account part was not sent.` }
+            : r.accountError ? { kind: 'bad', text: `The vault part was sent (${short(r.vault.hash)}). The account part was not: ${r.accountError}` }
+              : { kind: 'ok', text: `Sent. ${hs}` };
+          return render();
+        }
         try { r = await call('send', { from: shown(), ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e) { view.quote = null; throw e; }
         busy = false;
-        pf = null; feed = null;
+        pf = null; feed = null; tot = null;
         tab = 'activity';
         await go('home');
         note = { kind: 'ok', text: `Sent. Transaction ${short(r.hash)}` };

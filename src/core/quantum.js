@@ -1,4 +1,4 @@
-// OysBio quantum vault in the wallet (testnet only): a vault contract whose only key is a hash-based one-time
+// OysBio quantum vault in the wallet (both OysBio networks; a trial on Mainnet since 0.10.7): a vault contract whose only key is a hash-based one-time
 // signature (Winternitz, w = 16, over keccak256), made from the user's recovery phrase.
 //
 // The scheme is the one of contracts/src/OysBioQuantumVault.sol and contracts/scripts/quantum-vault.mjs (the parity
@@ -29,8 +29,6 @@ export const CHAINS = 67;
 const STEPS = 15;
 export const DOMAIN = keccak256(stringToHex('OysBio Quantum Vault v1'));
 const KEY_TAG = keccak256(stringToHex('OysBio Quantum Vault key'));
-const MASTER_TAG = keccak256(stringToHex('OysBio Quantum Vault master v2'));
-const SALT_TAG = keccak256(stringToHex('OysBio Quantum Vault salt v1'));
 
 // CreateX (the same address on every chain that has it; on OysBio Chain since blocks 192877 and 298346, verified).
 export const CREATEX = '0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed';
@@ -47,6 +45,26 @@ export const QUANTUM_NETWORKS = {
   mainnet: { createx: CREATEX, genesis: '0x0c2a77053c33b3b796c15daf41232c6065b76aafc775231058f3d7b80396c441' },
   testnet: { createx: CREATEX, genesis: '0x43c1d2bf71ef87c4b8232bb3739f829d53760498ef398d911c386abcc624aa45' },
 };
+
+// Every way a released wallet has made vaults (QV-2, 0.10.8): the master tag, the creation code and the genesis of each
+// network it was used on, and the salt tag, the deployer and the vault index (review QR12). The vault address follows from all of them, so a release that changes any of them must ADD an
+// entry at the top and never remove or edit an old one: the wallet scans every entry for deployed vaults, so a vault
+// made by an earlier release is still found and still signs. The first entry is the one new vaults are created with.
+// (The 0.7.3 test build used other values on the Testnet only; it never reached the store, so it is not listed.)
+export const DERIVATIONS = [
+  {
+    id: 'master-v2/vault-0.1.1',
+    masterTag: 'OysBio Quantum Vault master v2',
+    saltTag: 'OysBio Quantum Vault salt v1',
+    createx: CREATEX, // the CREATE2 deployer; its guarded salt is guardedSalt(chainId, vaultIndex)
+    vaultIndex: 0,
+    code: { version: CODE.version, bytecode: CODE.bytecode, constructor: CODE.constructor, bytecodeSha256: CODE.bytecodeSha256 },
+    genesis: { mainnet: QUANTUM_NETWORKS.mainnet.genesis, testnet: QUANTUM_NETWORKS.testnet.genesis },
+  },
+];
+/** The derivations to scan on one network (key as in core/networks.js) whose genesis is `genesis`, newest first. */
+export const derivationsFor = (netKey, genesis) =>
+  DERIVATIONS.filter((d) => d.genesis[netKey] && String(d.genesis[netKey]).toLowerCase() === String(genesis || '').toLowerCase());
 
 export const VAULT_ABI = [
   { type: 'function', name: 'keyHash', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
@@ -68,6 +86,10 @@ export const VAULT_ABI = [
       { name: 'nextKeyHash', type: 'bytes32', indexed: false },
     ],
   },
+  // the reverts of execute, so a dry run that fails says why (review QR6)
+  { type: 'error', name: 'BadSignature', inputs: [] },
+  { type: 'error', name: 'ZeroKey', inputs: [] },
+  { type: 'error', name: 'NotEnoughGas', inputs: [] },
 ];
 export const EXECUTE_SELECTOR = toFunctionSelector('execute(address,uint256,bytes,uint256,bytes32,bytes32[67])');
 export const CREATEX_ABI = [
@@ -142,28 +164,81 @@ export function messageHash({ chainId, vault, nonce, to, value = 0n, data = '0x'
 }
 
 /** The master secret of the vault of a recovery phrase on one network (one genesis). Kept in memory only, never stored. */
-export function masterOf(mnemonic, chainId, genesis, vaultIndex = 0) {
+export function masterOf(mnemonic, chainId, genesis, vaultIndex = 0, derivation = DERIVATIONS[0]) {
   const seed = toHex(mnemonicToSeedSync(String(mnemonic)));
+  const tag = keccak256(stringToHex(derivation.masterTag));
   return keccak256(encodeAbiParameters(
     [{ type: 'bytes32' }, { type: 'bytes' }, { type: 'uint256' }, { type: 'bytes32' }, { type: 'uint256' }],
-    [MASTER_TAG, seed, BigInt(chainId), hex32(genesis), BigInt(vaultIndex)],
+    [tag, seed, BigInt(chainId), hex32(genesis), BigInt(vaultIndex)],
   ));
 }
-export const saltOf = (master) => keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }], [SALT_TAG, hex32(master)]));
+export const saltOf = (master, saltTag = DERIVATIONS[0].saltTag) => keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }], [keccak256(stringToHex(saltTag)), hex32(master)]));
 
 /** The code that creates the vault: the verified creation code of OysBioQuantumVault (pinned) with its two arguments. */
-export const initCodeOf = (salt, firstKeyHash) => encodeDeployData({ abi: [CODE.constructor], bytecode: CODE.bytecode, args: [hex32(salt), hex32(firstKeyHash)] });
+export const initCodeOf = (salt, firstKeyHash, code = DERIVATIONS[0].code) => encodeDeployData({ abi: [code.constructor], bytecode: code.bytecode, args: [hex32(salt), hex32(firstKeyHash)] });
 
 /** The vault's address: CREATE2 by CreateX, fixed by the chain id and the init code (so by the phrase). */
-export const vaultAddressOf = (chainId, initCode, vaultIndex = 0) =>
-  getContractAddress({ opcode: 'CREATE2', from: CREATEX, salt: guardedSalt(chainId, vaultIndex), bytecodeHash: keccak256(initCode) });
+export const vaultAddressOf = (chainId, initCode, vaultIndex = 0, createx = CREATEX) =>
+  getContractAddress({ opcode: 'CREATE2', from: createx, salt: guardedSalt(chainId, vaultIndex), bytecodeHash: keccak256(initCode) });
 
 /** Everything about the vault of a phrase on one network. `master` is secret: it stays in the background. */
-export function vaultOf(mnemonic, chainId, genesis, vaultIndex = 0) {
-  const master = masterOf(mnemonic, chainId, genesis, vaultIndex);
-  const salt = saltOf(master);
-  const initCode = initCodeOf(salt, keyHash(salt, master, 0));
-  return { master, salt, initCode, address: vaultAddressOf(chainId, initCode, vaultIndex), vaultIndex };
+export function vaultOf(mnemonic, chainId, genesis, vaultIndex = 0, derivation = DERIVATIONS[0]) {
+  const master = masterOf(mnemonic, chainId, genesis, vaultIndex, derivation);
+  const salt = saltOf(master, derivation.saltTag);
+  const initCode = initCodeOf(salt, keyHash(salt, master, 0), derivation.code);
+  return { master, salt, initCode, address: vaultAddressOf(chainId, initCode, vaultIndex, derivation.createx), vaultIndex, derivation: derivation.id };
+}
+
+// ---- before a real signature: a dry run with a throw-away key (QV-1, 0.10.8) ----
+// A real one-time signature must never leave the browser except in the transaction that is broadcast: an eth_call or
+// eth_estimateGas that carries it hands it to the RPC operator without putting it on chain, where no later lookup can
+// find it. The dry run signs the same call with a random key that exists only here, and the eth_call replaces the
+// vault's keyHash (storage slot 0; `salt` is immutable, `nonce` is slot 1) by that key's hash through a state override.
+// Every check of execute runs (signature, key switch, gas, the call itself); nothing of the vault's own keys is in it.
+export const KEYHASH_SLOT = pad('0x0', { size: 32 });
+export function dryRun({ chainId, vault, salt, nonce, to, value = 0n, data = '0x', minGas }, random32) {
+  const throwaway = hex32(random32);
+  const kh = keyHash(salt, throwaway, 0);
+  const next = keyHash(salt, throwaway, 1);
+  const m = messageHash({ chainId, vault, nonce, to, value, data, minGas, nextKeyHash: next });
+  const sig = sign(salt, throwaway, 0, m);
+  return {
+    args: [to, BigInt(value), data, BigInt(minGas), next, sig],
+    stateOverride: [{ address: vault, stateDiff: [{ slot: KEYHASH_SLOT, value: kh }] }],
+  };
+}
+
+/**
+ * What a failed dry run means (review QR6). An RPC without state overrides (or any other trouble that is not a revert)
+ * leaves the check of the call from the vault (quantumCall) as the only one: { ran: false, why: 'unsupported' }. BadSignature
+ * means the RPC ignored the override (the throw-away key is not the vault's): { ran: false, why: 'ignored' }. Every other
+ * revert would also revert the real transfer and use up the key: { refuse: message }.
+ */
+// contract audit SC3 (Info): the vault checks its gas before the cost of copying the calldata, so a very large call could
+// pass the check and still run short. The wallet signs no execute whose calldata is above 32 KB.
+export const MAX_CALL_DATA = 32 * 1024;
+export function callDataCheck(data = '0x') {
+  const hex = String(data || '0x');
+  if (!/^0x([0-9a-fA-F]{2})*$/.test(hex)) throw new Error('The call data is not valid. Nothing was signed.');
+  if ((hex.length - 2) / 2 > MAX_CALL_DATA) throw new Error('The call data is larger than 32 KB. The vault does not sign it. Nothing was signed.');
+}
+export function dryRunVerdict(e) {
+  const reverted = e && typeof e.walk === 'function' ? e.walk((x) => x && x.name === 'ContractFunctionRevertedError') : null;
+  if (!reverted) return { ran: false, why: 'unsupported' };
+  const name = reverted.data && reverted.data.errorName;
+  if (name === 'BadSignature') return { ran: false, why: 'ignored' };
+  if (name === 'NotEnoughGas') return { refuse: 'The vault would not have enough gas for this transfer. Nothing was signed.' };
+  if (name === 'ZeroKey') return { refuse: 'The vault refuses an empty next key. Nothing was signed.' };
+  return { refuse: 'The transfer would fail inside the vault. Nothing was signed.' };
+}
+
+// ---- a token that answers false (QV-10, 0.10.8) ----
+/** For an ERC-20 transfer(…) call: true when the eth_call answered a 32-byte false (the token refused without a revert). */
+export function tokenSaidNo(callData, returned) {
+  if (String(callData || '').slice(0, 10).toLowerCase() !== '0xa9059cbb') return false;
+  const r = String(returned || '0x');
+  if (!/^0x[0-9a-fA-F]*$/.test(r) || r.length < 66) return false; // no answer (older tokens): the revert check decides
+  return BigInt(r.slice(0, 66)) === 0n;
 }
 
 // ---- the journal of one vault ----
@@ -230,6 +305,156 @@ export function signedBy(input, { chainId, vault, salt, index, keyHash: kh }) {
     return null;
   }
   return { m, to: getAddress(to), value: value.toString(), data, minGas: minGas.toString(), nextKeyHash };
+}
+
+// ---- the lookup of a key's public signature (QV-1, 0.10.8; review QR3, QR4, QR5, QR11) ----
+// What the vault records on chain: `nonce`, `keyHash` and an Executed event per key that ran. A signature that was
+// broadcast but reverted (out of gas, a send that failed) or is still pending is NOT on chain state, so the lookup reads
+// the vault's execute() calls: the pending block, the explorer's list of the vault's execute() calls
+// (/api/vault-calls: deposits and other transactions are not in it, so nobody can bury a signature under cheap
+// transfers), and the blocks the explorer has not indexed yet. An explorer without that list is read through the
+// address list instead (every page). The Executed events (on-chain truth) only narrow the window: key #n becomes
+// current in the block where key #n-1 ran, and no wallet signs with it before; the window starts LOOKUP_MARGIN blocks
+// before that block. If any part cannot be read, or the window holds more than the bounds, the lookup throws and
+// nothing is signed (the recovery path is in docs/quantum-vault.md, "When the check refuses").
+export const LOOKUP_MAX_CALLS = 10000; // execute() calls in the window whose input is read (each one paid for)
+export const LOOKUP_MAX_PAGES = 400; // explorers without /api/vault-calls: pages of the address list (its own limit)
+export const LOOKUP_MAX_LAG = 64; // blocks the explorer may be behind; they are read from the RPC
+export const LOOKUP_MARGIN = 64; // blocks before the event that made the key current (a reorganised block)
+/** The lookup's own error: shown as it is, "Nothing was signed" included. */
+export class LookupRefused extends Error {}
+
+/**
+ * Finds a public signature of key `index` of the vault. `io` reads the network (all async):
+ *   pending()        → [{ hash, to, input }] of the pending block (may throw: optional)
+ *   executed()       → [{ nonce, blockNumber }] of the vault's Executed events (may throw: then the window is all history)
+ *   head()           → the latest block number
+ *   calls(from, before) → the explorer's JSON of /api/vault-calls/<vault>?from=&before= (an error with status 404:
+ *                      an older explorer; optional)
+ *   page(p)          → the explorer's JSON of /api/address/<vault>?tab=txs&page=p (throw when unreachable)
+ *   tx(hash)         → { to, input } or null
+ *   block(number)    → [{ hash, to, input }] of a mined block
+ * Returns { ...signedBy, hash } or null; throws LookupRefused when it cannot be sure.
+ */
+export async function findPublished(io, { chainId, vault, salt, index, keyHash: kh }) {
+  const look = { chainId, vault, salt, index, keyHash: kh };
+  const fail = (why) => new LookupRefused(`${why} Key #${index} was not checked against transfers signed elsewhere, so nothing was signed. Try again in a moment.`);
+  const inputs = [];
+  const seen = new Set();
+  const add = (hash, input) => {
+    const h = String(hash || '').toLowerCase();
+    if (h && seen.has(h)) return;
+    if (h) seen.add(h);
+    inputs.push({ hash, input });
+  };
+  try {
+    for (const t of (await io.pending()) || []) if (t && same(t.to, vault)) add(t.hash, t.input);
+  } catch { /* an RPC without a pending block: the explorer below still answers */ }
+  const head = Number(await io.head());
+  if (!Number.isSafeInteger(head) || head < 0) throw fail('The network did not say which block is the latest.');
+  // the window: from the block where key #index became current (the Executed event of key #index-1), on chain
+  let from = 0;
+  let ev = null;
+  try {
+    ev = (await io.executed()) || [];
+  } catch { /* no logs: the whole history is read */ }
+  if (ev) {
+    // an event from a block the network does not have yet would move the window past the explorer's rows (QR11)
+    if (ev.some((e) => !(Number(e.blockNumber) >= 0 && Number(e.blockNumber) <= head))) throw fail('The network reported vault events from blocks it does not have.');
+    const nonces = new Set(ev.map((e) => Number(e.nonce)));
+    const consistent = ev.length === index && [...Array(index).keys()].every((k) => nonces.has(k));
+    if (consistent && index >= 1) from = Math.max(0, Number(ev.find((e) => Number(e.nonce) === index - 1).blockNumber) - LOOKUP_MARGIN);
+  }
+  const listed = [];
+  let indexed;
+  let first;
+  if (typeof io.calls === 'function') {
+    try {
+      first = await io.calls(from, null);
+    } catch (e) {
+      if (!(e && e.status === 404)) throw fail('The explorer could not be reached.');
+    }
+  }
+  if (first !== undefined) {
+    // only the vault's execute() calls, newest first, page by page along the explorer's cursor
+    let j = first;
+    const cursors = new Set();
+    for (;;) {
+      if (!j || !Array.isArray(j.calls)) throw fail('The explorer answered without a list of vault calls.');
+      if (j === first) indexed = j.indexed;
+      for (const t of j.calls) if (t && t.hash) listed.push(t.hash);
+      if (listed.length > LOOKUP_MAX_CALLS) throw fail(`The vault has more than ${LOOKUP_MAX_CALLS} vault calls to check since its key last changed.`);
+      if (j.next == null) break;
+      if (typeof j.next !== 'string' || cursors.has(j.next)) throw fail('The explorer gave a broken list of vault calls.');
+      cursors.add(j.next);
+      try {
+        j = await io.calls(from, j.next);
+      } catch {
+        throw fail('The explorer could not be reached.');
+      }
+    }
+  } else {
+    // an explorer without /api/vault-calls: every page of the address list down to the window
+    let done = false;
+    let size = 0;
+    for (let p = 1; p <= LOOKUP_MAX_PAGES && !done; p++) {
+      let j;
+      try {
+        j = await io.page(p);
+      } catch {
+        throw fail('The explorer could not be reached.');
+      }
+      if (!j || !Array.isArray(j.txs)) throw fail('The explorer answered without a list of transactions.');
+      if (p === 1) indexed = j.indexed;
+      // the end of the list is a short page, so the size of a page must be known (QR4)
+      size = j.pageSize;
+      if (!Number.isInteger(size) || size <= 0) throw fail('The explorer did not say how many transactions a page holds.');
+      for (const t of j.txs) {
+        if (!t) continue;
+        if (Number.isFinite(Number(t.block)) && Number(t.block) < from) { done = true; break; }
+        if (same(t.method, EXECUTE_SELECTOR)) listed.push(t.hash);
+      }
+      if (j.txs.length < size) done = true;
+    }
+    if (!done) throw fail(`The vault has more than ${LOOKUP_MAX_PAGES * size} transactions to check since its key last changed.`);
+  }
+  // how far the explorer has indexed: without it, blocks it has not read yet would be skipped (QR3; -1 after a reset)
+  if (!Number.isInteger(indexed) || indexed < 0) throw fail('The explorer did not say how far it has read the chain.');
+  // blocks the explorer has not indexed yet: read from the RPC (an explorer ahead of this RPC is fine)
+  if (head > indexed) {
+    if (head - indexed > LOOKUP_MAX_LAG) throw fail(`The explorer is ${head - indexed} blocks behind the network.`);
+    for (let b = Math.max(indexed + 1, from); b <= head; b++) {
+      let txs;
+      try {
+        txs = await io.block(b);
+      } catch {
+        throw fail(`Block ${b} could not be read.`);
+      }
+      for (const t of txs || []) if (t && same(t.to, vault)) add(t.hash, t.input);
+    }
+  }
+  const check = (list) => {
+    for (const x of list) {
+      const f = signedBy(x.input, look);
+      if (f) return { ...f, hash: x.hash };
+    }
+    return null;
+  };
+  const early = check(inputs);
+  if (early) return early;
+  // the listed calls, newest first, read in batches; the first signature of the key ends the search
+  const todo = [...new Set(listed.map((h) => String(h).toLowerCase()))].filter((h) => !seen.has(h));
+  for (let i = 0; i < todo.length; i += 20) {
+    const got = await Promise.all(todo.slice(i, i + 20).map((h) => io.tx(h).catch(() => undefined)));
+    const batch = [];
+    got.forEach((tx, k) => {
+      if (!tx) throw fail(`Transaction ${todo[i + k].slice(0, 10)}… could not be read.`);
+      if (same(tx.to, vault)) batch.push({ hash: todo[i + k], input: tx.input });
+    });
+    const f = check(batch);
+    if (f) return f;
+  }
+  return null;
 }
 
 export const VAULT_VERSION = CODE.version;

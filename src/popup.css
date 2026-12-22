@@ -715,3 +715,17 @@ html.in-panel, html.in-panel body { width: 100%; height: 100%; }
 html.in-panel body { width: 100%; min-width: 320px; height: 100vh; }
 html.in-panel #app { height: 100vh; }
 html.in-panel #stage video { width: 100%; }
+
+/* One wallet (0.10.8): the account and its quantum vault as one OYS figure; a tap shows the two parts */
+.balance .bal-coin { width: .62em; height: .62em; margin-right: 10px; align-self: center; flex: none; }
+button.balance.tot { background: none; border: 0; padding: 0; color: inherit; font-family: inherit; cursor: pointer; text-align: left; }
+button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outline-offset: 3px; border-radius: 8px; }
+.wallet-card .split { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; margin-top: 2px; max-width: 100%; overflow: hidden; font-size: 12px; font-weight: 500; color: var(--t2); white-space: nowrap; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); font-variant-numeric: tabular-nums; }
+.mini-coin { position: relative; display: inline-flex; flex: none; width: 14px; height: 14px; }
+.mini-coin img { width: 14px; height: 14px; }
+.mini-coin.locked svg.ic { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; padding: 1px; border-radius: 50%; background: var(--bg, #06221f); fill: none; stroke: currentColor; stroke-width: 2.4; }
+.s-src { align-items: center; margin-top: 4px; }
+.s-src .chip[aria-pressed="true"] { background: var(--soft-2); color: var(--ink); border-color: rgba(232, 246, 236, .32); }
+.rev-split { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0; font-size: 12.5px; color: var(--t2); }
+.chips.s-src { display: flex; grid-template-columns: none; gap: 6px; }
+.chips.s-src .chip { padding: 4px 10px; }
