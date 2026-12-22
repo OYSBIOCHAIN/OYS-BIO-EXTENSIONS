@@ -246,7 +246,16 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
 // ---- internal review of 21 December 2026 (0.10.2) ----
 test('an open Chat or Private page does not keep the wallet unlocked, and the chat sends from the account it showed', () => {
   const bg = read(SRC, 'background.js');
-  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek'\]\);/);
+  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview'\]\);/); // WL1 (22 Dec evening): the page's own looks do not keep the wallet open
+  assert.match(bg, /function boxTurn\(fn\)/); // WL2: one write of the box at a time
+  assert.match(bg, /function saveVault\(vault\) \{\s*return boxTurn\(/);
+  // G1: unlock opens the box and sets the session key in the same turn
+  assert.match(bg, /async unlock\(\{ password \}\) \{[\s\S]{0,400}?await boxTurn\(async \(\) => \{\s+l = await local\(\);[\s\S]{0,160}?openBox\([\s\S]{0,80}?await S\.set\(\{ vault: data, keyRaw/);
+  // G2: a site's transaction keeps the account it was asked for
+  assert.match(bg, /\{ tx: keptTx\(params\[0\]\), network: n\.key, what, who: txWho \}/);
+  assert.match(bg, /p\.kind === 'private' \|\| p\.kind === 'tx'\) && p\.payload\.who && p\.payload\.who !== address\.toLowerCase\(\)/);
+  // G4: the wallet never counts the validators
+  for (const file of ['popup.js', 'background.js', 'core/private-tx.js']) assert.doesNotMatch(read(SRC, ...file.split('/')).split('\n').filter((l) => !/^\s*\/\//.test(l)).map((l) => l.replace(/\s\/\/ [^'"`]*$/, '')).join('\n'), /['"`][^'"`\n]*?(?:\b(?:two|2|three|3) validators|of 3 (?:signed|validators)|Two validators|Fewer than two)/, file); // texts, not comments
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/);
   // what the page asks by itself, every 30 s: only passive actions
   const pageVue = read(SRC, 'private', 'Page.vue');

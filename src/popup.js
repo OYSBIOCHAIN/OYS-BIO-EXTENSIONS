@@ -1026,7 +1026,7 @@ const screens = {
         <button class="action" data-act="go" data-view="privateAdd" type="button"${off ? ' disabled' : ''}><span class="fi">${ic('plus')}</span>Add</button>
         <button class="action" data-act="go" data-view="privateWithdraw" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('receive')}</span>Withdraw</button>
       </div>
-      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Fewer than two validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : d.state === 'stopped' ? '<div class="note warn">The validators have stopped and an operator has to look. Your private balance is kept, and you can still read it.</div>' : ''}
+      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Not enough validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : d.state === 'stopped' ? '<div class="note warn">The validators have stopped and an operator has to look. Your private balance is kept, and you can still read it.</div>' : ''}
       ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Its time is over: check once more, then look at the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
       ${noteHtml()}
       <section class="card list phist" id="phist">${privateHistoryHtml()}</section>
@@ -1082,14 +1082,14 @@ const screens = {
         <dt>Left after</dt><dd>${esc(formatAmount(p.after))} ${sym}</dd>
       </dl>
       ${n > 2 ? '' : `<p class="small muted pfine">${out ? 'The payment out of the vault is a visible transaction on the Testnet. It normally arrives in a minute or two; a large one can come in parts.' : PRIVACY}</p>`}
-      <div class="note warn">${out ? 'Once two validators have signed it, it cannot be undone.' : n > 2 ? 'This cannot be undone.' : 'This cannot be undone. Nobody can bring a sent amount back.'}</div>
+      <div class="note warn">${out ? 'Once the validators have signed it, it cannot be undone.' : n > 2 ? 'This cannot be undone.' : 'This cannot be undone. Nobody can bring a sent amount back.'}</div>
       ${noteHtml()}
       <div class="spacer"></div>
-      <div class="row"><button class="btn ghost" data-act="pback" type="button"${busy ? ' disabled' : ''}>Back</button><button class="btn" data-act="psign" type="button"${busy ? ' disabled' : ''}>${busy ? 'Waiting for 2 validators…' : out ? 'Sign and withdraw' : 'Sign and send'}</button></div>
+      <div class="row"><button class="btn ghost" data-act="pback" type="button"${busy ? ' disabled' : ''}>Back</button><button class="btn" data-act="psign" type="button"${busy ? ' disabled' : ''}>${busy ? 'Waiting for the validators…' : out ? 'Sign and withdraw' : 'Sign and send'}</button></div>
     </div>`;
   },
 
-  // the outcome: "sent" only with a receipt that two validators signed
+  // the outcome: "sent" only with a receipt that enough validators signed
   privateDone: () => {
     const d = view.done;
     const out = /^Withdraw /.test(d.action || '');
@@ -1100,11 +1100,11 @@ const screens = {
       <h1>${good ? (out ? 'Withdrawal accepted' : 'Sent privately') : bad ? 'Not confirmed' : 'Not confirmed yet'}</h1>
       <p class="center pact">${actionHtml(d.action)}</p>
       <dl class="card kv pkv">
-        <dt>Validators</dt><dd>${good ? `${esc(d.signers)} of 3 signed the receipt, checked by this wallet` : bad ? esc(d.problem || 'The receipt is not valid.') : 'Two of three must sign it; that is not done yet.'}</dd>
+        <dt>Validators</dt><dd>${good ? 'Enough validators signed the receipt, checked by this wallet' : bad ? esc(d.problem || 'The receipt is not valid.') : 'Enough validators must sign it; that is not done yet.'}</dd>
         <dt>Order</dt><dd class="mono">${esc(String(d.order || '').slice(0, 18))}…</dd>
       </dl>
       ${good ? `<p class="small muted center">${out ? 'The coins normally arrive in a minute or two, as a visible transaction.' : PRIVACY}</p>`
-        : bad ? '<div class="note bad">The service answered "final", but that answer is not proven by two validators. Treat it as not sent, and do not sign it again. Check again in a moment, or look at the history later.</div>'
+        : bad ? '<div class="note bad">The service answered "final", but that answer is not proven by the validators. Treat it as not sent, and do not sign it again. Check again in a moment, or look at the history later.</div>'
           : '<div class="note warn">The order was handed over. Do not sign it again: if it is taken in, it is paid once. Check again in a moment.</div>'}
       ${noteHtml()}
       <div class="spacer"></div>
@@ -1125,7 +1125,7 @@ const screens = {
         ${list ? recipientsHtml(list.map(([x, v]) => [x, v]), list.length === 1) : other ? `<p class="small muted center">${e.kind === 'received' ? 'from' : 'to'}</p><p class="mono pone">${esc(other)}</p>` : ''}
       </section>
       <dl class="card kv pkv">
-        <dt>Receipt</dt><dd>${e.verified ? `signed by ${esc(e.signers)} of 3 validators` : `<span class="bad">${esc(e.problem)}</span>`}</dd>
+        <dt>Receipt</dt><dd>${e.verified ? 'signed by the validators' : `<span class="bad">${esc(e.problem)}</span>`}</dd>
         ${e.fee ? `<dt>Fee</dt><dd>${esc(formatAmount(e.fee))} ${sym}</dd>` : ''}
         ${e.order ? `<dt>Order</dt><dd class="mono">${esc(e.order.slice(0, 18))}…</dd>` : ''}
         ${e.tx ? `<dt>On the chain</dt><dd><a class="mono" href="${esc(st.network.explorer)}/tx/${esc(e.tx)}" target="_blank" rel="noreferrer">${esc(short(e.tx))}</a></dd>` : ''}
@@ -1273,7 +1273,7 @@ const screens = {
       const sym = esc(rn.symbol);
       title = 'Send this privately?';
       body = `<section class="card prev"><div class="pbal">${esc(formatAmount(total))}<small>${sym}</small></div><p class="small muted center">${list.length === 1 ? 'to one wallet' : `in total, to ${list.length} wallets`}, no network fee</p>${recipientsHtml(list, list.length === 1)}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Left after</dt><dd id="pafter">…</dd></dl><div class="note warn">This cannot be undone. Not on the chain, but this site knows the recipients and the amounts.</div>`;
-      yes = busy ? 'Waiting for 2 validators…' : 'Sign and send';
+      yes = busy ? 'Waiting for the validators…' : 'Sign and send';
     } else if (p.kind === 'sign' && p.payload.shielded) {
       // the key text of version 2: its signature can spend the private balance (core/private-guard.js; app.oys.bio only)
       title = 'Open your private balance on this site?';
@@ -1387,7 +1387,7 @@ function privateGate() {
       <ul class="facts">
         <li>${ic('veil')}<div><b>Off the chain</b><span>A private transfer is in no block and in no explorer.</span></div></li>
         <li>${ic('key')}<div><b>For the sender and the receiver</b><span>Only the two of them can read it afterwards.</span></div></li>
-        <li>${ic('shield')}<div><b>Checked by the validators</b><span>They check it when it is sent, and two of three must sign it.</span></div></li>
+        <li>${ic('shield')}<div><b>Checked by the validators</b><span>They check it when it is sent, and enough of them must sign it.</span></div></li>
       </ul>
       <p class="small muted pfine">Adding and withdrawing are visible transactions. The key that reads your history is made from this account, in this browser, and kept in memory only while the wallet is open.</p>
       <p class="small muted pfine">What somebody sent you before this moment waits on the validators' servers, and until you open your balance their operators could read it.</p>

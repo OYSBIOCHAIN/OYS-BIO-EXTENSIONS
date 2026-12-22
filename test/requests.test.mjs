@@ -378,7 +378,7 @@ test('WC6: every order inside a Seaport BulkOrder gets words', () => {
 test('WC1/WC3/WC4/WC5: the approval window is no use of the wallet; a hash that decodes is still a hash; no Confirm without a fee limit', () => {
   const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
   const pop = fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8');
-  assert.match(bg, /new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek'\]\)/);
+  assert.match(bg, /new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview'\]\)/);
   assert.match(pop, /call\(approveMode \? 'peek' : 'state'\)/);
   assert.match(pop, /const feeRead = \(id\) => \{[^}]*feeShown\.maxFee != null/);
   // the hash test: text that decodes only with U+FFFD is not readable text

@@ -201,7 +201,7 @@ test('three signatures are fine too; the pinned validators of the Testnet do not
   x.service.faults.receipt = async (r, s) => ({ ...r, signatures: await s.signed(C.headHash(r), ATTESTORS) });
   assert.equal((await x.client.submit(await signed(x, toBob()))).signers, 3);
   const real = privateClient({ url: 'mock', network: PRIVATE_NET, fetchImpl: x.service.fetchImpl, wait: async () => {} });
-  await assert.rejects(real.balance(alice), /is not signed by two validators, or it is out of date/);
+  await assert.rejects(real.balance(alice), /is not signed by enough validators, or it is out of date/);
 });
 
 test('waiting, then final: the same signed order is sent again, and paid once', async () => {
@@ -286,7 +286,7 @@ test('a service key without two signatures of the validators, or out of date, ge
   }
   const y = await setup();
   await y.service.rotate([ATTESTORS[0], STRANGER]);
-  await assert.rejects(y.client.open(alice), /is not signed by two validators/);
+  await assert.rejects(y.client.open(alice), /is not signed by enough validators/);
   assert.equal(y.service.calls.length, 0);
 });
 

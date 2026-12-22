@@ -104,7 +104,7 @@ export async function privateMock({ now = () => Math.floor(Date.now() / 1000), e
     if (!taken.has(hash)) {
       if (faults.state === 'stopped') return err('stopped', 'The validators have stopped and an operator has to look. Balances are kept. Nothing was sent.');
       if (faults.state === 'paused') return err('paused', 'Private transactions are paused.');
-      if (faults.state === 'waiting') return err('waiting', 'Fewer than two validators answer at the moment. Nothing was sent.');
+      if (faults.state === 'waiting') return err('waiting', 'Not enough validators answer at the moment. Nothing was sent.');
       if (o.deadline < now()) return err('expired', 'This order has expired. Sign it again.');
       if (o.deadline > now() + C.LIMITS.maxValid + 120) return err('order', 'An order can be valid for at most 15 minutes.');
       const me = acct(o.from);

@@ -105,10 +105,21 @@ async function lock() {
   await broadcast('accountsChanged', null);
 }
 
-async function saveVault(vault) {
-  const [l, s] = await Promise.all([local(), session()]);
-  await L.set({ box: await resealBox(s.keyRaw, l.box, vault) });
-  await S.set({ vault });
+// every write of the box (saving the vault, the upgrade at unlock, a new password) waits for the one before it, so a box and the session
+// key never come from two different writes (internal review 22 Dec 2026 evening, WL2)
+let boxQueue = Promise.resolve();
+function boxTurn(fn) {
+  const run = boxQueue.then(fn);
+  boxQueue = run.catch(() => {});
+  return run;
+}
+
+function saveVault(vault) {
+  return boxTurn(async () => {
+    const [l, s] = await Promise.all([local(), session()]);
+    await L.set({ box: await resealBox(s.keyRaw, l.box, vault) });
+    await S.set({ vault });
+  });
 }
 
 async function viewState() {
@@ -566,7 +577,7 @@ async function privateStillOpen(address) {
 }
 const PRIVATE_STATE = {
   paused: 'Private transactions are paused at the moment. Your private balance stays where it is; nothing was signed.',
-  waiting: 'Fewer than two validators answer at the moment, so nothing can be confirmed. Nothing was signed. Try again in a few minutes.',
+  waiting: 'Not enough validators answer at the moment, so nothing can be confirmed. Nothing was signed. Try again in a few minutes.',
   stopped: 'The validators have stopped and an operator has to look. Your private balance is kept; nothing was signed.',
 };
 // checks what is to be signed against the balance and the limits; returns the order, not signed yet
@@ -639,8 +650,8 @@ async function privateAddValue(args) {
   if (problem) throw new Error(problem);
   if (BigInt(amount) < PRIVATE_LIMITS.minDeposit) throw new Error(addTooSmall(PRIVATE_LIMITS.minDeposit));
   const i = await priv.info(true);
-  if (i.state !== 'open') throw new Error(i.state === 'paused' ? 'Private transactions are paused at the moment. Nothing was sent.' : i.state === 'stopped' ? 'The validators have stopped and an operator has to look. Nothing was sent.' : 'Fewer than two validators answer at the moment. Nothing was sent. Try again in a few minutes.');
-  if (!i.key) throw new Error('Two validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.');
+  if (i.state !== 'open') throw new Error(i.state === 'paused' ? 'Private transactions are paused at the moment. Nothing was sent.' : i.state === 'stopped' ? 'The validators have stopped and an operator has to look. Nothing was sent.' : 'Not enough validators answer at the moment. Nothing was sent. Try again in a few minutes.');
+  if (!i.key) throw new Error('The validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.');
   if (BigInt(amount) < addSmallest(i)) throw new Error(addTooSmall(addSmallest(i)));
   return BigInt(amount);
 }
@@ -721,14 +732,25 @@ const uiActions = {
     return { mnemonic: mnemonic || key || json ? null : phrase };
   },
   async unlock({ password }) {
-    const l = await local();
-    if (!l.box) throw new Error('No wallet yet.');
-    let { data, keyRaw } = await openBox(String(password || ''), l.box);
-    await S.set({ vault: data, keyRaw, touched: Date.now() });
+    if (!(await local()).box) throw new Error('No wallet yet.');
+    // G1 (22 Dec 2026): the box is opened and its key put in the session in the same turn as saves, upgrades and password changes,
+    // so a second unlock can never write the key of a box that an upgrade or a new password has just replaced
+    let l, data, keyRaw;
+    await boxTurn(async () => {
+      l = await local();
+      if (!l.box) throw new Error('No wallet yet.');
+      ({ data, keyRaw } = await openBox(String(password || ''), l.box));
+      await S.set({ vault: data, keyRaw, touched: Date.now() });
+    });
     // OYS-264: a vault made with fewer PBKDF2 rounds is sealed again with the current number (new salt, new key), together with what is sealed
     // under its key. Never allowed to fail the unlock: on any error the old box stays, and still opens.
-    if (needsUpgrade(l.box)) {
+    if (needsUpgrade(l.box)) await boxTurn(async () => {
       try {
+        // the box must still be the one just opened and the session must still hold its key: otherwise the next unlock upgrades
+        if (JSON.stringify((await local()).box) !== JSON.stringify(l.box)) return;
+        const cur = await session();
+        if (!cur.vault || cur.keyRaw !== keyRaw) return;
+        data = cur.vault;
         const notes = await privateNotes();
         const marks = (await L.get('inboxSealed')).inboxSealed;
         let marksOpen = null;
@@ -750,7 +772,7 @@ const uiActions = {
           }
         }
       } catch { /* the old box stays */ }
-    }
+    });
     await broadcast('accountsChanged', null);
     return {};
   },
@@ -1446,7 +1468,7 @@ const uiActions = {
           l.sites = allow(l.sites, p.origin, address);
           await L.set({ sites: l.sites });
           out = { result: p.payload.permissions ? [{ parentCapability: 'eth_accounts' }] : [address] };
-        } else if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'private') && p.payload.who && p.payload.who !== address.toLowerCase()) {
+        } else if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'private' || p.kind === 'tx') && p.payload.who && p.payload.who !== address.toLowerCase()) {
           // asked while locked, or the user picked another account since: never sign with an account the site did not name
           out = E.internal(`This request is for account ${p.payload.who.slice(0, 6)}…${p.payload.who.slice(-4)}, not the account selected now. Nothing was signed.`);
         } else if (p.kind === 'sign') {
@@ -1515,15 +1537,21 @@ const uiActions = {
     if (told && told.secret) return { error: null, result: null }; // the signature that opens the history goes to the app alone
     return { error: (told && told.error) || (out.error ? out.error.message : null), result: out.result || null, ...(told && told.done ? { done: told.done } : {}) };
   },
-  async changePassword({ current: old, next }) {
-    const l = await local();
-    const { data } = await openBox(String(old || ''), l.box);
-    if (typeof next !== 'string' || next.length < 8) throw new Error('Use a new password of at least 8 characters.');
-    const { box, keyRaw } = await createBox(next, data);
-    const notes = await privateNotes();
-    await L.set({ box });
-    await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
-    return {};
+  changePassword({ current: old, next }) {
+    return boxTurn(async () => {
+      const l = await local();
+      const { data, keyRaw: oldKey } = await openBox(String(old || ''), l.box);
+      if (typeof next !== 'string' || next.length < 8) throw new Error('Use a new password of at least 8 characters.');
+      const { box, keyRaw } = await createBox(next, data);
+      const notes = await privateNotes();
+      // the marks of what was read are sealed under the box key too (WL3): sealed again, or they would read as unread
+      const marks = (await L.get('inboxSealed')).inboxSealed;
+      let sealedMarks = null;
+      if (marks) { try { sealedMarks = await sealWithKey(keyRaw, await openWithKey(oldKey, marks)); } catch { sealedMarks = null; } }
+      await L.set({ box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}) });
+      await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
+      return {};
+    });
   },
   async setAutoLock({ minutes }) {
     if (!AUTO_LOCK_CHOICES.includes(Number(minutes))) throw new Error('Unknown lock time.');
@@ -1800,7 +1828,9 @@ async function handleRpc(msg, sender) {
       // the request keeps the network it was made on: it is shown and sent there, or not at all (seventh audit pass,
       // 1 Dec 2026, OYS-217: a connected site could switch the wallet to another chain while the confirmation was open,
       // and the transaction went out on that chain)
-      return ask('tx', origin, tabId, msg.id, { tx: keptTx(params[0]), network: n.key, what }, sender.documentId);
+      // G2 (22 Dec 2026): the request keeps the account it was made for, also when the site leaves out from
+      const txWho = params[0] && isAddress(String(params[0].from || '')) ? String(params[0].from).toLowerCase() : address ? address.toLowerCase() : null;
+      return ask('tx', origin, tabId, msg.id, { tx: keptTx(params[0]), network: n.key, what, who: txWho }, sender.documentId);
     }
     default:
       if (NEVER.has(method) || !READ_ONLY.test(method)) return E.unsupported(method);
@@ -1812,7 +1842,7 @@ async function handleRpc(msg, sender) {
   }
 }
 
-const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek']);
+const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview']);
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'oys-ui') {

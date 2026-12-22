@@ -93,7 +93,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
         key = checkServiceKey(i.serviceKey, network, sec());
         until = i.serviceKey.until;
       } catch {
-        throw new PrivateError('The key of the private service is not signed by two validators, or it is out of date. Nothing was sent to it.', 'service');
+        throw new PrivateError('The key of the private service is not signed by enough validators, or it is out of date. Nothing was sent to it.', 'service');
       }
     }
     const l = i.limits && typeof i.limits === 'object' ? i.limits : {};
@@ -106,7 +106,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
   async function exchange(method, make) {
     for (let fresh = false; ; fresh = true) {
       const i = await info(fresh);
-      if (!i.key) throw new PrivateError('Two validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.', 'waiting');
+      if (!i.key) throw new PrivateError('The validators have to sign the key of the private service first. Nothing was sent. Try again in a moment.', 'waiting');
       const q = make(i.key);
       let a;
       try {
@@ -272,7 +272,7 @@ export function privateClient({ url, network, fetchImpl = (...a) => fetch(...a),
       if (a.state === 'final') return n;
       await wait(3000);
     }
-    throw new PrivateError('Two validators have to take in the key, and only one answered so far. Try again in a moment.', 'waiting');
+    throw new PrivateError('Enough validators have to take in the key, and not all of them answered yet. Try again in a moment.', 'waiting');
   }
 
   // time: unix seconds by the clock of the service, as far as it was last read (orders are made with it)

@@ -91,7 +91,7 @@ export function addKeyAccount(vault, key) {
 
 // A name the user gives to an account or a wallet: one line, 1 to 32 characters, no control or invisible characters.
 export function cleanName(text) {
-  const n = String(text == null ? '' : text).replace(/[\t\n\r\v\f]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]|\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+  const n = String(text == null ? '' : text).replace(/[\t\n\r\v\f]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{e0100}-\u{e01ef}]|\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
   if (!n) throw new Error('Type a name.');
   if ([...n].length > 32) throw new Error('A name has at most 32 characters.');
   return n;

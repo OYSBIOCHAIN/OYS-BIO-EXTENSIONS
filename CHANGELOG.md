@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.6 — 2026-12-22
+
+Fixes from an internal review of 0.10.5.
+
+- Unlock opens the vault in the same queue as every other change of the vault, so a password change at the same moment cannot be undone by it.
+- A transaction request remembers the account that asked for it, so an answer for one account is never used by another.
+- Pages that are closing or only shown as a preview no longer start a request.
+- A password change seals the chat inbox again with the new password.
+- Texts of private transfers no longer name a number of validators.
+
 ## 0.10.5 — 2026-12-22
 
 Fixes from an internal review of 0.10.4.
