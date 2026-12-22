@@ -249,7 +249,7 @@ test('an open Chat or Private page does not keep the wallet unlocked, and the ch
   assert.deepEqual([...pageVue.matchAll(/ui\('([a-zA-Z]+)'/g)].map((m) => m[1]), ['inboxRead']);
   // a chat key published from an account is its own; quote and send check it
   for (const a of ['ctQuote', 'ctSend']) assert.match(bg, new RegExp(`async ${a}\\(args\\) \\{\\s+const \\{[^}]*\\} = await ctAccount\\(args\\), c = chatCall\\([^)]*\\);\\s+await ownChatKey\\(account, address, c\\);`), a);
-  assert.match(bg, /keysFrom\(await account\.signMessage\(\{ message: chatKeyText\(address\) \}\)\)/);
+  assert.match(bg, /keysFrom\(await account\.signMessage\(\{ message: chatKeyText\(address\) \}\), address\)/);
   const w = read(SRC, 'private', 'wallet.js'), chatTx = w.slice(w.indexOf('async function chatTransaction'), w.indexOf('async function vaultPayment'));
   assert.doesNotMatch(chatTx, /\.\.\.at\(\)/); // never the account of the moment
   assert.equal([...chatTx.matchAll(/\{ network: NET\.key, owner, data/g)].length, 2);

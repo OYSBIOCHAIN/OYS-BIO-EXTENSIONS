@@ -672,7 +672,7 @@ async function pvAccount({ network, owner }) {
 // tie the two accounts together on the chain for good (internal review 21 Dec 2026)
 async function ownChatKey(account, address, c) {
   if (c.kind !== 'key') return;
-  const mine = keysFrom(await account.signMessage({ message: chatKeyText(address) }));
+  const mine = keysFrom(await account.signMessage({ message: chatKeyText(address) }), address);
   if (mine.bundleHex.toLowerCase() !== c.key) throw new Error('This is not the chat key of this account. Nothing was sent.');
 }
 async function ctAccount({ network, owner }) {

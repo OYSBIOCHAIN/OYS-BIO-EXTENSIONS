@@ -17,6 +17,7 @@ Fixes from an internal review of 0.10.x (register 12.3).
   is refused.
 - Notifications are kept per account, and the badge counts all accounts.
 - The chat key code is the same as the explorer's.
+- A chat key is made only from a signature of the account itself (the signer is checked).
 
 ## 0.10.2 — 2026-12-21
 
