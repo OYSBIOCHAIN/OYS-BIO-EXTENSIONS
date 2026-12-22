@@ -43,6 +43,10 @@ try {
 
 try {
   const client = amoClient({ issuer, secret, pollMs: Number(process.env.AMO_POLL_MS || 5000) });
+  if (mode === 'submit' && (await client.addon(FIREFOX_ID)) && (await client.versionExists(FIREFOX_ID, version))) {
+    summary(`Firefox ${version}: already on addons.mozilla.org (sent by hand or by an earlier run); nothing to do.`);
+    process.exit(0);
+  }
   const r = await publish({ client, guid: FIREFOX_ID, version, firefoxZip, sourceZip, meta, validateOnly: mode === 'validate' });
   summary(r.validated ? `Firefox ${version}: package validated by AMO, nothing submitted.` : `Firefox ${version}: submitted to addons.mozilla.org with its source package; waits for the AMO review.`);
 } catch (e) {
