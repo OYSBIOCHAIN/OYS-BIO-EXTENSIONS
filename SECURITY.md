@@ -14,10 +14,10 @@ There is no bug bounty programme at this time.
 ## Supported versions
 
 Only the latest version in the [Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)
-receives fixes; the browser installs it by itself. A wallet loaded with "Load unpacked" from an old ZIP does not update
+or on Firefox Add-ons receives fixes; the browser installs it by itself. A wallet loaded with "Load unpacked" from an old ZIP does not update
 itself: move to the store version as described in the [README](README.md#install).
 
 ## Security reviews
 
-Every change goes through an internal security review and the tests in this repository. The internal review is not an
-independent audit; the wallet has not yet had an independent security review.
+Every change goes through an internal security review and the tests in this repository. The wallet has been audited
+internally; an external audit will be commissioned once funding is available.

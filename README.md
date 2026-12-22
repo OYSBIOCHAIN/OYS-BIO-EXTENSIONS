@@ -109,15 +109,16 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   itself, though anyone who tries the addresses of the chain can match it); the newest private transfer seen is
   encrypted with the wallet's key. It holds no text.
 - The check asks the OysBio explorer for the selected account once a minute, also while the wallet is locked. Alerts
-  of the computer are optional: Chrome asks for them when you turn them on; they never show the text of a message,
+  of the computer are optional: the browser asks for them when you turn them on; they never show the text of a message,
   and for private messages and transfers neither the writer nor the amount. Turn the whole watch off under Settings,
   Notifications.
 
-**Quantum vault (testnet)**
+**Quantum vault (Testnet, and a trial on Mainnet)**
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
   phrase: the same words give the same vault on any computer. Each transfer is signed by a new key, and a key never
   signs two different transfers, also across browsers: before a key's first signature the wallet looks for one
-  already made public. OysBio Chain Testnet only until the vault contract is audited.
+  already made public. On OysBio Mainnet it is an optional trial: the vault contract has not been audited, so use it
+  only with small amounts.
 
 **Swap and bridge**
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
@@ -125,7 +126,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   that would move the price by more than 15%.
 - Bridge between chains inside the wallet: the routes of several routers compared by what arrives, the
   cost and the time, or privately through a confidential swap. The wallet checks the router's
-  transaction against the contracts built into it before it signs.
+  transaction against the contracts built into it before it signs. Each route includes an OysBio fee of 2% of the
+  amount (shown on the Bridge screen and in the review), on top of the router's own fee and the network fee.
 
 ## Networks
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.9 — 2026-12-23
+
+- Plainer store texts: the listing now states every OysBio fee (2% on bridges, 0.01 OYS per private transfer, 5% on private withdrawals, the DEX protocol fee), the servers the wallet contacts, and the limits of the trial features.
+- The Bridge screen states the OysBio fee before the routes are compared, not only in the review.
+- A privacy policy text for every browser (store/PRIVACY.md), the same as oys.bio/wallet-privacy.
+- Firefox: 140 or later (Firefox for Android 142 or later), the first versions that read data_collection_permissions.
+
 ## 0.10.8 — 2026-12-23
 
 - Total OYS: on OysBio Chain the home screen shows one total of the account and its quantum vault; a tap shows both parts.

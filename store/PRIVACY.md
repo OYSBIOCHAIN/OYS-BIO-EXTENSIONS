@@ -1,0 +1,86 @@
+# OysBio Wallet Privacy Policy
+
+Version of 23 December 2026 (wallet 0.10.9). This is the same policy as https://oys.bio/wallet-privacy, written for every
+browser (Chrome and Firefox). Paste it into the privacy policy field on addons.mozilla.org.
+
+## In short
+
+OysBio Wallet is a self-custody wallet. Your recovery phrase, private keys and password stay in your browser, encrypted,
+and are never sent to us or to anyone else. To show balances and history and to send your transactions, the wallet sends
+your public addresses and the transactions you sign to the servers of the network you use. We do not sell data, show
+ads, or track your browsing. The wallet contains no analytics.
+
+## Who is responsible
+
+OysBio Wallet is published by the OysBio team ("we"), which also runs oys.bio, the OysBio explorer and the OysBio RPC
+servers. Questions: GitHub issues at https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS. Security problems: the private
+reporting described in SECURITY.md of that repository.
+
+## What the wallet stores on your computer
+
+| Data | Where | Why |
+| --- | --- | --- |
+| Recovery phrases and private keys | Extension storage, encrypted with AES-256-GCM under a key made from your password (PBKDF2, 600,000 rounds) | Signing what you approve |
+| Unlocked keys during a session | Browser memory only; cleared when the wallet locks or the browser closes | You do not retype the password for each action |
+| Settings: account names, network, lock time, currency, networks and RPC addresses you added | Extension storage | Your settings |
+| Sites you connected, and the account each may see | Extension storage | Remembering your approvals; you can disconnect a site at any time |
+| Tokens you added, transactions you sent, bridge transfers, permissions you gave | Extension storage | Showing your tokens, activity and the state of your transfers |
+| Names you gave to addresses in Chat; notification settings and marks of what was already announced (private marks encrypted with your wallet's key) | Extension storage | Showing names; announcing each message or transfer once |
+| The list of new messages and transfers | Browser memory only | The Notifications list and the badge |
+
+Your password is never stored. None of the data above is sent to us.
+
+## What the wallet sends over the network
+
+| Data | Sent to | Why |
+| --- | --- | --- |
+| Your public addresses and the transactions you sign | OysBio RPC servers (rpc.oys.bio, testnet-rpc.oys.bio) | Balances, fee estimates, sending transactions |
+| Your public addresses | OysBio explorer (explorer.oys.bio, explorer-testnet.oys.bio) | Tokens, NFTs, history and token permissions |
+| The address of the selected account, once a minute while notifications are on (the default; Settings, Notifications) | OysBio explorer | New chat messages and private transfers for that account |
+| A request for market prices of a fixed list of coins (no address, no balance) | OysBio explorer, which reads the prices from CoinGecko for all users together | The value of your balances in your currency |
+| Your public address and the transactions you sign, only while you use that network | The RPC of that network: built in are PublicNode, Base, Arbitrum, Optimism and dRPC; or the address you set | Balances and transactions on other networks |
+| When you use Bridge: your address, the recipient and the amount | The routers asked for a quote: Relay (api.relay.link), Across (app.across.to), deBridge (dln.debridge.finance), and an intents service through the OysBio explorer | Quotes and the transfer you choose; each router works under its own privacy policy |
+| Chat messages you write: public ones as plain text, private ones encrypted on your computer | OysBio Chain, in a transaction you confirm, or through the relay of the OysBio explorer | Delivering the message. Everything on a blockchain is public and permanent; a private message stays encrypted, but that it exists does not |
+| Private transfers (optional): your public address, your private address and a signature when you open a private balance; then proofs that name no sender, receiver or amount | OysBio explorer | Running the private balance. A transfer carries a sealed record that an offline disclosure key can open, for a single transfer, when the law requires it. The service checks the country of your connection, because it is not offered in every country |
+| Quantum vault (optional): your vault address | OysBio explorer and RPC | Reading the vault's state and sending what you sign |
+
+The private transfer page downloads its proving keys from the OysBio explorer. They are data, not code, and each is
+checked against a SHA-256 stored in the add-on. The wallet loads no code from the internet.
+
+All requests use HTTPS (plain HTTP only to a node on your own computer). Like any web server, these servers see your IP
+address and the time of a request. OysBio server logs are kept for operations and security for a limited time and are
+not used to build profiles. Transactions you send become part of a public blockchain: anyone can see them, and they
+cannot be deleted.
+
+## What the wallet does not do
+
+- It does not send your recovery phrase, private keys or password anywhere.
+- It does not read or collect the pages you visit. It adds a wallet connector to web pages so that a site can ask to
+  connect; a site receives your address only after you approve.
+- It contains no analytics, advertising or tracking code.
+- It does not contact the servers named by NFT contracts. Pictures stored on the blockchain are shown directly; other
+  pictures come through the OysBio explorer, which sees the NFT contract and item number, not your address.
+- We do not sell or transfer user data, and do not use it for advertising, credit decisions or anything other than the
+  features described here.
+
+## Your choices
+
+- Disconnect a site: Settings, Connected sites.
+- Turn off the check for new messages and transfers, or the computer alerts: Settings, Notifications.
+- Choose the RPC server of a network, or remove a network you added: Settings, Networks.
+- Remove a permission you gave to a contract: Settings, Token permissions.
+- Delete everything the wallet stores: Settings, Erase this wallet, or remove the add-on.
+
+## Security
+
+You are responsible for keeping your recovery phrase and password safe. We cannot recover them and will never ask for
+them. Anyone who has your recovery phrase controls your assets. The wallet has been audited internally; an external
+audit will be commissioned once funding is available.
+
+## Children
+
+OysBio Wallet is not intended for children under 18.
+
+## Changes
+
+If this policy changes, the new version is published at https://oys.bio/wallet-privacy with its date.

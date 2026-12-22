@@ -5,8 +5,10 @@ import zlib from 'node:zlib';
 
 // the add-on id on addons.mozilla.org: never change it once the first version is listed (it ties every update to the listing)
 export const FIREFOX_ID = 'wallet@oys.bio';
-// MV3 with content scripts in the page's own world ("world": "MAIN") needs Firefox 128
-export const FIREFOX_MIN = '128.0';
+// MV3 with content scripts in the page's own world ("world": "MAIN") needs Firefox 128; the data_collection_permissions key
+// below is read from Firefox 140 (desktop) and 142 (Android) on, so those are the minimums (AMO warned on 0.10.8)
+export const FIREFOX_MIN = '140.0';
+export const FIREFOX_ANDROID_MIN = '142.0';
 // What the wallet sends off the computer, in the terms of addons.mozilla.org (data_collection_permissions). No telemetry,
 // no analytics. Required for the wallet to work at all: the user's public address and signed transactions go to the RPC of
 // the network in use and to the explorer (financial and payment information), and Chat messages the user writes go to
@@ -27,6 +29,7 @@ export function firefoxManifest(chrome) {
   delete m.minimum_chrome_version;
   m.browser_specific_settings = {
     gecko: { id: FIREFOX_ID, strict_min_version: FIREFOX_MIN, data_collection_permissions: structuredClone(FIREFOX_DATA) },
+    gecko_android: { strict_min_version: FIREFOX_ANDROID_MIN },
   };
   return m;
 }

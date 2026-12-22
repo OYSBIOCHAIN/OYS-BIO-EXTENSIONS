@@ -775,6 +775,7 @@ const screens = {
           : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
       </div>
       ${mode === 'private' ? '<p class="small muted">Private: a confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
+      ${Number.isInteger(b.feeBps) && b.feeBps > 0 ? `<p class="small muted" id="br-fee">OysBio fee: ${esc((b.feeBps / 100).toFixed(b.feeBps % 100 ? 2 : 0))}% of the amount, included in each route's cost, plus the router's own fee and the network fee.</p>` : ''}
       <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
       ${noteHtml()}
       <div id="br-jobs">${brJobsHtml(jobs)}</div>

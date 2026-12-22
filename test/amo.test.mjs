@@ -48,6 +48,13 @@ test('listing file: complete, no e-mail, no banned words, summary within 250', (
   assert.equal(meta.version.license, 'MIT');
   assert.ok(!/@/.test(JSON.stringify(meta).replace(/wallet@oys\.bio/g, '')), 'no e-mail address');
   assert.ok(!/edge/i.test(JSON.stringify(meta)));
+  // Mozilla disabled 0.10.8 as "deceptive or misleading" (23 Dec 2026): the listing states every fee, the privacy policy,
+  // the servers contacted and the trials, and makes no claims it cannot back
+  const d = meta.description['en-US'];
+  for (const must of ['2% of the amount', '5% of the amount', '0.01 OYS', '0.05%', 'https://oys.bio/wallet-privacy', 'api.relay.link', 'not anonymous', 'trial']) assert.ok(d.includes(must), must);
+  for (const never of [/\bAPR\b/, /\bAPY\b/, /guarantee/i, /unhackable/i, /most secure/i, /bank[- ]grade/i, /\bearn/i, /anonymous(?! *:)/i]) {
+    assert.ok(!never.test(d.replace(/not anonymous/gi, '')), String(never));
+  }
   assert.match(checkMetadata({ ...meta, support_email: { 'en-US': 'x@y.z' } }).join(), /support_email/);
   assert.match(checkMetadata({ ...meta, summary: { 'en-US': 'NE' + 'AR' } }).join(), /never/);
 });
