@@ -41,7 +41,7 @@ A Manifest V3 extension for Chrome, Edge and Brave.
    recovery phrase, a private key or a keystore file (JSON).
 
 > [!CAUTION]
-> The wallet is offered through the Chrome Web Store only. Treat any ZIP download of OysBio Wallet as fake.
+> The wallet is offered only through the Chrome Web Store and Firefox Add-ons (addons.mozilla.org, listing `oysbio-wallet`, add-on id `wallet@oys.bio`). Treat any ZIP download of OysBio Wallet as fake.
 
 <details>
 <summary><b>Installed it from a ZIP before?</b></summary>
