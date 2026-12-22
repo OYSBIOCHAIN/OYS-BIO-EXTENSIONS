@@ -119,6 +119,7 @@ function loadMedia(list) {
   }
 }
 
+const shown = () => (st && st.accounts && st.accounts[st.selected] ? st.accounts[st.selected].address : undefined); // WP2: the account the screen showed
 async function call(action, args) {
   const r = await chrome.runtime.sendMessage({ type: 'oys-ui', action, args });
   if (!r || r.error) throw new Error(r ? r.error : 'The wallet did not answer.');
@@ -1274,7 +1275,7 @@ const screens = {
       yes = 'Sign';
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
-      const hash = p.payload.text == null && /^0x[0-9a-fA-F]{64}$/.test(p.payload.data);
+      const hash = /^0x[0-9a-fA-F]{64}$/.test(p.payload.data) && (p.payload.text == null || !/^[\x09\x0a\x0d\x20-\x7e]*$/.test(p.payload.text)); // WC3: a hash that happens to decode (U+FFFD counts as text) is still a hash
       const si = p.payload.signIn;
       body = `${si ? `<div class="note bad" id="signin-warn">This text signs in to <b>${esc(si.named)}</b>, but <b>${esc(si.asks)}</b> asks for it. Whoever gets this signature can be signed in there as you. Reject it unless you know both sites.</div>` : ''}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? '<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}${hash ? '<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>' : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
       yes = si ? 'Sign anyway' : 'Sign';
@@ -1548,7 +1549,7 @@ function approveScreen() {
 }
 
 async function render() {
-  st = await call('state');
+  st = await call(approveMode ? 'peek' : 'state'); // WC1: an approval window a page opened must not keep the wallet unlocked
   let name = view.name;
   if (!st.hasWallet) name = ['create', 'restore', 'import', 'startKey', 'startJson', 'backup'].includes(name) ? name : 'welcome';
   else if (name === 'backup' && view.mnemonic) name = 'backup';
@@ -1637,8 +1638,8 @@ async function render() {
       if (d && r.describe) d.innerHTML = describeHtml(r.describe);
       holdConfirm(false);
     }).catch(() => { feeShown = { id, maxFee: null }; holdConfirm(false); });
-    // Confirm waits for the fee, but never longer than six seconds
-    setTimeout(() => { if (feeShown.id !== id) { feeShown = { id, maxFee: null }; holdConfirm(false); } }, 6000);
+    // after six seconds without a fee the screen says so; Confirm stays off until a fee limit is known (WC4)
+    setTimeout(() => { if (feeShown.id !== id) { feeShown = { id, maxFee: null }; const el = document.getElementById('fee'); if (el && el.textContent.trim() === '…') el.textContent = 'Still reading the fee…'; holdConfirm(false); } }, 6000);
   }
 }
 function tick() {
@@ -1813,7 +1814,7 @@ app.addEventListener('click', async (e) => {
     if (act === 'revoke') {
       const p = view.approvals.list[Number(b.dataset.index)];
       busy = true;
-      const r = await call('revoke', { kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key, priceAt: view.approvals.priceAt });
+      const r = await call('revoke', { from: shown(), kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key, priceAt: view.approvals.priceAt });
       busy = false;
       view.approvals.list.splice(Number(b.dataset.index), 1);
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
@@ -1972,7 +1973,7 @@ let heldId = null;
 let heldAt = 0;
 // the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most twice of it (0.9.2)
 let feeShown = { id: null, maxFee: null };
-const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id; };
+const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id && feeShown.maxFee != null; }; // WC4: no fee bound (slow or failed preview) = no Confirm; a late answer enables it
 function holdConfirm(reset) {
   const b = document.querySelector('[data-hold="1"]');
   if (!b) return;
@@ -2255,7 +2256,7 @@ app.addEventListener('submit', async (e) => {
         }
         busy = true;
         await render();
-        const r = await call('swap', { ...args, network: view.net, minOut: view.q.minOut, priceAt: view.q.priceAt });
+        const r = await call('swap', { from: shown(), ...args, network: view.net, minOut: view.q.minOut, priceAt: view.q.priceAt });
         busy = false;
         pf = null; feed = null;
         tab = 'activity';
@@ -2344,7 +2345,7 @@ app.addEventListener('submit', async (e) => {
         await render();
         // signed only on the network of the review: the wallet refuses if a site switched it since
         let r;
-        try { r = await call('send', { ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e) { view.quote = null; throw e; }
+        try { r = await call('send', { from: shown(), ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e) { view.quote = null; throw e; }
         busy = false;
         pf = null; feed = null;
         tab = 'activity';

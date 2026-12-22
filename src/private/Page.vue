@@ -31,6 +31,7 @@ async function home() {
 // the side panel opens on a click only, so the window it belongs to is known before
 let windowId = null;
 function toSide() {
+  if (!mayLeave()) return; // WP1: the window closes after this; a list being paid keeps its guard
   sideNote.value = '';
   if (windowId === null) { sideNote.value = 'This browser did not tell which window to open the side panel in.'; return; }
   chrome.sidePanel.open({ windowId }).then(() => window.close(), () => { sideNote.value = 'This browser could not open the side panel. Keep this window open instead.'; });

@@ -690,8 +690,14 @@ function pvDeposit(n, value) {
   return { to: getAddress(PRIVATE_NETWORKS[n.id].vault), value: v };
 }
 
+// WP2: what a window sent as the account it showed must still be the account of the wallet, else nothing is signed
+const sameAccount = (from, address) => { if (from != null && String(from).toLowerCase() !== String(address || '').toLowerCase()) throw new Error('The account changed in another window. Nothing was sent. Look at it again.'); };
 const mediaCache = new Map();
 const uiActions = {
+  // same answer as state, but passive: the approval window a web page opens reloads itself, which is no use of the wallet (WC1)
+  async peek() {
+    return viewState();
+  },
   async state() {
     return viewState();
   },
@@ -858,6 +864,7 @@ const uiActions = {
   async send(args) {
     const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(args && args.from, address);
     const n = reviewedNet(l, args, true);
     return { hash: await sendFrom(account, n, await buildSend(n, address, args), args.maxFee) };
   },
@@ -988,6 +995,7 @@ const uiActions = {
   async swap(args) {
     const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(args && args.from, address);
     const n = reviewedNet(l, args, true);
     // a fresh quote at the moment of sending; the swap must still give at least the minimum the user reviewed
     const q = await quoteSwap(n, address, args || {});
@@ -1240,13 +1248,15 @@ const uiActions = {
   },
   // ---- what came in (0.10.0, watch.js) ----
   async inboxList() {
-    const [list, settings] = await Promise.all([watch.list(), watch.settings()]);
+    const { address } = await current();
+    const [list, settings] = await Promise.all([watch.list(address || null), watch.settings()]);
     const desktop = await alertsAllowed();
     return { list, settings: { ...settings, desktop: settings.desktop && desktop } };
   },
   async inboxRead({ network, view }) {
+    const { address } = await current();
     const n = network === 'testnet' ? NETWORKS.testnet : network === 'mainnet' ? NETWORKS.mainnet : null;
-    return { list: await watch.read({ chainId: n ? n.id : undefined, view: ['chat', 'private'].includes(view) ? view : 'all' }) };
+    return { list: await watch.read({ chainId: n ? n.id : undefined, view: ['chat', 'private'].includes(view) ? view : 'all', account: address || null }) };
   },
   async inboxClear() {
     await watch.clear();
@@ -1497,9 +1507,10 @@ const uiActions = {
     const [r, at] = await Promise.all([approvals(n, address, (l.approvals[l.network] || {})[address.toLowerCase()] || []), priceAt(n).catch(() => null)]);
     return { ...r, priceAt: at };
   },
-  async revoke({ kind, token, spender, network, priceAt: at }) {
-    const { account, l } = await current();
+  async revoke({ from, kind, token, spender, network, priceAt: at }) {
+    const { account, address, l } = await current();
     if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(from, address);
     if (!isAddress(String(token || '')) || !isAddress(String(spender || ''))) throw new Error('Unknown permission.');
     return { hash: await sendFrom(account, reviewedNet(l, { network }, true), revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender }), undefined, at) };
   },
@@ -1569,7 +1580,8 @@ async function handleRpc(msg, sender) {
   let origin;
   try {
     // the browser's own record of the page's origin where it has one (Chrome 80+), else the URL's
-    origin = sender.origin && sender.origin !== 'null' ? sender.origin : new URL(sender.url).origin;
+    if (sender.origin === 'null') return E.unsupported('this page'); // WC9: a sandboxed frame has no origin of its own; its URL must not stand in for one
+    origin = sender.origin || new URL(sender.url).origin;
   } catch {
     return E.internal('Unknown page.');
   }
@@ -1669,6 +1681,7 @@ async function handleRpc(msg, sender) {
       const who = swapped ? p0 : p1;
       if (typeof message !== 'string' || !message) return E.params('personal_sign needs a message.');
       if (message.length > 200000) return E.params('The message is too long.');
+      if (isHex(message) && message.length % 2) return E.params('personal_sign: the hex message has an odd number of digits.'); // WC8: it would sign a shifted text
       const data = isHex(message) ? message : stringToHex(message);
       if (address && isAddress(String(who || '')) && who.toLowerCase() !== address.toLowerCase()) return E.unauthorized();
       // the text that makes the key of the private history or the keys of the private balance of version 2, and the one that takes a
@@ -1684,8 +1697,10 @@ async function handleRpc(msg, sender) {
       if (ct && address && ct.owner !== address.toLowerCase()) return E.unauthorized();
       let text = null;
       let hidden = false;
+      let raw = null; // what the bytes read as, also when they hold a control character (WC2: the sign-in check must still see it)
       try {
         const t = hexToString(data);
+        raw = t;
         // direction overrides and zero-width characters can make a message read differently from what is signed:
         // they are shown as [U+202E] and the screen says so (audit 3 Dec 2026)
         if (/^[\x09\x0a\x0d\x20-\x7e -￿]*$/.test(t)) ({ text, hidden } = showHidden(t));
@@ -1693,7 +1708,7 @@ async function handleRpc(msg, sender) {
         text = null;
       }
       // a sign-in text of another site (0.9.2): refused for the sites of OysBio, said in red for the others
-      const signIn = signInProblem(text, origin);
+      const signIn = signInProblem(text != null ? text : raw, origin);
       if (signIn && signIn.refuse) return rpcError(4100, signIn.refuse);
       return ask('sign', origin, tabId, msg.id, { data, text, hidden, ...(signIn ? { signIn } : {}), who: h && !h.claim ? h.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
     }
@@ -1746,7 +1761,7 @@ async function handleRpc(msg, sender) {
   }
 }
 
-const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead']);
+const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek']);
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'oys-ui') {

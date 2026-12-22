@@ -19,7 +19,7 @@ const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]).map((x) => (x 
 // (internal review, 21 December 2026, M3: an extra "allowed": false made an unlimited permit read "Takes back the permission").
 // Every level is cut to its own type, the structs inside the message too; without types nothing is known.
 function only(types, type, v, depth = 0) {
-  if (depth > 8 || v == null) return v;
+  if (depth > 40 || v == null) return v; // 40: a Seaport BulkOrder tree can be 24 levels deep and its orders sit below
   const arr = /^(.*)\[\d*\]$/.exec(type);
   // every entry: the summary sorts by risk, so an unlimited one at place 1001 is named first all the same (final audit
   // 21 Dec 2026, CL5); the size is bounded by MAX_TYPED
@@ -49,6 +49,10 @@ const which = (x) => {
   return `, number or group ${id}`;
 };
 const span = (x) => (big(x.startAmount) != null && big(x.startAmount) !== big(x.endAmount) ? `${amount(x.startAmount)} at the start and ${amount(x.endAmount)} at the end` : amount(x.endAmount));
+const orderLines = (m) => [...list(m.offer).map((x) => `Sells ${span(x)} of ${address(x.token)}${which(x)}.`),
+  ...list(m.consideration).map((x) => `For ${span(x)} of ${big(x.token) === 0n ? 'the coin of the network' : address(x.token)}, paid to ${address(x.recipient)}.`),
+  `The order can be used ${until(m.endTime)}.`];
+const leaves = (v, d = 0) => (Array.isArray(v) && d < 30 ? v.flatMap((x) => leaves(x, d + 1)) : v && typeof v === 'object' && !Array.isArray(v) ? [v] : []);
 export function permitLines(t, most = 40) {
   const m = signedPart(t), d = (t && t.domain) || {}, type = String((t && t.primaryType) || '');
   let lines = [];
@@ -67,9 +71,9 @@ export function permitLines(t, most = 40) {
   } else if (/^(Transfer|Receive)WithAuthorization$/.test(type)) {
     lines = [`Sends ${amount(m.value)} of the token ${address(d.verifyingContract)} from ${address(m.from)} to ${address(m.to)}.`];
   } else if (type === 'OrderComponents') {
-    lines = [...list(m.offer).map((x) => `Sells ${span(x)} of ${address(x.token)}${which(x)}.`),
-      ...list(m.consideration).map((x) => `For ${span(x)} of ${big(x.token) === 0n ? 'the coin of the network' : address(x.token)}, paid to ${address(x.recipient)}.`),
-      `The order can be used ${until(m.endTime)}.`];
+    lines = orderLines(m);
+  } else if (type === 'BulkOrder') { // Seaport: a tree of up to 2^24 orders signed at once; every real order in it gets its words (WC6)
+    lines = leaves(m.tree).filter((o) => list(o.offer).length || list(o.consideration).length).flatMap(orderLines);
   } else if (type === 'SafeTx') {
     lines = [`A transaction of the multisig ${address(d.verifyingContract)}: calls ${address(m.to)} and sends <b>${esc(String(m.value ?? '?').slice(0, 80))}</b> (smallest units of the coin) with it.`,
       ...(String(m.operation ?? '0') !== '0' ? ['<b>It hands the multisig to the code of that address (delegatecall). That code can take everything.</b>'] : [])];

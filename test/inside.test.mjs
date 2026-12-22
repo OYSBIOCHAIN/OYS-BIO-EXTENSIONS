@@ -242,7 +242,7 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
 // ---- internal review of 21 December 2026 (0.10.2) ----
 test('an open Chat or Private page does not keep the wallet unlocked, and the chat sends from the account it showed', () => {
   const bg = read(SRC, 'background.js');
-  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead'\]\);/);
+  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek'\]\);/);
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/);
   // what the page asks by itself, every 30 s: only passive actions
   const pageVue = read(SRC, 'private', 'Page.vue');
@@ -345,4 +345,15 @@ test('one look at a time; the relay\'s list is read back to what was seen; my ow
   // the same again: nothing new, no alert
   await w.look();
   assert.equal(alerts.length, 1);
+});
+
+test('WP3: the notification list and its marks are per account, and a waiting entry names its account', async () => {
+  const { waitingFind, forAccount, markRead } = await import('../src/core/inbox.js');
+  const A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20);
+  const fa = waitingFind('5', { me: A, chainId: 69797, mark: '0', format: String }), fb = waitingFind('5', { me: B, chainId: 69797, mark: '0', format: String });
+  assert.notEqual(fa.items[0].id, fb.items[0].id);
+  const list = [{ ...fa.items[0], read: false }, { ...fb.items[0], read: false }];
+  assert.deepEqual(forAccount(list, A.toUpperCase()).map((i) => i.account), [A]);
+  const after = markRead(list, { chainId: 69797, view: 'private', account: A });
+  assert.deepEqual(after.map((i) => i.read), [true, false]);
 });

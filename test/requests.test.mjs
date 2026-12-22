@@ -347,3 +347,59 @@ test('CL7: without a shown fee, the price of gas when the screen was read bounds
   assert.equal(chain.sent.length, 1);
   await clean();
 });
+
+// ---- register 12.3 (22 December 2026) ----
+test('WC2/WC8: a control character does not hide a sign-in text for another site; odd hex is refused', async () => {
+  await clean();
+  const r = await page('w2', 'personal_sign', [siwe('oys.bio') + '\x7f', me]);
+  assert.ok(r.error, 'DEL in the text must not skip the check for the sites of OysBio');
+  assert.equal((await pend()).length, 0);
+  await page('w2b', 'personal_sign', [siwe('bank.example') + '\x7f', me]);
+  assert.match(words(await screen()), /signs in to bank\.example , but shop\.example asks for it/);
+  await clean();
+  const odd = await page('w8', 'personal_sign', ['0xabc', me]);
+  assert.ok(odd.error && /odd number/.test(odd.error.message || ''));
+  assert.equal((await pend()).length, 0);
+  await clean();
+});
+
+test('WC6: every order inside a Seaport BulkOrder gets words', () => {
+  const OFFER = [{ name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' }, { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }];
+  const types = { BulkOrder: [{ name: 'tree', type: 'OrderComponents[2][2]' }], OrderComponents: [{ name: 'offer', type: 'O[]' }, { name: 'consideration', type: 'O[]' }, { name: 'endTime', type: 'uint256' }], O: OFFER };
+  const o = (n) => ({ offer: [{ token: DAI, identifierOrCriteria: 0, startAmount: String(n), endAmount: String(n) }], consideration: [], endTime: 1 });
+  const empty = { offer: [], consideration: [], endTime: 0 };
+  const t = { types, domain: {}, primaryType: 'BulkOrder', message: { tree: [[o(111), o(222)], [o(333), empty]] } };
+  const r = permitLines(t);
+  const text = r.lines.join(' ');
+  for (const n of ['111', '222', '333']) assert.match(text, new RegExp(`<b>${n}</b>`));
+  assert.equal(r.lines.length, 6); // three orders, an offer line and an end line each; the empty padding says nothing
+});
+
+test('WC1/WC3/WC4/WC5: the approval window is no use of the wallet; a hash that decodes is still a hash; no Confirm without a fee limit', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const pop = fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8');
+  assert.match(bg, /new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek'\]\)/);
+  assert.match(pop, /call\(approveMode \? 'peek' : 'state'\)/);
+  assert.match(pop, /const feeRead = \(id\) => \{[^}]*feeShown\.maxFee != null/);
+  // the hash test: text that decodes only with U+FFFD is not readable text
+  const hashRe = /^0x[0-9a-fA-F]{64}$/, ascii = /^[\x09\x0a\x0d\x20-\x7e]*$/;
+  assert.ok(hashRe.test('0x' + 'ab'.repeat(32)) && !ascii.test('\ufffd\ufffd'));
+  assert.match(pop, /\(p\.payload\.text == null \|\| !\/\^\[\\x09\\x0a\\x0d\\x20-\\x7e\]\*\$\/\.test\(p\.payload\.text\)\)/);
+});
+
+test('WC9: a page with an opaque origin (sandboxed frame) is not taken for the site of its URL', async () => {
+  await clean();
+  const r = await new Promise((res) => ev.message[0]({ type: 'oys-rpc', id: 'o1', method: 'eth_requestAccounts', params: [] }, { id: 'ext', url: 'https://shop.example/', origin: 'null', tab: { id: 1 }, documentId: 'd' }, res));
+  assert.ok(r && r.error, 'refused');
+  assert.equal((await pend()).length, 0);
+  await clean();
+});
+
+test('WP2: send, swap and revoke refuse when the account the window showed is not the account of the wallet', async () => {
+  const other = '0x00000000000000000000000000000000000000a1';
+  for (const [action, args] of [['send', { to: other, amount: '0.001' }], ['swap', { amount: '1' }], ['revoke', { kind: 'token', token: DAI, spender: BAD }]]) {
+    const r = await ui(action, { from: other, ...args });
+    assert.match(r.error || '', /account changed in another window/, action);
+  }
+  assert.equal(chain.sent.length, 0);
+});

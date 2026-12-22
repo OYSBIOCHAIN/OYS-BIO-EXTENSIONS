@@ -54,7 +54,7 @@ export function transferFinds(history, { me, chainId, mark, format }) {
 export function waitingFind(amount, { me, chainId, mark, format }) {
   const now = BigInt(amount || 0), was = mark === null || mark === undefined ? null : BigInt(mark);
   if (was === null || now <= was) return { items: [], seen: now.toString() };
-  return { items: [{ id: `${chainId}:waiting:${now}`, kind: 'waiting', chainId, account: String(me).toLowerCase(), amount: format(now - was) }], seen: now.toString() };
+  return { items: [{ id: `${chainId}:waiting:${String(me).toLowerCase()}:${now}`, kind: 'waiting', chainId, account: String(me).toLowerCase(), amount: format(now - was) }], seen: now.toString() };
 }
 
 // the list: new ones first, one entry per id, at most MOST_ITEMS
@@ -65,9 +65,11 @@ export function addItems(list, fresh, at = Date.now()) {
 export const unread = (list) => list.filter((i) => !i.read).length;
 export const badgeText = (list) => { const n = unread(list); return n ? (n > 99 ? '99+' : String(n)) : ''; };
 // read: what the user opened (a network and a screen: the chat reads the messages, the private page the transfers)
-export function markRead(list, { chainId, view }) {
+// WP3: the list of the account that is selected; every entry carries its account
+export const forAccount = (list, address) => { const me = String(address || '').toLowerCase(); return list.filter((i) => !i.account || i.account === me); };
+export function markRead(list, { chainId, view, account }) {
   const kinds = view === 'chat' ? ['public', 'private'] : view === 'private' ? ['transfer', 'waiting'] : KINDS;
-  return list.map((i) => ((chainId === undefined || i.chainId === chainId) && kinds.includes(i.kind) ? { ...i, read: true } : i));
+  return list.map((i) => ((chainId === undefined || i.chainId === chainId) && (account === undefined || !i.account || i.account === String(account).toLowerCase()) && kinds.includes(i.kind) ? { ...i, read: true } : i));
 }
 
 const NETS = { 69797: { name: 'OysBio Chain', symbol: 'OYS' }, 69798: { name: 'OysBio Testnet', symbol: 'tOYS' } };

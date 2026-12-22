@@ -52,7 +52,8 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
 
 test('a long list is not cut off by the lock of the wallet: work on the page and every proof count as use', () => {
   const prover = code(read(PAGE, 'prover.js')), w = code(read(PAGE, 'wallet.js')), bg = code(read(WALLET, 'src', 'background.js'));
-  assert.match(prover, /open = setInterval\(stay, 21_000\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => clearInterval\(open\)\)/);
+  assert.match(prover, /open = setInterval\(stay, 21_000\), limit = setTimeout\(.*PROVE_LIMIT\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => \{ clearInterval\(open\); clearTimeout\(limit\); \}\)/);
+  assert.match(prover, /PROVE_LIMIT = \d+ \* 60_000/); // WC5: a stalled key download ends, so it cannot keep the wallet unlocked
   assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, \(\) => \{ stay\(\); remember\(\); \}/);
   assert.match(w, /if \(!wallet\.unlocked \|\| Date\.now\(\) - asked < 20_000\) return;/); // nothing is asked of a locked wallet
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/); // and a wallet whose time is over locks before it counts the use
@@ -70,4 +71,9 @@ test('the page keeps no key and asks the background by name only; the background
   const reads = /const PV_READ = new Set\(\[([^\]]*)\]\)/.exec(bg)[1];
   assert.deepEqual(reads.match(/eth_\w+/g).sort(), ['eth_blockNumber', 'eth_call', 'eth_getBalance', 'eth_getCode', 'eth_getTransactionReceipt']); // reads, nothing that sends
   assert.equal(FILES.length, new Set(FILES).size);
+});
+
+test('WP1: the side-panel button asks before it closes the window while a list is being paid', () => {
+  const v = read(PAGE, 'Page.vue');
+  assert.match(v, /function toSide\(\) \{\s*if \(!mayLeave\(\)\) return;/);
 });

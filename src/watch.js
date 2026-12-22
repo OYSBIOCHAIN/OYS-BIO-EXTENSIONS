@@ -9,7 +9,7 @@
 import * as cc from './private/app/lib/chat-crypto.js';
 import * as sc from './private/app/lib/shielded-client.js';
 import { NETWORKS } from './core/networks.js';
-import { chatFinds, transferFinds, waitingFind, addItems, badgeText, markRead, alertOf, alertOfMany, markOf } from './core/inbox.js';
+import { chatFinds, transferFinds, waitingFind, addItems, forAccount, badgeText, markRead, alertOf, alertOfMany, markOf } from './core/inbox.js';
 
 const LIST = 'inbox', MARKS = 'inboxMarks', SEALED = 'inboxSealed', WATCH = 'inboxWatch', SETTINGS = 'alerts';
 const PRIVATE_EVERY = 2 * 60_000;
@@ -167,8 +167,8 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
 
   return {
     look,
-    async list() { return (await S.get(LIST))[LIST] || []; },
-    async read(where) { const list = markRead((await S.get(LIST))[LIST] || [], where); await S.set({ [LIST]: list }); await show(list); return list; },
+    async list(address) { const all = (await S.get(LIST))[LIST] || []; return address === undefined ? all : forAccount(all, address); },
+    async read(where) { const list = markRead((await S.get(LIST))[LIST] || [], where); await S.set({ [LIST]: list }); await show(list); return where && where.account !== undefined ? forAccount(list, where.account) : list; },
     async clear() { await S.set({ [LIST]: [] }); await show([]); },
     settings,
     async set(next) { const now = { ...(await settings()), ...next }; await L.set({ [SETTINGS]: { watch: !!now.watch, desktop: !!now.desktop } }); if (!now.watch) await this.clear(); return now; },

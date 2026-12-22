@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.3 — 2026-12-22
+
+Fixes from an internal review of 0.10.x (register 12.3).
+
+- A web page that asks for your accounts no longer keeps the wallet unlocked: the approval window only looks at the
+  wallet's state and does not count as use.
+- A sign-in text with a stray control character is now checked like any other text, and a message hash is warned about
+  every time. A request with an odd-length hex message is refused instead of being signed with a shifted prefix. A
+  request from the opaque origin "null" is refused.
+- Confirm waits until a fee limit is known, so a slow or failed fee preview can no longer send without a limit.
+- A stalled download of the proving key gives up after 15 minutes and no longer keeps the wallet unlocked.
+- Seaport bulk orders are now put in words (up to 40 levels deep) before you sign.
+- The side-panel button asks before it closes the window while a private list is being paid.
+- Send, Send NFT, Swap and Revoke are bound to the account shown in the confirmation; another account chosen meanwhile
+  is refused.
+- Notifications are kept per account, and the badge counts all accounts.
+- The chat key code is the same as the explorer's.
+
 ## 0.10.2 — 2026-12-21
 
 Fixes from an internal review of 0.10.x.
