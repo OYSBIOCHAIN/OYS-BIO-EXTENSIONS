@@ -8,13 +8,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { differing, haveSource, FILES } from '../sync-private.mjs';
+import { differing, lockDiffering, haveSource, FILES } from '../sync-private.mjs';
 import { buildPrivate } from '../build-private.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), WALLET = path.join(HERE, '..'), PAGE = path.join(WALLET, 'src', 'private');
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const code = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
+test('the page is the one pinned by private-app.sha256 (runs in every checkout, also without the app)', () => assert.deepEqual(lockDiffering(), []));
 test('the page is the one of the app, byte for byte', { skip: haveSource() ? false : 'the app is not in this copy' }, () => assert.deepEqual(differing(), []));
 
 test('the circuit programs are the published ones, and the proving keys are named by their SHA-256', () => {

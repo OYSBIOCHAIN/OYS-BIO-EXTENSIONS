@@ -4,6 +4,25 @@ import { encodeFunctionData, parseAbi, stringToHex } from 'viem';
 import { api, post } from './api.js';
 import { rpcCall, sendTransaction, waitForReceipt } from './wallet.js';
 import * as cc from './chat-crypto.js';
+import { sha256 } from '@noble/hashes/sha2';
+import { utf8ToBytes } from '@noble/hashes/utils';
+
+// Small proof of work for the relay (OYS-791): a nonce so that sha256(hex + ":" + nonce) starts with `bits` zero bits.
+export function relayWork(hex, bits) {
+  const lower = hex.toLowerCase();
+  for (let i = 0; ; i++) {
+    const nonce = i.toString(36);
+    const d = sha256(utf8ToBytes(lower + ':' + nonce));
+    let n = 0;
+    for (const b of d) { if (b === 0) { n += 8; continue; } n += Math.clz32(b) - 24; break; }
+    if (n >= bits) return nonce;
+  }
+}
+let powBits = null;
+async function relayBody(hex) {
+  if (powBits == null) powBits = await api('/chat').then((c) => (c && c.relay && Number.isInteger(c.relay.powBits) ? c.relay.powBits : 0)).catch(() => 0);
+  return powBits > 0 ? { data: hex, pow: relayWork(hex, powBits) } : { data: hex };
+}
 
 const ABI = parseAbi(['function setKey(bytes key)', 'function send(address to, bytes data) payable']);
 const KEY_HASH = parseAbi(['function keyHash(address) view returns (bytes32)']);
@@ -141,7 +160,7 @@ export async function deliverWaiting(messages, me, keys) {
     // one message that cannot be locked or sent never stops the others (final audit 21 Dec 2026, L6)
     try {
       const env = cc.seal({ me: keys, from: mine, to: m.to, toBundle: k.key, text: m.text, re: m.re, kind: 'text', at: m.at, x: { waiting: m.id }, chain });
-      await post('/chat/relay', { data: cc.toHex(env) });
+      await post('/chat/relay', await relayBody(cc.toHex(env)));
       n++;
     } catch {
       handed.delete(m.id); // the next look tries again
@@ -157,7 +176,7 @@ async function relay(env, onStep) {
   let id;
   let wait;
   try {
-    ({ id, wait } = await post('/chat/relay', { data: cc.toHex(env) }));
+    ({ id, wait } = await post('/chat/relay', await relayBody(cc.toHex(env))));
   } catch (e) {
     // busy or away: the page can offer the wallet way instead (final audit 21 Dec 2026, L3)
     if (e.status === 429 || e.status === 503) throw fault('busy', e.message);

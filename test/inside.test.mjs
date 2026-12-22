@@ -121,6 +121,7 @@ test('the background finds public, locked and relayed messages for the account, 
     const u = new URL(url), p = u.pathname.replace(/^\/api/, '');
     asked.push(u.origin + u.pathname);
     const ok = (j) => ({ ok: true, status: 200, json: async () => j });
+    if (u.origin === 'https://rpc.oys.bio') return ok({ jsonrpc: '2.0', id: 1, result: '0x4c4b40' }); // the head of the wallet's own node (OYS-782)
     if (p === '/chat/messages') return ok({ messages: api.in.slice().reverse() });
     if (p === '/chat/sealed') return ok({ messages: api.sealed.slice().reverse() });
     if (p === '/chat/key') {
@@ -141,7 +142,7 @@ test('the background finds public, locked and relayed messages for the account, 
   add(api.in, { from: friend.low, to: me.low, data: toHex(cc.publicMessage({ text: 'before the first look' })) });
   await w.look();
   assert.deepEqual(await w.list(), []); // the first look only sets what was seen
-  assert.ok(asked.every((u) => u.startsWith('https://explorer.oys.bio/api/')), asked.join(' '));
+  assert.ok(asked.every((u) => u.startsWith('https://explorer.oys.bio/api/') || u === 'https://rpc.oys.bio/'), asked.join(' '));
   add(api.in, { from: friend.low, to: me.low, data: toHex(cc.publicMessage({ text: 'hello there' })) });
   add(api.in, { from: stranger.low, to: me.low, data: toHex(cc.seal({ me: strangerKeys, from: stranger.low, to: me.low, toBundle: myKeys.bundleHex, text: 'locked', chain: 69797 })) });
   add(api.sealed, { data: toHex(cc.seal({ me: friendKeys, from: friend.low, to: me.low, toBundle: myKeys.bundleHex, text: 'relayed', chain: 69797 })) });
@@ -215,7 +216,10 @@ test('a new account: the first message relayed to it after it publishes a key is
 test('Private and Chat open in the wallet\'s window, and the build carries the page', async () => {
   const popup = read(SRC, 'popup.js');
   assert.match(popup, /if \(act === 'private-page' \|\| act === 'chat-page'\) return inside\(/);
-  assert.match(popup, /location\.assign\(`app\.html\?view=\$\{v\}&net=\$\{n\}&in=popup\$\{who\}`\)/);
+  assert.match(popup, /location\.assign\(`app\.html\?view=\$\{v\}&net=\$\{n\}&in=\$\{inPanel \? 'panel' : 'popup'\}\$\{who\}`\)/);
+  // the side panel holds the whole wallet (0.10.4): the panel button, and the panel page is the popup itself
+  assert.match(popup, /data-act=\"to-side\"/);
+  assert.match(popup, /chrome\.sidePanel\.setOptions\(\{ path: 'popup\.html\?in=panel'/);
   assert.match(popup, /who = v === 'chat' && \/\^0x\[0-9a-f\]\{40\}\$\/\.test\(to\)/); // only an address goes into the link
   // 0.10.1: an unlocked wallet opens its own chat page by itself; it presses Open chat only, never Publish (a transaction)
   const pageVue = read(SRC, 'private', 'Page.vue'), once = pageVue.slice(pageVue.indexOf('function openChatOnce'), pageVue.indexOf('onMounted('));
@@ -356,4 +360,40 @@ test('WP3: the notification list and its marks are per account, and a waiting en
   assert.deepEqual(forAccount(list, A.toUpperCase()).map((i) => i.account), [A]);
   const after = markRead(list, { chainId: 69797, view: 'private', account: A });
   assert.deepEqual(after.map((i) => i.read), [true, false]);
+});
+
+// ---- OYS-782 (marker clamped to the node's head) and OYS-820 (ids with a per-device salt) ----
+test('a block far beyond the head of the wallet\'s node neither silences later messages nor sets the marker', async () => {
+  const { chatFinds, HEAD_MARGIN } = await import('../src/core/inbox.js');
+  const me = '0x' + 'a1'.repeat(20), open = () => ({ from: '0x' + 'b2'.repeat(20), public: true, text: 'x' });
+  const msg = (block, tx) => ({ block, tx, log: 0, to: me, value: '0', data: '0x' });
+  const evil = [msg(9e15, '0xevil'), msg(1005, '0x1')];
+  const r = chatFinds(evil, { me, chainId: 69797, mark: 1000, open, head: 1010 });
+  assert.equal(r.seen, 1005);
+  assert.equal(r.items.length, 1);
+  const next = chatFinds([msg(1011, '0x2')], { me, chainId: 69797, mark: r.seen, open, head: 1012 });
+  assert.equal(next.items.length, 1, 'the next real message is still announced');
+  // a marker kept too far ahead earlier comes back to the head
+  assert.equal(chatFinds([], { me, chainId: 69797, mark: 9e15, open, head: 1010 }).seen, 1010 + HEAD_MARGIN);
+  // no head known: as before
+  assert.equal(chatFinds([msg(5000, '0x3')], { me, chainId: 69797, mark: 1000, open }).seen, 5000);
+});
+
+test('alert ids are an HMAC under a per-device salt: no amount, place or transaction hash, stable per device', async () => {
+  const { chatFinds, transferFinds, waitingFind, alertId, newSalt } = await import('../src/core/inbox.js');
+  const me = '0x' + 'a1'.repeat(20), salt = newSalt(), other = newSalt();
+  assert.match(salt, /^[0-9a-f]{64}$/); assert.notEqual(salt, other);
+  const tx = '0x' + 'ab'.repeat(32);
+  const c = chatFinds([{ block: 11, tx, log: 0, to: me, value: '0', data: '0x' }], { me, chainId: 69797, mark: 10, salt, open: () => ({ from: '0x' + 'b2'.repeat(20), public: true, text: 'x' }) });
+  assert.ok(!c.items[0].id.includes(tx.slice(2, 14)), c.items[0].id);
+  assert.match(c.items[0].id, /^69797:chat:[0-9a-f]{32}$/);
+  const t = transferFinds([{ kind: 'received', pos: 7, v: 123456n, time: 1 }], { me, chainId: 69797, mark: 3, salt, format: (v) => String(v) });
+  assert.equal(t.items[0].id, `69797:transfer:${alertId(salt, '69797|transfer|7')}`);
+  assert.notEqual(t.items[0].id, '69797:transfer:7');
+  const w = waitingFind('5000000000000000000', { me, chainId: 69797, mark: '0', salt, format: (v) => String(v) });
+  assert.ok(!w.items[0].id.includes('5000000') && !w.items[0].id.includes(me.slice(2, 10)), w.items[0].id);
+  // same device, same event: same id (never announced twice); another device: another id
+  const again = transferFinds([{ kind: 'received', pos: 7, v: 1n, time: 1 }], { me, chainId: 69797, mark: 3, salt, format: String });
+  assert.equal(again.items[0].id, t.items[0].id);
+  assert.notEqual(transferFinds([{ kind: 'received', pos: 7, v: 1n, time: 1 }], { me, chainId: 69797, mark: 3, salt: other, format: String }).items[0].id, t.items[0].id);
 });

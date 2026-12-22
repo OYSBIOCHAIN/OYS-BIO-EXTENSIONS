@@ -6,12 +6,22 @@
 //     private note. A first look at an account only sets them: nothing that came before the wallet looked is announced.
 //   - An alert of the computer never holds the text of a message, not even of a public one: anybody can write anything to an address.
 import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import { hmac } from '@noble/hashes/hmac';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
 export const MOST_ITEMS = 50;
+// OYS-782: a block the explorer names beyond the head of the wallet's own node (plus this margin) is not believed: it would put the marker so far
+// ahead that no later message is announced.
+export const HEAD_MARGIN = 64;
 export const KINDS = ['public', 'private', 'transfer', 'waiting'];
 const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(String(a || ''));
 const short = (a) => (isAddr(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
+
+// OYS-820: the id of an entry is an HMAC-SHA256 of its natural key under a random salt of this device (kept in storage.local), so what an alert
+// or the list holds does not show an amount, a place in the book or a transaction hash. Same device and same key: same id, so nothing is
+// announced twice; another device: another id.
+export const newSalt = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+export const alertId = (salt, key) => bytesToHex(hmac(sha256, hexToBytes(String(salt)), utf8ToBytes(String(key)))).slice(0, 32);
 
 // the name under which what was seen of an account is kept: not the address itself
 export const markOf = (chainId, address) => bytesToHex(sha256(utf8ToBytes(`oysbio-wallet inbox v1|${chainId}|${String(address).toLowerCase()}`))).slice(0, 24);
@@ -19,10 +29,12 @@ export const markOf = (chainId, address) => bytesToHex(sha256(utf8ToBytes(`oysbi
 // The newest messages to `me` as the explorer lists them (/api/chat/messages?dir=in, and /api/chat/sealed once opened), against the newest
 // block seen before. -> { items, seen } ; seen is the newest block now. mark null: the first look, which announces nothing.
 // open(raw) -> null (not for me), or { from, public, text } of a message.
-export function chatFinds(raws, { me, chainId, mark, open, kind = 'in' }) {
+export function chatFinds(raws, { me, chainId, mark, open, kind = 'in', head = null, salt = null }) {
   const mine = String(me).toLowerCase();
+  const cap = Number.isSafeInteger(head) && head >= 0 ? head + HEAD_MARGIN : Infinity;
+  raws = raws.filter((m) => (Number(m.block) || 0) <= cap);
   const newest = raws.reduce((b, m) => Math.max(b, Number(m.block) || 0), 0);
-  const seen = Math.max(Number(mark) || 0, newest);
+  const seen = Math.min(Math.max(Number(mark) || 0, newest), cap); // a marker that was kept too far ahead (before this check) comes back to the head
   if (mark === null || mark === undefined) return { items: [], seen };
   const items = [];
   for (const m of raws) {
@@ -31,30 +43,32 @@ export function chatFinds(raws, { me, chainId, mark, open, kind = 'in' }) {
     if (!o || o.from === mine) continue; // not for me, or written by me
     if (kind === 'in' && String(m.to).toLowerCase() !== mine) continue;
     items.push({
-      id: `${chainId}:chat:${String(m.tx).toLowerCase()}:${Number(m.log) || 0}`, kind: o.public ? 'public' : 'private', chainId, account: mine,
+      id: idOf(salt, chainId, 'chat', `${String(m.tx).toLowerCase()}:${Number(m.log) || 0}`), kind: o.public ? 'public' : 'private', chainId, account: mine,
       from: isAddr(o.from) ? o.from : null, block: Number(m.block), preview: o.public ? preview(o.text) : '', paid: m.value && m.value !== '0' ? String(m.value) : '0',
     });
   }
   return { items, seen };
 }
 
+const idOf = (salt, chainId, kind, key) => (salt ? `${chainId}:${kind}:${alertId(salt, `${chainId}|${kind}|${key}`)}` : `${chainId}:${kind}:${key}`);
+
 // private notes received (history items of the app's shielded-client.js, kind 'received'), against the newest place seen before
-export function transferFinds(history, { me, chainId, mark, format }) {
+export function transferFinds(history, { me, chainId, mark, format, salt = null }) {
   const got = history.filter((h) => h.kind === 'received' || h.kind === 'waiting');
   const newest = got.reduce((b, h) => Math.max(b, Number(h.pos) || 0), -1);
   const seen = Math.max(Number.isSafeInteger(mark) ? mark : -1, newest);
   if (!Number.isSafeInteger(mark)) return { items: [], seen };
   const items = got.filter((h) => Number(h.pos) > mark).map((h) => ({
-    id: `${chainId}:transfer:${h.pos}`, kind: 'transfer', chainId, account: String(me).toLowerCase(), from: isAddr(h.from) ? h.from : null, amount: format(h.v), at: h.time,
+    id: idOf(salt, chainId, 'transfer', h.pos), kind: 'transfer', chainId, account: String(me).toLowerCase(), from: isAddr(h.from) ? h.from : null, amount: format(h.v), at: h.time,
   }));
   return { items, seen };
 }
 
 // what waits for the account in the vault (a private transfer to an address that had no private address yet): more than before
-export function waitingFind(amount, { me, chainId, mark, format }) {
+export function waitingFind(amount, { me, chainId, mark, format, salt = null }) {
   const now = BigInt(amount || 0), was = mark === null || mark === undefined ? null : BigInt(mark);
   if (was === null || now <= was) return { items: [], seen: now.toString() };
-  return { items: [{ id: `${chainId}:waiting:${String(me).toLowerCase()}:${now}`, kind: 'waiting', chainId, account: String(me).toLowerCase(), amount: format(now - was) }], seen: now.toString() };
+  return { items: [{ id: idOf(salt, chainId, 'waiting', `${String(me).toLowerCase()}:${now}`), kind: 'waiting', chainId, account: String(me).toLowerCase(), amount: format(now - was) }], seen: now.toString() };
 }
 
 // the list: new ones first, one entry per id, at most MOST_ITEMS

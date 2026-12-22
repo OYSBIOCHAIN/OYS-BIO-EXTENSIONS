@@ -1,7 +1,8 @@
 import { createPublicClient, createWalletClient, http, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi } from 'viem';
 import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, EXECUTE_SELECTOR, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, signedBy } from './core/quantum.js';
-import { createBox, openBox, resealBox, sealWithKey, openWithKey } from './core/vault.js';
-import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount } from './core/accounts.js';
+import { feeMoved, priceMoved } from './core/fee-cap.js';
+import { createBox, openBox, resealBox, sealWithKey, openWithKey, needsUpgrade } from './core/vault.js';
+import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, renameAccount, renameWallet, cleanName } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
 import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, checkCustomNetwork, checkRpcUrl, MAX_CUSTOM } from './core/networks.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
@@ -170,9 +171,9 @@ async function feesOf(n) {
 }
 
 // shown: the most the review said the network fee can be (in coins). Prices move between the review and the click, but
-// more than twice the shown fee is never signed: the user looks at the new one first (0.9.2).
+// more than 1.25 times the shown fee is never signed (core/fee-cap.js; twice until 0.10.3, OYS-775): the user looks at the new one first (0.9.2).
 // at: the price of one unit of gas (wei) when the screen was opened, for the paths that cannot show a whole fee before (an
-// approval first, a fee that could not be estimated, swap, revoke): more than twice that price is never signed either
+// approval first, a fee that could not be estimated, swap, revoke): more than 1.25 times that price is never signed either
 // (final audit 21 Dec 2026, CL7).
 class FeeMoved extends Error {}
 const perGas = (fees) => fees.maxFeePerGas || fees.gasPrice || 0n;
@@ -184,8 +185,8 @@ async function sendFrom(account, n, txIn, shown, at) {
   const [gas, fees] = await Promise.all([gasFor(n, account.address, tx), feesOf(n)]);
   if (/^\d{1,30}(\.\d{1,18})?$/.test(String(shown ?? ''))) {
     const most = gas * perGas(fees);
-    if (most > 2n * parseEther(String(shown))) throw new FeeMoved(`The network fee went up while you were looking: now at most ${formatEther(most)} ${n.symbol}. Nothing was sent. Look at it again.`);
-  } else if (/^\d{1,40}$/.test(String(at ?? '')) && BigInt(at) > 0n && perGas(fees) > 2n * BigInt(at)) {
+    if (feeMoved(most, parseEther(String(shown)))) throw new FeeMoved(`The network fee went up while you were looking: now at most ${formatEther(most)} ${n.symbol}. Nothing was sent. Look at it again.`);
+  } else if (/^\d{1,40}$/.test(String(at ?? '')) && BigInt(at) > 0n && priceMoved(perGas(fees), at)) {
     throw new FeeMoved(`The price of gas went up while you were looking: now at most ${formatEther(gas * perGas(fees))} ${n.symbol} for this transaction. Nothing was sent. Look at it again.`);
   }
   const hash = await w.sendTransaction({ ...tx, gas, ...fees });
@@ -722,8 +723,25 @@ const uiActions = {
   async unlock({ password }) {
     const l = await local();
     if (!l.box) throw new Error('No wallet yet.');
-    const { data, keyRaw } = await openBox(String(password || ''), l.box);
+    let { data, keyRaw } = await openBox(String(password || ''), l.box);
     await S.set({ vault: data, keyRaw, touched: Date.now() });
+    // OYS-264: a vault made with fewer PBKDF2 rounds is sealed again with the current number (new salt, new key), together with what is sealed
+    // under its key. Never allowed to fail the unlock: on any error the old box stays, and still opens.
+    if (needsUpgrade(l.box)) {
+      try {
+        const notes = await privateNotes();
+        const marks = (await L.get('inboxSealed')).inboxSealed;
+        let marksOpen = null;
+        if (marks) { try { marksOpen = await openWithKey(keyRaw, marks); } catch { marksOpen = null; } }
+        const fresh = await createBox(String(password || ''), data);
+        const check = await openBox(String(password || ''), fresh.box); // the new box must open before it replaces the old one
+        if (JSON.stringify(check.data) === JSON.stringify(data)) {
+          await L.set({ box: fresh.box, ...(marksOpen ? { inboxSealed: await sealWithKey(fresh.keyRaw, marksOpen) } : {}) });
+          keyRaw = fresh.keyRaw;
+          await S.set({ keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
+        }
+      } catch { /* the old box stays */ }
+    }
     await broadcast('accountsChanged', null);
     return {};
   },
@@ -745,11 +763,13 @@ const uiActions = {
     return {};
   },
   // another wallet: a new recovery phrase (returned once so that it can be written down) or an imported one
-  async addWallet({ mnemonic } = {}) {
+  async addWallet({ mnemonic, name } = {}) {
+    const nm = name && String(name).trim() ? cleanName(name) : null;
     const s = await session();
     if (!s.vault) throw new Error('Unlock the wallet first.');
     const phrase = mnemonic ? cleanMnemonic(mnemonic) : newMnemonic();
     const i = addPhrase(s.vault, phrase);
+    if (nm) renameWallet(s.vault, s.vault.accounts[i].phrase || 0, nm);
     await saveVault(s.vault);
     await L.set({ selected: i });
     await broadcast('accountsChanged', null);
@@ -757,25 +777,44 @@ const uiActions = {
     return { mnemonic: mnemonic ? null : phrase, wallet: walletsOf(s.vault).find((w) => w.id === id).name };
   },
   // a private key from an Ethereum keystore file (JSON) and its password; neither the file nor the password is kept
-  async importKeystore({ json, password }) {
+  async importKeystore({ json, password, name }) {
+    const nm = name && String(name).trim() ? cleanName(name) : null;
     if (!(await session()).vault) throw new Error('Unlock the wallet first.');
     const { key } = await decryptKeystore(json, password);
     const s = await session();
     if (!s.vault) throw new Error('The wallet locked while the file was being decrypted. Unlock it and try again.');
     const i = addKeyAccount(s.vault, cleanKey(key));
+    if (nm) renameAccount(s.vault, i, nm);
     await saveVault(s.vault);
     await L.set({ selected: i });
     await broadcast('accountsChanged', null);
     return { address: signerOf(s.vault, i).address };
   },
-  async importKey({ key }) {
+  async importKey({ key, name }) {
+    const nm = name && String(name).trim() ? cleanName(name) : null;
     const s = await session();
     if (!s.vault) throw new Error('Unlock the wallet first.');
     const i = addKeyAccount(s.vault, cleanKey(key));
+    if (nm) renameAccount(s.vault, i, nm);
     await saveVault(s.vault);
     await L.set({ selected: i });
     await broadcast('accountsChanged', null);
     return {};
+  },
+  // names are kept in the encrypted vault; sites never see them
+  async renameAccount({ index, name } = {}) {
+    const s = await session();
+    if (!s.vault) throw new Error('Unlock the wallet first.');
+    const out = renameAccount(s.vault, Number(index), name);
+    await saveVault(s.vault);
+    return { name: out };
+  },
+  async renameWallet({ id, name } = {}) {
+    const s = await session();
+    if (!s.vault) throw new Error('Unlock the wallet first.');
+    const out = renameWallet(s.vault, Number(id) || 0, name);
+    await saveVault(s.vault);
+    return { name: out };
   },
   async select({ index }) {
     const s = await session();
@@ -1042,7 +1081,8 @@ const uiActions = {
         gas += (gas * 30n) / 100n;
       } catch { /* the shown fee stays an upper bound */ }
       const fee = gas * price;
-      return { ...out, deployed: false, fee: fee.toString(), enough: payerBalance >= fee };
+      // feeShown binds the creation too (OYS-817): quantumCreate refuses when the fee went above what this screen showed
+      return { ...out, deployed: false, fee: fee.toString(), feeShown: fee.toString(), enough: payerBalance >= fee };
     }
     const ctx = await quantumContext({ network: n.key }, true);
     // read only: the journal is written by the signing actions alone, inside quantumLocked
@@ -1078,7 +1118,9 @@ const uiActions = {
       const deploy = { address: CREATEX, abi: CREATEX_ABI, functionName: 'deployCreate2', args: [createxSalt(0), v.initCode] };
       const { result } = await c.simulateContract({ account, ...deploy });
       if (!same(result, v.address)) throw new Error('CreateX would place the vault at another address than this wallet expects. Nothing was sent.');
-      const hash = await sendFrom(account, n, { to: CREATEX, data: encodeFunctionData(deploy) }, shownWei(args && args.feeShown));
+      const shown = shownWei(args && args.feeShown);
+      if (!shown) throw new Error('Look at the vault screen again: the fee it shows is the most this creation may cost. Nothing was sent.');
+      const hash = await sendFrom(account, n, { to: CREATEX, data: encodeFunctionData(deploy) }, shown);
       await c.waitForTransactionReceipt({ hash, timeout: 120000 });
       // someone else may have created the very same vault first (same code, same keys): it counts as created
       const after = await c.getCode({ address: v.address });

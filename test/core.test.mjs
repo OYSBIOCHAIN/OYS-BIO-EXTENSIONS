@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBox, openBox, resealBox } from '../src/core/vault.js';
-import { newMnemonic, cleanMnemonic, cleanKey, newVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, newKeyVault } from '../src/core/accounts.js';
+import { newMnemonic, cleanMnemonic, cleanKey, newVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, newKeyVault, renameAccount, renameWallet, cleanName } from '../src/core/accounts.js';
 import { decryptKeystore, parseKeystore } from '../src/core/keystore.js';
 import { makeKeystore } from './make-keystore.mjs';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
@@ -206,7 +206,7 @@ test('manifest: least privilege', () => {
   // on (an optional permission: nothing more is asked at install or at the update)
   assert.deepEqual([...m.permissions].sort(), ['alarms', 'sidePanel', 'storage']);
   assert.deepEqual(m.optional_permissions, ['notifications']);
-  assert.equal(m.side_panel.default_path, 'app.html?in=panel');
+  assert.equal(m.side_panel.default_path, 'popup.html?in=panel');
   assert.ok(m.host_permissions.every((h) => /^https:\/\/[a-z-]+\.oys\.bio\/\*$/.test(h)));
   assert.ok(!('web_accessible_resources' in m));
   // WebAssembly for the proofs of the private page (0.9.0); no eval, no inline code, nothing from another origin
@@ -278,4 +278,72 @@ test('every built-in network other than OysBio Chain has its coin priced, with t
   }
   const px = { fiat: { usd: 1, idr: 16000 }, assets: { eth: { usd: 2000, change24h: 1 } } };
   assert.equal(money(valueOf(0.5, 'eth', px, 'idr').value, fiatOf(market, 'idr')), 'Rp 16,000,000');
+});
+
+// ---- OYS-264: work factor, old vaults, strength meter; OYS-775: fee room ----
+import { ITERATIONS, needsUpgrade, passwordStrength } from '../src/core/vault.js';
+import { feeMoved, priceMoved } from '../src/core/fee-cap.js';
+
+test('vault: new vaults use the raised work factor and a vault of the old one still opens, then needs an upgrade', async () => {
+  const vault = newVault(TEST_PHRASE);
+  assert.ok(ITERATIONS > 600000);
+  const fresh = await createBox('correct horse', vault);
+  assert.equal(fresh.box.iterations, ITERATIONS);
+  assert.equal(needsUpgrade(fresh.box), false);
+  // a box made as 0.10.3 did: 600,000 rounds, written by hand with the same primitives
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode('correct horse'), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(vault))));
+  const b64 = (u) => btoa(String.fromCharCode(...u));
+  const old = { v: 1, kdf: 'pbkdf2-sha256', iterations: 600000, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
+  assert.equal(needsUpgrade(old), true);
+  assert.deepEqual((await openBox('correct horse', old)).data, vault); // never locked out
+  await assert.rejects(openBox('wrong horse', old), /Wrong password/);
+  // the re-seal: same data, current work factor, new salt, opens with the same password
+  const again = await createBox('correct horse', (await openBox('correct horse', old)).data);
+  assert.equal(again.box.iterations, ITERATIONS);
+  assert.notEqual(again.box.salt, old.salt);
+  assert.deepEqual((await openBox('correct horse', again.box)).data, vault);
+  // absurd stored values are refused, not computed
+  await assert.rejects(openBox('correct horse', { ...old, iterations: 2 ** 40 }), /Unknown vault format/);
+  await assert.rejects(openBox('correct horse', { ...old, iterations: 1 }), /Unknown vault format/);
+});
+
+test('password strength meter: advice only, ordered, never throws', () => {
+  assert.equal(passwordStrength('').score, 0);
+  assert.equal(passwordStrength('short').score, 1);
+  assert.equal(passwordStrength('password123').score, 1);
+  assert.equal(passwordStrength('aaaaaaaaaaaa').score, 1);
+  const a = passwordStrength('abcdefgh1').score, b = passwordStrength('Tr0ub4dor&3xyz').score, c = passwordStrength('correct Horse battery staple 42!').score;
+  assert.ok(a <= b && b <= c && c === 4, `${a} ${b} ${c}`);
+  assert.equal(passwordStrength(null).score, 0);
+});
+
+test('fee room: at most 1.25 times what the review showed (was 2 times)', () => {
+  const shown = parseEther('0.01');
+  assert.equal(feeMoved(parseEther('0.01'), shown), false);
+  assert.equal(feeMoved(parseEther('0.0125'), shown), false);
+  assert.equal(feeMoved(parseEther('0.01251'), shown), true);
+  assert.equal(feeMoved(parseEther('0.02'), shown), true);
+  assert.equal(priceMoved(125n, 100n), false);
+  assert.equal(priceMoved(126n, 100n), true);
+});
+
+test('accounts and wallets can be renamed, imported keys too; names are cleaned and bounded', () => {
+  const v = newVault(newMnemonic());
+  addKeyAccount(v, generatePrivateKey());
+  addPhrase(v, newMnemonic());
+  assert.equal(renameAccount(v, 1, '  My   savings \u200b'), 'My savings');
+  assert.equal(publicAccounts(v)[1].name, 'My savings');
+  assert.equal(publicAccounts(v)[1].type, 'key');
+  renameWallet(v, 0, 'Main');
+  renameWallet(v, 1, 'Trading');
+  assert.deepEqual(walletsOf(v).map((w) => w.name), ['Main', 'Trading']);
+  assert.throws(() => renameAccount(v, 9, 'x'), /No such account/);
+  assert.throws(() => renameWallet(v, 7, 'x'), /No such wallet/);
+  assert.throws(() => cleanName('   '), /Type a name/);
+  assert.throws(() => cleanName('x'.repeat(33)), /at most 32/);
+  assert.equal(cleanName('a\u202eb\nc'), 'ab c');
+  assert.throws(() => renameWallet(newKeyVault(generatePrivateKey()), 0, 'x'), /No such wallet/);
 });

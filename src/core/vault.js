@@ -1,4 +1,7 @@
-const ITERATIONS = 600000;
+// OYS-264: new and re-sealed vaults use ITERATIONS; vaults made with fewer (600,000 until 0.10.3) still open and are re-sealed at the next unlock.
+export const ITERATIONS = 1000000;
+const MIN_OPEN = 100000, MAX_OPEN = 20000000; // what a stored box may say: a damaged or foreign box cannot make the wallet hang
+export const needsUpgrade = (box) => !!box && Number(box.iterations) < ITERATIONS;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -30,6 +33,7 @@ export async function createBox(password, data) {
 
 export async function openBox(password, box) {
   if (!box || box.v !== 1 || box.kdf !== 'pbkdf2-sha256') throw new Error('Unknown vault format.');
+  if (!Number.isInteger(box.iterations) || box.iterations < MIN_OPEN || box.iterations > MAX_OPEN) throw new Error('Unknown vault format.');
   const key = await deriveKey(password, fromB64(box.salt), box.iterations);
   let plain;
   try {
@@ -52,4 +56,18 @@ export async function sealWithKey(keyRaw, data) {
 }
 export async function openWithKey(keyRaw, sealed) {
   return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(sealed.iv) }, await importRaw(keyRaw), fromB64(sealed.ct))));
+}
+
+// A simple strength meter for the setup screen: 0 (empty) .. 4 (strong). Length first, then the kinds of characters; a short list of the commonest
+// passwords and runs of one character never pass 1. Advice only: the wallet's own minimum (8 characters) stays the rule.
+const COMMON = ['password', '12345678', '123456789', '1234567890', 'qwertyui', 'qwerty123', 'iloveyou', 'abc12345', 'password1', '11111111', 'letmein1', 'admin123', 'welcome1'];
+export function passwordStrength(pw) {
+  const p = String(pw || '');
+  if (!p) return { score: 0, label: '' };
+  const lower = p.toLowerCase();
+  if (COMMON.some((c) => lower.includes(c)) || /^(.)\1+$/.test(p) || p.length < 8) return { score: 1, label: 'Weak' };
+  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(p)).length;
+  const points = (p.length >= 12 ? 1 : 0) + (p.length >= 16 ? 1 : 0) + (kinds >= 3 ? 1 : 0) + (kinds >= 2 ? 1 : 0) + (new Set(p).size >= 6 ? 0 : -1);
+  const score = Math.max(1, Math.min(4, points));
+  return { score, label: ['', 'Weak', 'Fair', 'Good', 'Strong'][score] };
 }

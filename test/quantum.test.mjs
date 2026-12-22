@@ -189,3 +189,12 @@ test('the vault secret never reaches the popup: the background answers with publ
   const popup = fs.readFileSync(path.join(HERE, '..', 'src', 'popup.js'), 'utf8');
   assert.doesNotMatch(popup, /\.master\b/);
 });
+
+test('creating a vault is bound to the fee the vault screen showed (OYS-817)', () => {
+  const bg = fs.readFileSync(path.join(HERE, '..', 'src', 'background.js'), 'utf8');
+  const info = bg.slice(bg.indexOf('async quantumInfo()'), bg.indexOf('async quantumCreate('));
+  assert.match(info, /deployed: false, fee: fee\.toString\(\), feeShown: fee\.toString\(\)/, 'the screen for a vault not yet created carries feeShown');
+  const create = bg.slice(bg.indexOf('async quantumCreate('), bg.indexOf('async quantumCreate(') + 2000);
+  assert.match(create, /if \(!shown\) throw new Error/, 'no shown fee, nothing is sent');
+  assert.match(create, /sendFrom\(account, n, \{ to: CREATEX[^\n]*\}, shown\)/, 'the creation is sent with the shown fee as its cap');
+});

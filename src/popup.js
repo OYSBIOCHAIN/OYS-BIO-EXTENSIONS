@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
@@ -9,6 +10,12 @@ const app = document.getElementById('app');
 // tokens and lists arrive after the screen was drawn, so this is measured again whenever something in it changes.
 new MutationObserver(() => requestAnimationFrame(() => { for (const p of app.querySelectorAll('.pad')) p.classList.toggle('tall', p.scrollHeight > p.clientHeight + 1); })).observe(app, { childList: true, subtree: true });
 const approveMode = new URLSearchParams(location.search).has('approve');
+// the whole wallet in Chrome's side panel (0.10.4): the same screens, the height of the browser; Private and Chat stay in the panel too
+const inPanel = new URLSearchParams(location.search).get('in') === 'panel';
+if (inPanel) document.documentElement.classList.add('in-panel');
+const canPanel = !inPanel && !approveMode && !!(globalThis.chrome && chrome.sidePanel && chrome.sidePanel.open);
+let panelWindow = null; // known before the click: the side panel opens only within the click itself
+if (canPanel) chrome.windows.getCurrent().then((w) => { panelWindow = w.id; }).catch(() => {});
 const SOON = typeof __OYS_SOON__ === 'undefined' ? true : __OYS_SOON__;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
@@ -79,6 +86,7 @@ const PATHS = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M20 20l-4-4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  side: 'M4 5h16v14H4zM14 5v14M16.5 9h1.5M16.5 12h1.5',
   hash: 'M5 9h14M5 15h14M10.5 4 8.5 20M15.5 4l-2 16',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   veil: 'M4 4l16 16M10.7 5.1A9 9 0 0 1 12 5c4.8 0 8.2 3.6 9.5 7a13 13 0 0 1-2.7 4.1M6.4 6.5A13 13 0 0 0 2.5 12c1.3 3.4 4.7 7 9.5 7 1.8 0 3.4-.5 4.7-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
@@ -175,6 +183,7 @@ const top = (withControls) => `
     <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : '<span class="product">Wallet</span>'}</div>
     ${withControls ? `
       <button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: ${esc(st.network.name)}. Change network" title="Change network">${netIcon(st.network, 'mini')}<span class="nm">${esc(st.network.oysbio && st.network.testnet ? 'Testnet' : st.network.short || st.network.name)}</span>${ic('down')}</button>
+      ${canPanel ? `<button class="pill icon" data-act="to-side" type="button" aria-label="Open the wallet in the side panel" title="Open in the side panel: it stays open while you use other tabs">${ic('side')}</button>` : ''}
       <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
   </header>`;
 
@@ -272,7 +281,7 @@ const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.i
 const words = (m) => `<ol class="words">${m.split(' ').map((w) => `<li>${esc(w)}</li>`).join('')}</ol>`;
 const avatar = (text, extra = '') => `<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
 const empty = (icon, text) => `<div class="empty"><div class="fi">${ic(icon)}</div>${text}</div>`;
-const newPasswordFields = (label = 'New password (at least 8 characters)') => `<div><label for="pw">${label}</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+const newPasswordFields = (label = 'New password (at least 8 characters)') => `<div><label for="pw">${label}</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"><div class="pw-meter" id="pw-meter" aria-live="polite"><span class="pw-bar"><i></i></span><span class="small muted pw-label"></span></div></div>
       <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>`;
 // keystore file: a file picker (read in the change handler "keyfile") or the file's text pasted
 const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
@@ -376,7 +385,7 @@ function copied(b) {
 function inside(view, net, to = '') {
   const v = view === 'chat' ? 'chat' : 'private', n = net === 'testnet' ? 'testnet' : 'mainnet', who = v === 'chat' && /^0x[0-9a-f]{40}$/.test(to) ? `&to=${to}` : '';
   chrome.storage.session.set({ inside: { view: v, net: n, at: Date.now() } }).catch(() => {});
-  location.assign(`app.html?view=${v}&net=${n}&in=popup${who}`); // a message opens its conversation
+  location.assign(`app.html?view=${v}&net=${n}&in=${inPanel ? 'panel' : 'popup'}${who}`); // a message opens its conversation
 }
 // what came in for the account (watch.js in the background): the list, and whether the wallet looks at all
 let inbox = null;
@@ -443,7 +452,7 @@ const screens = {
   create: () => `${top(false)}<form class="pad" data-form="create">
     <div class="head"><div><h1>Set a password</h1><p class="muted">It unlocks the wallet on this computer.</p></div></div>
     <div class="card field-group">
-      <div><label for="pw">Password (at least 8 characters)</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div><label for="pw">Password (at least 8 characters)</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"><div class="pw-meter" id="pw-meter" aria-live="polite"><span class="pw-bar"><i></i></span><span class="small muted pw-label"></span></div></div>
       <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>
       <p class="small muted">The password cannot be recovered. If you forget it, you restore the wallet with your recovery phrase.</p>
     </div>
@@ -810,19 +819,37 @@ const screens = {
   // every wallet (recovery phrase) with its accounts, then the imported keys
   accounts: () => {
     // the row uses the account; its address can be copied without switching to it
-    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span>${esc(a.name)}${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
-    const group = (title, sub, rows, add = '') => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b><span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
+    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span>${esc(a.name)}${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-edit" data-act="rename" data-kind="account" data-index="${i}" type="button" aria-label="Rename ${esc(a.name)}" title="Rename">${ic('edit')}</button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
+    const group = (title, sub, rows, add = '', wid = null) => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b>${wid == null ? '' : `<button class="g-edit" data-act="rename" data-kind="wallet" data-index="${wid}" type="button" aria-label="Rename ${title}" title="Rename">${ic('edit')}</button>`}<span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
     const all = st.accounts.map((a, i) => [a, i]);
     const keys = all.filter(([a]) => a.type === 'key');
     const n = st.wallets.length;
     return `${top(true)}<div class="pad">
-      ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported` : ''].filter(Boolean).join(', ') + '. Tap an account to use it.')}
+      ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported` : ''].filter(Boolean).join(', ') + '. Tap an account to use it, the pen to rename it.')}
       ${noteHtml()}
-      ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`)).join('')}
+      ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`, w.id)).join('')}
       ${keys.length ? group('Imported', 'Private key or keystore file', keys.map(row).join('')) : ''}
       <div class="spacer"></div>
       <div class="row"><button class="btn" data-act="go" data-view="addWallet" type="button">Add a wallet or import</button></div>
     </div>`;
+  },
+
+  // a new name for an account (also an imported one) or a wallet; it stays in this browser and no site sees it
+  rename: () => {
+    const isW = view.kind === 'wallet';
+    const cur = isW ? (st.wallets.find((w) => w.id === view.index) || {}).name : (st.accounts[view.index] || {}).name;
+    const a = isW ? null : st.accounts[view.index];
+    return `${top(true)}<form class="pad" data-form="rename">
+    ${head(isW ? 'Rename wallet' : 'Rename account', isW ? 'The name of this recovery phrase and its group of accounts.' : (a && a.type === 'key' ? 'An imported account.' : 'An account of a recovery phrase.'), 'accounts')}
+    ${a ? `<div class="card item acc rn-who">${rings(a.address)}<span class="grow"><span>${esc(a.name)}</span><span class="small muted mono">${esc(short(a.address))}</span></span></div>` : ''}
+    <div class="card field-group">
+      <div><label for="rn">Name</label><input id="rn" name="name" value="${esc(cur || '')}" maxlength="32" autocomplete="off" spellcheck="false" required autofocus></div>
+      <p class="small muted">Up to 32 characters. The name is kept only in this wallet, encrypted with your password. Sites and the chain never see it.</p>
+    </div>
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="accounts" type="button">Cancel</button><button class="btn" type="submit">Save name</button></div>
+  </form>`;
   },
 
   addWallet: () => `${top(true)}<div class="pad">
@@ -842,6 +869,7 @@ const screens = {
     ${head('Import a recovery phrase', 'It becomes a separate wallet here, with its own accounts.', 'addWallet')}
     <div class="card field-group">
       <div><label for="ph">Recovery phrase (12 or 24 words)</label><textarea id="ph" name="mnemonic" autocomplete="off" spellcheck="false" required></textarea></div>
+<div><label for="phn">Name <span class="muted">(optional)</span></label><input id="phn" name="name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="For example Savings"></div>
       <p class="small muted">Type the words in order, separated by spaces. They are stored only in this browser, encrypted with your password.</p>
     </div>
     ${noteHtml()}
@@ -853,6 +881,7 @@ const screens = {
     ${head('Import a private key', 'The account is added under Imported.', 'addWallet')}
     <div class="card field-group">
       <div><label for="pk">Private key</label><input id="pk" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters" required></div>
+<div><label for="pkn">Name <span class="muted">(optional)</span></label><input id="pkn" name="name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="For example Savings"></div>
       <p class="small muted">Imported accounts are not covered by a recovery phrase: keep the private key yourself.</p>
     </div>
     ${noteHtml()}
@@ -865,6 +894,7 @@ const screens = {
     <div class="card field-group">
       ${keyfileField('importJson')}
       <div><label for="kp">Password of the file</label><input id="kp" name="password" type="password" autocomplete="off" required></div>
+<div><label for="kpn">Name <span class="muted">(optional)</span></label><input id="kpn" name="name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="For example Savings"></div>
       <p class="small muted">Not the password of this wallet. The file and its password are not kept.</p>
     </div>
     ${noteHtml()}
@@ -1767,6 +1797,13 @@ app.addEventListener('click', async (e) => {
     }
     if (act === 'nft') return go('nft', { nft: pf.nfts[Number(b.dataset.index)] });
     if (act === 'select') { await call('select', { index: Number(b.dataset.index) }); return go('home'); }
+    if (act === 'to-side') {
+      if (panelWindow === null) throw new Error('This browser did not tell which window to open the side panel in.');
+      chrome.sidePanel.setOptions({ path: 'popup.html?in=panel', enabled: true }).catch(() => {});
+      await chrome.sidePanel.open({ windowId: panelWindow }).catch(() => { throw new Error('This browser could not open the side panel.'); });
+      return window.close();
+    }
+    if (act === 'rename') return go('rename', { kind: b.dataset.kind, index: Number(b.dataset.index) });
     if (act === 'add-account') {
       await call('addAccount', { wallet: Number(b.dataset.wallet || 0) });
       await go('accounts');
@@ -1971,7 +2008,7 @@ app.addEventListener('click', async (e) => {
 // click on the previous request (or on a page under the window) cannot confirm this one (audit 3 Dec 2026)
 let heldId = null;
 let heldAt = 0;
-// the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most twice of it (0.9.2)
+// the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most 1.25 times of it (0.9.2, OYS-775)
 let feeShown = { id: null, maxFee: null };
 const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id && feeShown.maxFee != null; }; // WC4: no fee bound (slow or failed preview) = no Confirm; a late answer enables it
 function holdConfirm(reset) {
@@ -1989,7 +2026,16 @@ function holdConfirm(reset) {
 new MutationObserver(() => holdConfirm(false)).observe(app, { childList: true, subtree: true });
 window.addEventListener('focus', () => holdConfirm(true));
 
+function paintMeter(value) {
+  const m = document.getElementById('pw-meter');
+  if (!m) return;
+  const r = passwordStrength(value);
+  m.dataset.score = String(r.score);
+  m.querySelector('i').style.width = `${r.score * 25}%`;
+  m.querySelector('.pw-label').textContent = r.label;
+}
 app.addEventListener('input', (e) => {
+  if (e.target && e.target.id === 'pw') paintMeter(e.target.value); // OYS-264: advice only, the minimum stays 8 characters
   if (netSheet && e.target && e.target.id === 'net-q') { netSheet.q = e.target.value; netSheet.menu = null; return paintNets(); }
   if (note && /^private(Send|Withdraw|Add)$/.test(view.name)) { note = null; for (const n of app.querySelectorAll('.pad > .note[role]')) n.remove(); }
   if (view.name === 'privateSend' && view.form) {
@@ -2147,14 +2193,20 @@ app.addEventListener('submit', async (e) => {
         await go('settings');
         note = { kind: 'ok', text: 'Password changed.' };
         return render();
+      case 'rename': {
+        const r = await call(view.kind === 'wallet' ? 'renameWallet' : 'renameAccount', view.kind === 'wallet' ? { id: view.index, name: v.name } : { index: view.index, name: v.name });
+        await go('accounts');
+        note = { kind: 'ok', text: `Renamed to ${r.name}.` };
+        return render();
+      }
       case 'import-key':
-        await call('importKey', { key: v.key });
+        await call('importKey', { key: v.key, name: v.name });
         pf = null; feed = null;
         await go('accounts');
         note = { kind: 'ok', text: `${st.accounts[st.selected].name} imported and in use.` };
         return render();
       case 'import-phrase': {
-        const r = await call('addWallet', { mnemonic: v.mnemonic });
+        const r = await call('addWallet', { mnemonic: v.mnemonic, name: v.name });
         pf = null; feed = null;
         await go('accounts');
         note = { kind: 'ok', text: `${r.wallet} added. Its first account is in use.` };
@@ -2167,11 +2219,11 @@ app.addEventListener('submit', async (e) => {
         busy = true;
         const btn = f.querySelector('button[type="submit"]');
         if (btn) { btn.disabled = true; btn.textContent = 'Decrypting…'; }
-        const r = await call('importKeystore', { json, password: v.password });
+        const r = await call('importKeystore', { json, password: v.password, name: v.name });
         busy = false;
         pf = null; feed = null;
         await go('accounts');
-        note = { kind: 'ok', text: `Account ${short(r.address)} imported and in use.` };
+        note = { kind: 'ok', text: `${st.accounts[st.selected].name} (${short(r.address)}) imported and in use.` };
         return render();
       }
       case 'network': {

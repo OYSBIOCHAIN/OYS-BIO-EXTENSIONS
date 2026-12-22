@@ -42,7 +42,7 @@ export function signerOf(vault, i) {
   return a.type === 'hd' ? mnemonicToAccount(phraseOf(vault, a.phrase), { addressIndex: a.index }) : privateKeyToAccount(a.key);
 }
 
-export const walletsOf = (vault) => [...(vault.mnemonic ? [{ id: 0, name: 'Wallet 1' }] : []), ...(vault.phrases || []).map((p) => ({ id: p.id, name: p.name }))];
+export const walletsOf = (vault) => [...(vault.mnemonic ? [{ id: 0, name: vault.mainName || 'Wallet 1' }] : []), ...(vault.phrases || []).map((p) => ({ id: p.id, name: p.name }))];
 
 export const publicAccounts = (vault) => vault.accounts.map((a, i) => ({ name: a.name, type: a.type, wallet: a.type === 'hd' ? a.phrase || 0 : null, address: signerOf(vault, i).address }));
 
@@ -87,4 +87,33 @@ export function addKeyAccount(vault, key) {
   if (publicAccounts(vault).some((a) => a.address === address)) throw new Error('This account is already in the wallet.');
   vault.accounts.push({ type: 'key', key, name: `Imported ${vault.accounts.filter((a) => a.type === 'key').length + 1}` });
   return vault.accounts.length - 1;
+}
+
+// A name the user gives to an account or a wallet: one line, 1 to 32 characters, no control or invisible characters.
+export function cleanName(text) {
+  const n = String(text == null ? '' : text).replace(/[\t\n\r\v\f]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  if (!n) throw new Error('Type a name.');
+  if ([...n].length > 32) throw new Error('A name has at most 32 characters.');
+  return n;
+}
+
+export function renameAccount(vault, i, name) {
+  const a = vault.accounts[i];
+  if (!a) throw new Error('No such account.');
+  a.name = cleanName(name);
+  return a.name;
+}
+
+// wallet 0 is the first recovery phrase (vault.mnemonic); its name is kept in vault.mainName
+export function renameWallet(vault, id, name) {
+  const n = cleanName(name);
+  if (!id) {
+    if (!vault.mnemonic) throw new Error('No such wallet.');
+    vault.mainName = n;
+    return n;
+  }
+  const p = (vault.phrases || []).find((x) => x.id === id);
+  if (!p) throw new Error('No such wallet.');
+  p.name = n;
+  return n;
 }

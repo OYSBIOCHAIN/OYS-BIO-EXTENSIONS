@@ -431,6 +431,15 @@ img.av.coin { object-fit: cover; box-shadow: none; }
 .acc-copy { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px 0 10px; border-radius: 999px; border: 1px solid rgba(232, 246, 236, .12); background: var(--soft); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; transition: background-color .15s ease; }
 .acc-copy:hover { background: var(--soft-2); }
 .acc-copy svg.ic { width: 14px; height: 14px; }
+/* rename: a quiet pen beside every account and wallet name */
+.acc-edit, .g-edit { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; border: 0; background: none; color: var(--t2); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.acc-edit:hover, .acc-edit:focus-visible, .g-edit:hover, .g-edit:focus-visible { background: var(--soft); color: var(--brand); }
+.acc-edit svg.ic, .g-edit svg.ic { width: 15px; height: 15px; }
+.g-edit { width: 26px; height: 26px; align-self: center; margin-left: -4px; }
+.g-edit svg.ic { width: 13px; height: 13px; }
+.acc-main .grow > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rn-who { gap: 12px; padding: 12px 14px; }
+.rn-who .grow { display: flex; flex-direction: column; min-width: 0; }
 .acc .tag { margin-left: 8px; padding: 0 8px; font-size: 10.5px; line-height: 17px; vertical-align: 1px; }
 .group { padding-top: 10px; }
 .group-head { display: flex; align-items: center; gap: 10px; padding: 0 0 8px; }
@@ -686,3 +695,16 @@ input.pto { padding-left: 11px; padding-right: 11px; font-size: 12px; letter-spa
 .permits b { font-weight: 600; }
 details.calldata summary { cursor: pointer; }
 details.calldata pre.msg { margin-top: 8px; max-height: 140px; }
+
+.pw-meter { display: flex; align-items: center; gap: 10px; margin-top: 6px; min-height: 16px; }
+.pw-bar { flex: 1; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.pw-bar i { display: block; height: 100%; width: 0; background: var(--bad); transition: width .15s, background .15s; }
+.pw-meter[data-score="2"] .pw-bar i { background: var(--warn); }
+.pw-meter[data-score="3"] .pw-bar i, .pw-meter[data-score="4"] .pw-bar i { background: #b6f36a; }
+.pw-label { min-width: 48px; text-align: right; }
+
+/* the whole wallet in the side panel (0.10.4): full width and height of the panel */
+html.in-panel, html.in-panel body { width: 100%; height: 100%; }
+html.in-panel body { width: 100%; min-width: 320px; height: 100vh; }
+html.in-panel #app { height: 100vh; }
+html.in-panel #stage video { width: 100%; }

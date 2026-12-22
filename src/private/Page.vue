@@ -26,7 +26,7 @@ function go(href) { if (mayLeave()) location.assign(href); }
 async function home() {
   if (!mayLeave()) return;
   await chrome.storage.session.remove('inside').catch(() => {});
-  location.assign('popup.html');
+  location.assign(MODE === 'panel' ? 'popup.html?in=panel' : 'popup.html');
 }
 // the side panel opens on a click only, so the window it belongs to is known before
 let windowId = null;
@@ -71,10 +71,9 @@ onBeforeUnmount(() => clearInterval(reading));
 <template>
   <template v-if="inWallet">
     <header class="iw-top" data-test="iw-top">
-      <button v-if="MODE === 'popup'" class="iw-ic" type="button" aria-label="Back to the wallet" title="Back to the wallet" data-test="iw-back" @click="home">
+      <button class="iw-ic" type="button" aria-label="Back to the wallet" title="Back to the wallet" data-test="iw-back" @click="home">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
       </button>
-      <img v-else class="iw-logo" src="icons/icon-48.png" alt="OysBio Wallet" width="26" height="26">
       <nav class="iw-tabs" aria-label="Screens">
         <a :href="pageHref({ view: 'private' })" :aria-current="VIEW === 'private' ? 'page' : null" data-test="iw-private" @click.prevent="VIEW !== 'private' && go(pageHref({ view: 'private' }))">Private</a>
         <a :href="pageHref({ view: 'chat' })" :aria-current="VIEW === 'chat' ? 'page' : null" data-test="iw-chat" @click.prevent="VIEW !== 'chat' && go(pageHref({ view: 'chat' }))">Chat</a>

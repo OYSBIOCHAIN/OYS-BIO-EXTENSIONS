@@ -9,9 +9,10 @@
 import * as cc from './private/app/lib/chat-crypto.js';
 import * as sc from './private/app/lib/shielded-client.js';
 import { NETWORKS } from './core/networks.js';
-import { chatFinds, transferFinds, waitingFind, addItems, forAccount, badgeText, markRead, alertOf, alertOfMany, markOf } from './core/inbox.js';
+import { chatFinds, transferFinds, waitingFind, addItems, forAccount, badgeText, markRead, alertOf, alertOfMany, markOf, newSalt } from './core/inbox.js';
 
 const LIST = 'inbox', MARKS = 'inboxMarks', SEALED = 'inboxSealed', WATCH = 'inboxWatch', SETTINGS = 'alerts';
+const SALT = 'inboxSalt';
 const PRIVATE_EVERY = 2 * 60_000;
 const SEALED_PAGES = 5; // pages of the relay's list read at one look, back to what was seen before
 const read = async (base, path) => {
@@ -30,6 +31,20 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     } catch { /* a browser without a badge */ }
   }
   // only what is new in the list is announced; several at one look make one alert (internal review 21 Dec 2026)
+  // OYS-820: the random salt of this device for the ids of the list and of the alerts
+  async function saltOf() {
+    let s = (await L.get(SALT))[SALT];
+    if (!/^[0-9a-f]{64}$/.test(String(s || ''))) { s = newSalt(); await L.set({ [SALT]: s }); }
+    return s;
+  }
+  // OYS-782: the head of the wallet's own node; null when it does not answer (then nothing is clamped, as before)
+  async function headOf(n) {
+    try {
+      const r = await fetch(n.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), signal: AbortSignal.timeout(15_000) });
+      const h = parseInt((await r.json()).result, 16);
+      return Number.isSafeInteger(h) && h >= 0 ? h : null;
+    } catch { return null; }
+  }
   async function put(fresh) {
     if (!fresh.length) return;
     const was = (await S.get(LIST))[LIST] || [], known = new Set(was.map((i) => i.id)), added = [];
@@ -64,11 +79,11 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     if (!me) return;
     const n = l.network === 'testnet' ? NETWORKS.testnet : NETWORKS.mainnet, base = `${n.explorer}/api`, mk = markOf(n.id, me);
     const marks = (await L.get(MARKS))[MARKS] || {}, mine = { ...(marks[mk] || {}) };
-    const found = [];
+    const found = [], salt = await saltOf(), head = await headOf(n);
     // messages the chain addresses to me
     try {
       const r = await read(base, `/chat/messages?addr=${me}&dir=in`);
-      const f = chatFinds(r.messages || [], { me, chainId: n.id, mark: mine.chat ?? null, open: (m) => { const p = cc.readPublic(m.data); return { from: String(m.from).toLowerCase(), public: !!p, text: p ? p.m : '' }; } });
+      const f = chatFinds(r.messages || [], { me, chainId: n.id, mark: mine.chat ?? null, head, salt, open: (m) => { const p = cc.readPublic(m.data); return { from: String(m.from).toLowerCase(), public: !!p, text: p ? p.m : '' }; } });
       found.push(...f.items);
       mine.chat = f.seen;
     } catch { /* the next minute */ }
@@ -77,7 +92,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     if (due) {
       try {
         const w = await read(`${base}/shielded`, `/waiting/${me}`).catch((e) => (/: 404$/.test(e.message) ? { amount: '0' } : Promise.reject(e)));
-        const f = waitingFind(w.amount, { me, chainId: n.id, mark: mine.waiting ?? null, format: sc.show });
+        const f = waitingFind(w.amount, { me, chainId: n.id, mark: mine.waiting ?? null, format: sc.show, salt });
         found.push(...f.items);
         mine.waiting = f.seen;
       } catch { /* the next time */ }
@@ -101,7 +116,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
             }
             const opened = new Map();
             if (mine.sealed !== undefined) for (const m of all) if (Number(m.block) > mine.sealed) opened.set(m, await openSealed(base, m, me, keys));
-            const f = chatFinds(all, { me, chainId: n.id, mark: mine.sealed ?? null, kind: 'sealed', open: (m) => opened.get(m) || null });
+            const f = chatFinds(all, { me, chainId: n.id, mark: mine.sealed ?? null, kind: 'sealed', head, salt, open: (m) => opened.get(m) || null });
             found.push(...f.items);
             mine.sealed = f.seen;
           }
@@ -110,7 +125,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
       // private transfers to my private address
       if (due && s.keyRaw) {
         try {
-          const f = await transfers(n, base, account, me, await sealedMark(s.keyRaw, mk), mine.privTag);
+          const f = await transfers(n, base, account, me, await sealedMark(s.keyRaw, mk), mine.privTag, salt);
           found.push(...f.items);
           if (!f.same) await keepSealed(s.keyRaw, mk, f.seen);
           mine.privTag = f.tag;
@@ -139,7 +154,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
   // the private balance of version 2: the signed state, the list of private addresses, the pages, my notes. -> { items, seen, tag, same }
   // tag: what the signed state says of the pages and the list; while it stays the same nothing new came, and nothing is read or signed
   // again (internal review 21 Dec 2026: every look read the whole book)
-  async function transfers(n, base, account, me, mark, known) {
+  async function transfers(n, base, account, me, mark, known, salt) {
     sc.useChain(n.id);
     const svc = sc.service(`${base}/shielded`);
     const info = await svc.get('/info');
@@ -154,7 +169,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     if (keys.pk !== listed.pk) return { items: [], seen: mark, tag }; // keys of another wallet registered this address
     const feed = await new sc.Feed(n.id).update(state, (p) => svc.bytes(`/page/${p}`));
     const w = await new sc.Wallet(keys).scan(feed);
-    return { ...transferFinds(sc.historyOf(w, dir, { chainId: n.id }), { me, chainId: n.id, mark, format: sc.show }), tag };
+    return { ...transferFinds(sc.historyOf(w, dir, { chainId: n.id }), { me, chainId: n.id, mark, format: sc.show, salt }), tag };
   }
   async function sealedMark(keyRaw, mk) {
     try { const box = (await L.get(SEALED))[SEALED]; return box ? ((await openWithKey(keyRaw, box))[mk] ?? null) : null; } catch { return null; } // another password: from now on

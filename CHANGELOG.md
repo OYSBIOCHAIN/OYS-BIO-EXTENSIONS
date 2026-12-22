@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.4 — 2026-12-22
+
+New: names and the side panel. Fixes from an internal review (register 12.4).
+
+- Every account, an imported one too, and every wallet can be renamed: the pen beside its name under Accounts. An import
+  (private key, keystore file, recovery phrase) can be given its name right away. Names stay in the encrypted vault;
+  sites never see them.
+- The side panel now holds the whole wallet (balances, Send, Swap, Accounts, Settings, Private and Chat), not only
+  Private and Chat. The panel button is at the top of the wallet; Back in Private and Chat returns to the wallet in the panel.
+- A fee above 1.25 times the one shown on the confirmation is never signed (it was twice).
+- New vaults use 1,000,000 password rounds; an older vault is re-sealed with them at its next unlock.
+- Notifications ignore blocks far ahead of the wallet's own node, and their ids are salted per device.
+- Chat messages through the relay carry a small proof of work.
+
 ## 0.10.3 — 2026-12-22
 
 Fixes from an internal review of 0.10.x (register 12.3).
