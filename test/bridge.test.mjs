@@ -50,7 +50,7 @@ test('bridge info: the built-in service and assets accepted; another fee recipie
   answering(xchainInfo());
   const ok = await bridgeInfo();
   assert.equal(ok.enabled, true);
-  assert.deepEqual(ok.routers, ['relay', 'across', 'debridge', 'near']);
+  assert.deepEqual(ok.routers, ['relay', 'across', 'debridge', 'intents'], 'the wire id near is called intents inside');
   const base = ok.assets.find((a) => a.id === 'base-usdc');
   assert.equal(base.chainId, 8453);
   assert.equal(base.token, '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');

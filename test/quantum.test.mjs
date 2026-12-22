@@ -158,8 +158,26 @@ test('a public signature of a key is recognised in a transaction to the vault (m
   assert.equal(Q.signedBy('0x20f6c4a0', look), null);
 });
 
-test('only the testnet offers the vault (not audited)', () => {
-  assert.deepEqual(Object.keys(Q.QUANTUM_NETWORKS), ['testnet']);
+test('both OysBio networks offer the vault, each pinned to its genesis; every other chain is refused', async () => {
+  const { NETWORKS } = await import('../src/core/networks.js');
+  assert.deepEqual(Object.keys(Q.QUANTUM_NETWORKS).sort(), ['mainnet', 'testnet']);
+  assert.equal(NETWORKS.mainnet.id, 69797, 'the key is the one the network list uses for OysBio Mainnet');
+  assert.equal(Q.QUANTUM_NETWORKS.mainnet.genesis, '0x0c2a77053c33b3b796c15daf41232c6065b76aafc775231058f3d7b80396c441');
+  assert.equal(Q.QUANTUM_NETWORKS.mainnet.createx, Q.CREATEX);
+  for (const [k, n] of Object.entries(NETWORKS)) assert.equal(!!Q.QUANTUM_NETWORKS[k], !!n.oysbio, `${k}: the vault only on OysBio Chain`);
+  for (const k of ['ethereum', 'base', 'arbitrum', 'bsc', 'custom-1']) assert.equal(Q.QUANTUM_NETWORKS[k], undefined, k);
+  // Mainnet and Testnet give the same phrase two different vaults (chain id and genesis are mixed in)
+  const m = 'test test test test test test test test test test test junk';
+  assert.notEqual(Q.vaultOf(m, 69797, Q.QUANTUM_NETWORKS.mainnet.genesis).address, Q.vaultOf(m, 69798, Q.QUANTUM_NETWORKS.testnet.genesis).address);
+  // the background refuses another chain, and nothing user-facing claims more than it is
+  const bg = fs.readFileSync(path.join(HERE, '..', 'src', 'background.js'), 'utf8');
+  assert.match(bg, /if \(!QUANTUM_NETWORKS\[n\.key\]\) throw new Error\(QUANTUM_ONLY\)/);
+  assert.match(bg, /if \(!QUANTUM_NETWORKS\[n\.key\]\) return \{ \.\.\.base, available: false \}/);
+  const ui = fs.readFileSync(path.join(HERE, '..', 'src', 'popup.js'), 'utf8');
+  for (const t of [bg, ui]) assert.doesNotMatch(t, /quantum[- ](safe|proof)/i);
+  assert.doesNotMatch(bg.slice(bg.indexOf('const QUANTUM_ONLY'), bg.indexOf('const QUANTUM_PHRASE')), /testnet/i);
+  const screen = ui.slice(ui.indexOf('  quantum: () => {'), ui.indexOf('  quantumSend: () => {'));
+  assert.doesNotMatch(screen, /Testnet only|key: 'testnet'/);
 });
 
 test('the journal is written only inside quantumLocked, and the vault screen only reads it', () => {

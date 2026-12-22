@@ -74,7 +74,7 @@ export async function signTypedData(json) {
   const yes = await put({
     kind: 'confirm', title: address ? 'Open your private address?' : 'Take out what waits?', action: address ? 'Register' : 'Take out',
     lines: [['Account', p.from], ['Network', NET.name], ...(address ? [] : [['Amount', `${p.amount} ${NET.symbol}`], ['Arrives at', 'the same address, in public']])],
-    note: address ? 'Others can then pay this account privately. The list of private addresses is public: everybody can see that this account has one, not what it holds. This costs nothing.' : 'The vault pays it to the same address. The payment is public.',
+    note: address ? 'Free. Having one is public, the balance is not.' : 'The payment is public.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was signed.');
   return (await ui('pvOrder', { ...at(), typed: json, sign: true })).signature;
@@ -97,8 +97,8 @@ async function chatTransaction({ data, value = 0n }) {
   const yes = await put({
     kind: 'confirm', title: key ? 'Publish your chat key?' : q.public ? 'Send a public message?' : 'Send a private message?', action: key ? 'Publish' : coins ? `Send with ${coins}` : 'Send',
     lines: [['From', owner], ...(key ? [] : [['To', q.to]]), ...(coins ? [['Sent with it', coins]] : []), ['Network', NET.name], ['Network fee', `at most ${q.maxFee} ${NET.symbol}`]],
-    note: key ? 'Others can then write to this account privately. The key is public; what it locks only your wallet opens.'
-      : q.public ? 'Anyone can read a public message on the chain, for good.' : 'The chain shows your address and theirs, never the text: only the two of you can open it.',
+    note: key ? 'The key is public; messages stay private.'
+      : q.public ? 'Anyone can read it, forever.' : 'Addresses public, text private.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
   return (await ui('ctSend', { network: NET.key, owner, data, value: v.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
@@ -109,7 +109,7 @@ async function vaultPayment({ value }) {
   const yes = await put({
     kind: 'confirm', title: `Add ${q.amount} ${NET.symbol}?`, action: `Add ${q.amount} ${NET.symbol}`,
     lines: [['From', owner], ['To', 'the private vault'], ['Network', NET.name], ['Network fee', `at most ${q.maxFee} ${NET.symbol}`]],
-    note: 'Adding is an ordinary transaction: your address and the amount are public.',
+    note: 'Your address and the amount are public.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
   return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it (W6)

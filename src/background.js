@@ -5,6 +5,7 @@ import { createBox, openBox, resealBox, sealWithKey, openWithKey, needsUpgrade }
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, renameAccount, renameWallet, cleanName } from './core/accounts.js';
 import { decryptKeystore } from './core/keystore.js';
 import { NETWORKS, networkById, networkByKey, allNetworks, chainHex, chainOf, checkCustomNetwork, checkRpcUrl, MAX_CUSTOM } from './core/networks.js';
+import { allViewNetworks } from './core/all-networks.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
@@ -26,6 +27,7 @@ const L = chrome.storage.local;
 const S = chrome.storage.session;
 const AUTO_LOCK_DEFAULT = 15;
 const AUTO_LOCK_CHOICES = [1, 5, 15, 30, 60, 240];
+const ALL_WAIT = 6000; // the all-networks view waits this long for each network (0.10.7)
 const priceCache = { at: 0, body: null };
 const MAX_PENDING_PER_SITE = 3;
 const MAX_ACTIVITY = 50;
@@ -42,12 +44,12 @@ const E = {
 };
 
 async function local() {
-  const d = await L.get(['box', 'network', 'selected', 'sites', 'activity', 'tokens', 'autoLock', 'approvals', 'customNetworks', 'rpcOverrides', 'fiat']);
+  const d = await L.get(['box', 'network', 'selected', 'sites', 'activity', 'tokens', 'autoLock', 'approvals', 'customNetworks', 'rpcOverrides', 'fiat', 'allView']);
   const customNetworks = Array.isArray(d.customNetworks) ? d.customNetworks : [];
   const rpcOverrides = d.rpcOverrides && typeof d.rpcOverrides === 'object' ? d.rpcOverrides : {};
   return {
     autoLock: AUTO_LOCK_CHOICES.includes(d.autoLock) ? d.autoLock : AUTO_LOCK_DEFAULT, approvals: d.approvals || {}, tokens: d.tokens || {}, box: d.box || null,
-    fiat: MARKET.fiats.some((f) => f.code === d.fiat) ? d.fiat : 'usd',
+    fiat: MARKET.fiats.some((f) => f.code === d.fiat) ? d.fiat : 'usd', allView: d.allView === true,
     network: networkByKey(d.network, customNetworks, rpcOverrides) ? d.network : 'mainnet', selected: d.selected || 0, sites: d.sites || {}, activity: d.activity || [], customNetworks, rpcOverrides,
   };
 }
@@ -127,7 +129,8 @@ async function viewState() {
   const n = netOf(l);
   return {
     hasWallet: !!l.box, unlocked: !!s.vault, network: n, networks: allNetworks(l.customNetworks, l.rpcOverrides),
-    autoLock: l.autoLock, autoLockChoices: AUTO_LOCK_CHOICES, version: chrome.runtime.getManifest().version, fiat: l.fiat,
+    // allView: the popup's home shows every network (0.10.7); display only, sites and eth_chainId keep `network`
+    allView: l.allView, autoLock: l.autoLock, autoLockChoices: AUTO_LOCK_CHOICES, version: chrome.runtime.getManifest().version, fiat: l.fiat,
     locksAt: s.vault ? s.touched + l.autoLock * 60000 : null,
     accounts: s.vault ? publicAccounts(s.vault) : [], wallets: s.vault ? walletsOf(s.vault) : [], selected: s.vault ? Math.min(l.selected, s.vault.accounts.length - 1) : 0,
     // the sites connected for the selected account (OYS-262: permissions are per account)
@@ -292,7 +295,7 @@ function dappTx(t, from, n) {
   return tx;
 }
 
-// ---- The quantum vault (0.7.3, testnet only; core/quantum.js) ----
+// ---- The quantum vault (0.7.3; both OysBio networks since 0.10.7, a trial on Mainnet; core/quantum.js) ----
 // The vault's secret (its master) is made from the recovery phrase here, kept in memory while the wallet is unlocked
 // and never stored or sent anywhere. What is stored is the journal: per vault, the message each one-time key has
 // signed (no secret) and the highest key used, so that a key never signs two different transfers. The journal
@@ -371,7 +374,7 @@ async function quantumJournal(jkey) {
 async function quantumJournalSave(jkey, j) {
   await L.set({ [jkey]: journalOf(j) });
 }
-const QUANTUM_ONLY = 'The quantum vault is on OysBio Chain Testnet only for now: it is not audited yet. Switch to the testnet.';
+const QUANTUM_ONLY = 'The quantum vault runs on OysBio Chain only. Switch to OysBio Chain.';
 const QUANTUM_PHRASE = 'The quantum vault is made from a recovery phrase. Add or import one under Accounts first.';
 
 // the vault of the selected wallet on the reviewed network, with its key state read from the chain
@@ -862,6 +865,11 @@ const uiActions = {
     await broadcast('chainChanged', chainHex(n));
     return {};
   },
+  // the popup's "All networks" view (0.10.7): only a display choice, stored beside the network; sites see no change
+  async setAllView({ on }) {
+    await L.set({ allView: on === true });
+    return {};
+  },
   // ---- networks: add an EVM network, change the RPC of any network, remove an added one ----
   async addNetwork(args) {
     const l = await local();
@@ -1096,7 +1104,7 @@ const uiActions = {
     if (!account) throw new Error('Unlock the wallet first.');
     const n = netOf(l);
     const w = quantumWalletOf(s.vault, index);
-    const base = { network: n.key, networkName: n.name, symbol: n.symbol, wallet: w ? w.name : null, wallets: walletsOf(s.vault).length, payer: address, explorer: n.explorer || '', version: VAULT_VERSION };
+    const base = { network: n.key, networkName: n.name, symbol: n.symbol, wallet: w ? w.name : null, wallets: walletsOf(s.vault).length, payer: address, explorer: n.explorer || '', version: VAULT_VERSION, testnet: !!n.testnet, trial: !n.testnet };
     if (!QUANTUM_NETWORKS[n.key]) return { ...base, available: false };
     if (!w) return { ...base, available: true, noPhrase: true };
     const c = reader(n);
@@ -1203,6 +1211,24 @@ const uiActions = {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
     return portfolio(netOf(l), address, l.tokens[l.network] || []);
+  },
+  // every network at once for the all view (0.10.7), each through its own RPC as on its own page; a network that does
+  // not answer within ALL_WAIT is left out and counted. Nothing is stored.
+  async portfolioAll(args) {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const list = allViewNetworks(allNetworks(l.customNetworks, l.rpcOverrides), !!(args && args.test === true));
+    const parts = await Promise.all(list.map(async (n) => {
+      let timer;
+      const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('late')), ALL_WAIT); });
+      try {
+        const pf = await Promise.race([portfolio(n, address, l.tokens[n.key] || [], { nfts: false, rpc: { timeout: ALL_WAIT, retryCount: 0 } }), late]);
+        return { key: n.key, pf: { balance: pf.balance, tokens: pf.tokens.map((t) => ({ address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, balance: t.balance, logo: t.logo || null })) } };
+      } catch {
+        return { key: n.key, failed: true };
+      } finally { clearTimeout(timer); }
+    }));
+    return { parts };
   },
   // ---- private transactions (0.8.0) ----
   // what the Private screen shows: the balance as the service reports it, what the validators last signed for this

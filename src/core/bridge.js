@@ -9,7 +9,7 @@
 // signature. Nothing is held by OysBio; OysBio's 2% goes to the OysBio vault through each router's own fee field.
 import { encodeFunctionData, isAddress, parseAbi } from 'viem';
 import { loadXchain, estimateX, requestXQuote, xStatus, xchainPinMismatch, verifyXQuote, XTERMINAL } from './xchain-client.js';
-import { standardPins, routersFor, QUOTE, fromNear, rank, routeStatus, trackUrl, addressHex, ROUTER_NAMES, S_TERMINAL } from './smart-bridge.js';
+import { standardPins, routersFor, openRouters, QUOTE, fromIntents, rank, routeStatus, trackUrl, addressHex, ROUTER_NAMES, S_TERMINAL } from './smart-bridge.js';
 import { PINS } from './pins.js';
 import { base58 } from '@scure/base';
 import { sha256 } from '@noble/hashes/sha2';
@@ -31,7 +31,8 @@ export async function bridgeInfo() {
     const s = sp.assets[a.id] || {};
     return { id: a.id, chain: clean(a.chain, 24), symbol: clean(a.symbol, 12), decimals: a.decimals, evm: !!a.evm, chainId: s.chainId || null, token: s.chainId ? (pinsX.tokens || {})[a.id] || null : null, addressHint: clean(a.addressHint, 24) };
   });
-  const routers = (x.standard && Array.isArray(x.standard.routers) ? x.standard.routers : []).filter((r) => ROUTER_NAMES[r]);
+  // the server names the intents route by its wire id; openRouters maps it to `intents`, the name used here
+  const routers = openRouters(x.standard && x.standard.routers).filter((r) => ROUTER_NAMES[r]);
   return { enabled: true, assets, routers, feeBps: x.feeBps, maxLossBps: sp.maxLossBps, privateOn: true };
 }
 
@@ -42,12 +43,12 @@ export async function bridgeRoutes({ mode, from, to, amount, routers, usd }) {
   const sp = standardPins(BRIDGE_CHAIN);
   if (mode === 'private') {
     const e = await estimateX(from, to, amount, true);
-    const r = { ...fromNear(e), private: true, lossBps: e.lossBps, tooCostly: !!e.tooLow };
+    const r = { ...fromIntents(e), private: true, lossBps: e.lossBps, tooCostly: !!e.tooLow };
     return rank([r], sp.maxLossBps).map((x) => ({ ...x, tooCostly: x.tooCostly || !!e.tooLow }));
   }
   const list = routersFor(sp, from, to, routers);
-  const got = await Promise.all(list.map((r) => (r === 'near'
-    ? estimateX(from, to, amount, false).then(fromNear)
+  const got = await Promise.all(list.map((r) => (r === 'intents'
+    ? estimateX(from, to, amount, false).then(fromIntents)
     : QUOTE[r]({ sp, from, to, amount, usd })
   ).catch((e) => ({ router: r, error: String((e && e.message) || e).slice(0, 160) }))));
   return rank(got, sp.maxLossBps);
@@ -87,7 +88,7 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
   if (!fitsAsset(recipient, t)) throw new Error(`This is not an address on ${t.chain}${t.addressHint ? ` (${t.addressHint})` : ''}.`);
   const sp = standardPins(BRIDGE_CHAIN);
   const base = { mode, router, from, to, amount: String(amount), recipient, sender: lc(sender), chainId: f.chainId, fromSymbol: f.symbol, toSymbol: t.symbol, fromChain: f.chain, toChain: t.chain, fromDecimals: f.decimals, toDecimals: t.decimals };
-  if (mode === 'private' || router === 'near') {
+  if (mode === 'private' || router === 'intents') {
     const want = { from, to, amount: String(amount), recipient, refundTo: sender, private: mode === 'private' };
     const q = await requestXQuote(want);
     // the quote as Intents signed it (its key is built in), not as the server describes it
@@ -95,7 +96,7 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
     const tx = f.token
       ? { to: f.token, data: encodeFunctionData({ abi: TRANSFER, functionName: 'transfer', args: [v.depositAddress, BigInt(amount)] }), value: '0' }
       : { to: v.depositAddress, data: '0x', value: String(amount) };
-    return { ...base, router: 'near', kind: 'deposit', depositAddress: v.depositAddress, endsAt: v.endsAt, amountOut: v.amountOut, minOut: v.minAmountOut, lossBps: v.lossBps, costPct: v.lossBps / 10000, timeSec: q.timeEstimate || null, approve: null, tx };
+    return { ...base, router: 'intents', kind: 'deposit', depositAddress: v.depositAddress, endsAt: v.endsAt, amountOut: v.amountOut, minOut: v.minAmountOut, lossBps: v.lossBps, costPct: v.lossBps / 10000, timeSec: q.timeEstimate || null, approve: null, tx };
   }
   if (!QUOTE[router]) throw new Error('Choose a route.');
   const r = await QUOTE[router]({ sp, from, to, amount: String(amount), sender, recipient, usd });
@@ -107,8 +108,10 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
 }
 
 /** Where a transfer stands: { state: 'run' | 'done' | 'refunded' | 'failed', label, outTx }. */
+// a transfer saved by a wallet before 0.10.7 carries the old id `near`
+const isIntents = (job) => job.router === 'intents' || job.router === 'near';
 export async function bridgeStatus(job) {
-  if (job.router === 'near') {
+  if (isIntents(job)) {
     const s = await xStatus(job.depositAddress);
     const st = String(s.status || '');
     const label = { PENDING_DEPOSIT: 'Waiting for the payment', KNOWN_DEPOSIT_TX: 'Payment seen', PROCESSING: 'On its way', INCOMPLETE_DEPOSIT: 'Less than the amount arrived', SUCCESS: 'Delivered', REFUNDED: 'Refunded', FAILED: 'Failed' }[st] || st;
@@ -116,6 +119,6 @@ export async function bridgeStatus(job) {
   }
   return routeStatus(job, standardPins(BRIDGE_CHAIN));
 }
-export const bridgeTrackUrl = (job) => (job.router === 'near' ? null : trackUrl(job));
+export const bridgeTrackUrl = (job) => (isIntents(job) ? null : trackUrl(job));
 export const BRIDGE_TERMINAL = S_TERMINAL;
 export { XTERMINAL };

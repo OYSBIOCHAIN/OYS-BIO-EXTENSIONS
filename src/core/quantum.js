@@ -40,9 +40,11 @@ export const createxSalt = (vaultIndex = 0) => `0x${'00'.repeat(20)}01${BigInt(v
 // CreateX turns that salt into keccak256(chainid ‖ salt) before CREATE2 (CreateX._guard, "ZeroAddress, True").
 export const guardedSalt = (chainId, vaultIndex = 0) => keccak256(concat([pad(toHex(BigInt(chainId)), { size: 32 }), createxSalt(vaultIndex)]));
 
-// The networks where the wallet offers the vault, with the hash of their genesis block (block 0). The vault is not
-// audited yet: testnet only. A network whose RPC reports another genesis is refused until the wallet knows it.
+// The networks where the wallet offers the vault, with the hash of their genesis block (block 0): both OysBio networks,
+// keyed as in core/networks.js (Mainnet as a trial since 0.10.7, the owner's decision of 22 December 2026). A network
+// whose RPC reports another genesis is refused until the wallet knows it; every other chain is refused.
 export const QUANTUM_NETWORKS = {
+  mainnet: { createx: CREATEX, genesis: '0x0c2a77053c33b3b796c15daf41232c6065b76aafc775231058f3d7b80396c441' },
   testnet: { createx: CREATEX, genesis: '0x43c1d2bf71ef87c4b8232bb3739f829d53760498ef398d911c386abcc624aa45' },
 };
 

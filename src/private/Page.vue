@@ -86,6 +86,8 @@ onBeforeUnmount(() => clearInterval(reading));
     </header>
     <p v-if="sideNote" class="iw-note" role="status">{{ sideNote }}</p>
     <p class="iw-who" data-test="pw-account">{{ wallet.account ? `${wallet.name} · ${short(wallet.account)}` : wallet.exists ? 'The wallet is locked' : 'No wallet yet' }}</p>
+    <!-- the long explanations are hidden in the wallet (style below); this one line of what matters stays -->
+    <p v-if="VIEW === 'private'" class="iw-facts" data-test="iw-facts">Cannot be undone. Validators together control the vault. Same amounts in and out can be linked.</p>
     <main class="iw-main" data-test="iw-main"><template v-if="ready"><Chat v-if="VIEW === 'chat'" /><Shielded v-else /></template></main>
   </template>
   <template v-else>
@@ -100,7 +102,7 @@ onBeforeUnmount(() => clearInterval(reading));
       </span>
     </header>
     <main><template v-if="ready"><Chat v-if="VIEW === 'chat'" /><Shielded v-else /></template></main>
-    <p class="pw-foot">To use another account, choose it in the window of OysBio Wallet. The page of the account before it closes by itself.</p>
+    <p class="pw-foot">Switch accounts in the wallet window.</p>
   </template>
   <div v-if="question.open" class="pw-veil" @keydown.esc="answer(null)">
     <form v-if="question.open.kind === 'unlock'" class="card pw-ask" role="dialog" aria-modal="true" aria-label="Unlock OysBio Wallet" data-test="pw-unlock" @submit.prevent="open">
@@ -160,6 +162,7 @@ html.inwallet #app { display: flex; flex-direction: column; height: 100%; min-he
 .iw-net i.testnet { background: #f2c66d; }
 .iw-who { flex: none; margin: 0; padding: 6px 14px 0; font: 500 11.5px var(--mono); color: var(--t3); }
 .iw-note { flex: none; margin: 6px 12px 0; font: 400 12px/1.5 var(--sans); color: #f2c66d; }
+.iw-facts { flex: none; margin: 6px 14px 0; font: 400 11.5px/1.45 var(--sans); color: var(--t2); }
 .iw-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(214, 236, 226, .2) transparent; padding-bottom: 18px; }
 html.inwallet .sky, html.inwallet .page-head { display: none; }
 html.inwallet .wrap { padding-left: 12px; padding-right: 12px; }
@@ -170,4 +173,8 @@ html.in-popup .notice { font-size: 12.5px; line-height: 1.5; padding: 10px 13px;
 html.in-popup .sh-acts h2 { font-size: 22px; }
 html.in-popup .sh-acts dd { font-size: 13px; }
 html.inwallet .pw-note { bottom: 16px; }
+/* the wallet keeps it short (0.10.7): the long explanations stay on app.oys.bio, the warnings stay here */
+html.oyswallet .sh-more, html.oyswallet [data-test="sh-signed"] .sh-res > p, html.oyswallet .ct-facts { display: none; }
+/* Chat's line under the quick send stays: plain public text, kept forever, a network fee */
+html.oyswallet .ct-open { grid-template-columns: minmax(0, 1fr); }
 </style>

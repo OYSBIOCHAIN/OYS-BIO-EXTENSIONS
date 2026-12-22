@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.7 — 2026-12-22
+
+- All networks: one list with the balances of every network, with one total on top. Picking a single network works as before. Sites keep seeing the network that is really chosen.
+- The quantum vault now also runs on OysBio Mainnet, marked as a trial.
+- Shorter texts on the Private and Chat screens; the warnings stay.
+- Bridge routes from the intents provider use the same code as app.oys.bio.
+
 ## 0.10.6 — 2026-12-22
 
 Fixes from an internal review of 0.10.5.

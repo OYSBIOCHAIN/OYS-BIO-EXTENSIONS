@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
@@ -27,6 +28,7 @@ const trim = (v, d = 6) => {
 };
 const units = (raw, decimals = 18, d = 6) => {
   const neg = String(raw).startsWith('-');
+  decimals = Math.min(36, Math.max(0, Number(decimals) || 0));
   const s = String(raw).replace('-', '').padStart(decimals + 1, '0');
   const whole = decimals ? s.slice(0, -decimals) : s;
   const frac = decimals ? s.slice(-decimals) : '';
@@ -39,7 +41,7 @@ const toUnits = (txt, d) => {
   if (!m || (!m[1] && !m[2]) || (m[2] || '').length > d) return null;
   return BigInt((m[1] || '0') + (m[2] || '').padEnd(d, '0'));
 };
-const BR_NAMES = { relay: 'Relay', across: 'Across', debridge: 'deBridge', near: 'Intents' };
+const BR_NAMES = { relay: 'Relay', across: 'Across', debridge: 'deBridge', intents: 'Intents', near: 'Intents' }; // near: transfers saved before 0.10.7
 const brTime = (s) => (s == null ? '—' : s < 60 ? `~${Math.max(1, Math.round(s))} s` : s < 3600 ? `~${Math.round(s / 60)} min` : `~${Math.round(s / 3600)} h`);
 const brUsd = (v) => (v == null ? '—' : v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
 const feeText = (v) => (Number(v) > 0 && trim(v, 9) === '0' ? 'less than 0.000000001' : trim(v, 9));
@@ -148,6 +150,13 @@ let pf = null;
 let feed = null;
 let pfKey = '';
 let px = null; // market prices (GET /api/prices of the OysBio explorer), for the value of balances (0.7.0)
+// "All networks" (0.10.7): the home page lists every network at once. Display only: the wallet keeps a real network for
+// sites, Send and the rest; pfAll is held in memory only, like pf.
+let pfAll = null;
+let pfAllKey = '';
+let screenNow = '';
+let pickSheet = null; // { then: 'send' | 'receive' | 'swap' | 'bridge' } while the all view asks which network
+const allNow = () => !!(st && st.unlocked && st.allView) && screenNow === 'home';
 
 // Money (0.7.0): the price of the coin and of a token on the network in use, from market-assets.json (the same list
 // as the app's Portfolio page). OYS on Mainnet and its wrapped token are priced once an OysBio DeFi pool gives OYS a
@@ -182,7 +191,7 @@ const top = (withControls) => `
   <header class="top">
     <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : '<span class="product">Wallet</span>'}</div>
     ${withControls ? `
-      <button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: ${esc(st.network.name)}. Change network" title="Change network">${netIcon(st.network, 'mini')}<span class="nm">${esc(st.network.oysbio && st.network.testnet ? 'Testnet' : st.network.short || st.network.name)}</span>${ic('down')}</button>
+      ${allNow() ? `<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: all networks. Change network" title="Change network">${allIcon('mini')}<span class="nm">All networks</span>${ic('down')}</button>` : `<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: ${esc(st.network.name)}. Change network" title="Change network">${netIcon(st.network, 'mini')}<span class="nm">${esc(st.network.oysbio && st.network.testnet ? 'Testnet' : st.network.short || st.network.name)}</span>${ic('down')}</button>`}
       ${canPanel ? `<button class="pill icon" data-act="to-side" type="button" aria-label="Open the wallet in the side panel" title="Open in the side panel: it stays open while you use other tabs">${ic('side')}</button>` : ''}
       <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
   </header>`;
@@ -199,13 +208,15 @@ function netIcon(n, cls = '') {
   const t = String(n.name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
   return `<span class="nic c${tone(n.name)} ${cls}" aria-hidden="true">${esc(t)}</span>`;
 }
+const allIcon = (cls = '') => `<span class="nic all ${cls}" aria-hidden="true">${ic('globe')}</span>`;
 let netSheet = null; // { q: search text, menu: key of the network whose menu is open }
 let showTest = (() => { try { return localStorage.getItem('oys_show_test') !== '0'; } catch { return true; } })();
 function netRows() {
   const q = netSheet.q.trim().toLowerCase();
   const hit = (n) => !q || [n.name, n.short, n.symbol, String(n.id)].some((x) => String(x || '').toLowerCase().includes(q));
+  const allOn = allNow();
   const row = (n) => {
-    const on = n.key === st.network.key;
+    const on = n.key === st.network.key && !allOn;
     const open = netSheet.menu === n.key;
     // only an https explorer becomes a link (the background accepts no other; this is a second guard)
     const explorer = /^https:\/\/[^\s"'<>]+$/i.test(String(n.explorer || '')) ? n.explorer : '';
@@ -227,9 +238,10 @@ function netRows() {
   const forced = !!st.network.testnet;
   const showT = showTest || forced || !!q;
   const toggle = `<label class="ntoggle"><span class="grow"><b>Show test networks</b><span class="small muted">${forced ? 'On while the wallet is on a test network' : 'Coins on test networks have no value'}</span></span><input id="net-test" type="checkbox" role="switch" data-change="net-test"${showTest || forced ? ' checked' : ''}${forced ? ' disabled' : ''}><i aria-hidden="true"></i></label>`;
-  const none = !main.length && !custom.length && !test.length;
+  const all = !q || 'all networks'.includes(q) ? `<div class="nrow${allOn ? ' on' : ''}"><button class="nrow-main" type="button" data-act="net-pick" data-key="__all"${allOn ? ' aria-current="true"' : ''}>${allIcon()}<span class="grow"><b>All networks</b><span class="small muted">Every balance in one list</span></span>${allOn ? `<span class="ncheck" aria-label="In use">${ic('check')}</span>` : ''}</button></div>` : '';
+  const none = !all && !main.length && !custom.length && !test.length;
   return `${none ? `<p class="nnone">No network matches “${esc(netSheet.q.trim())}”. Add it as a custom network below.</p>` : ''}
-    ${sec('Networks', main)}${sec('Custom networks', custom)}
+    ${all}${sec('Networks', main)}${sec('Custom networks', custom)}
     ${q ? '' : toggle}
     ${showT ? sec('Test networks', test) : ''}`;
 }
@@ -257,6 +269,34 @@ function closeNets() {
   if (s) s.remove();
   const p = app.querySelector('.net-pill');
   if (p) p.focus();
+}
+// From the all view, Send, Receive, Swap and Bridge first ask which network (0.10.7): a short list, test networks only
+// when they are shown.
+const PICK_TITLE = { send: 'Send on', receive: 'Receive on', swap: 'Swap on', bridge: 'Bridge from' };
+const pickSheetHtml = () => `<div class="sheet-wrap" id="pick-sheet">
+  <button class="scrim" type="button" data-act="pick-close" aria-label="Close" tabindex="-1"></button>
+  <section class="sheet short" role="dialog" aria-modal="true" aria-labelledby="pick-h">
+    <div class="sheet-head"><h2 id="pick-h">${esc(PICK_TITLE[pickSheet.then] || 'Choose a network')}</h2><button class="sheet-x" type="button" data-act="pick-close" aria-label="Close">${ic('close')}</button></div>
+    <div class="sheet-body">${st.networks.filter((n) => showTest || !n.testnet).map((n) => `<div class="nrow"><button class="nrow-main" type="button" data-act="pick-net" data-key="${esc(n.key)}">${netIcon(n)}<span class="grow"><b>${esc(n.name)}</b><span class="small muted">${esc(n.symbol)}</span></span></button></div>`).join('')}</div>
+  </section>
+</div>`;
+function openPick(then) {
+  pickSheet = { then };
+  app.insertAdjacentHTML('beforeend', pickSheetHtml());
+  const f = app.querySelector('#pick-sheet .nrow-main');
+  if (f) f.focus();
+}
+function closePick() {
+  pickSheet = null;
+  const s = document.getElementById('pick-sheet');
+  if (s) s.remove();
+}
+// leaves the all view for one network (the real one sites see), then opens a screen there
+async function leaveAll(key, then, args) {
+  await call('setAllView', { on: false });
+  if (key !== st.network.key) await call('setNetwork', { key });
+  pf = null; feed = null; pickSheet = null; netSheet = null; tab = 'tokens';
+  return go(then, args);
 }
 const hero = (title, rest) => `<div class="hero"><img class="stacked" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN"><p class="kicker">Wallet</p><h1>${title} <span>${rest}</span></h1></div>`;
 // the size of a number by its length, so that a long balance stays on one line
@@ -324,12 +364,66 @@ function activityHtml() {
     return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
   }).join('');
 }
-const listHtml = () => (tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+
+// ---- All networks (0.10.7): one list of every balance above zero, each row with its network's badge ----
+const allCombined = () => (pfAll ? combineAll(pfAll.parts, { market: MARKET, prices: px, fiat: st.fiat }) : null);
+function allListHtml() {
+  if (tab !== 'tokens') return empty('clock', 'Pick a network to see activity.');
+  const c = allCombined();
+  if (!c) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  const netBy = new Map(st.networks.map((n) => [n.key, n]));
+  const rows = c.rows.map((r) => {
+    const n = netBy.get(r.net);
+    if (!n) return '';
+    const pic = r.asset ? `<span class="av-wrap">${r.logo ? `<img class="av coin" src="${esc(r.logo)}" alt="">` : avatar(r.symbol)}${netIcon(n, 'badge')}</span>` : n.oysbio ? `<span class="av-wrap"><img class="av coin" src="icons/coin.svg" alt="">${n.testnet ? netIcon(n, 'badge') : ''}</span>` : netIcon(n);
+    const val = r.value != null ? `<span class="val">${esc(money(r.value, fiatNow()))}${r.change24h != null ? ` <span class="chg${moveTone(r.change24h)}">${esc(pct(r.change24h))}</span>` : ''}</span>` : '';
+    return `<button class="item as-btn" data-act="all-row" data-net="${esc(r.net)}" data-asset="${esc(r.asset)}" type="button">${pic}<span class="grow"><span>${esc(r.symbol)}</span><span class="small muted">${esc(n.short || n.name)}</span></span><span class="amount">${esc(units(r.balance, r.decimals))}${val}</span></button>`;
+  }).join('');
+  const missed = c.failed ? `<span class="small muted">${c.failed} network${c.failed === 1 ? '' : 's'} did not answer</span>` : '';
+  if (!rows) return `${empty('coins', 'No balance on any network.')}${missed ? `<div class="list-foot">${missed}</div>` : ''}`;
+  return `${rows}<div class="list-foot">${missed}${px ? `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? ', may be out of date' : ''}</span>` : ''}</div>`;
+}
+// the total of every network in money on the home card
+function allTotalHtml() {
+  const c = allCombined();
+  if (!c || !px) return '';
+  if (!c.priced) return c.rows.length ? '<div class="fiat muted-band">No market price yet</div>' : '';
+  return c.change24h ? `<div class="fiat" id="fiat"><span class="chg${moveTone(c.change24h.value)}">${esc(moneyChange(c.change24h.value, fiatNow()))} (${esc(pct(c.change24h.pct))}) today</span></div>` : '';
+}
+const allBalance = () => { const c = allCombined(); return c && px && c.priced ? money(c.total, fiatNow()) : c ? `${c.rows.length} asset${c.rows.length === 1 ? '' : 's'}` : '…'; };
+function homeAll() {
+  const a = st.accounts[st.selected];
+  const bal = allBalance();
+  if (tab === 'nfts') tab = 'tokens';
+  return `${top(true)}<div class="pad">
+      <section class="wallet-card">
+        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
+        <div class="balance"><span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small>All networks</small></div>
+        <div id="fiat-slot">${allTotalHtml()}</div>
+        <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button></div>
+      </section>
+      <div class="actions">
+        ${[['send', 'Send'], ['receive', 'Receive'], ['swap', 'Swap'], ['bridge', 'Bridge']].map(([k, l]) => `<button class="action" data-act="all-go" data-then="${k}" type="button" aria-haspopup="dialog"><span class="fi">${ic(k)}</span>${l}</button>`).join('')}
+      </div>
+      <div id="inbox-slot">${inboxBandHtml()}</div>
+      ${noteHtml()}
+      <section class="holdings">
+      <div class="tabs" role="tablist">
+        ${[['tokens', 'Tokens'], ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}</button>`).join('')}
+      </div>
+      <div class="card list" id="list">${listHtml()}</div>
+      </section>
+      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button><button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
+    </div>`;
+}
 
 function assetOptions(selected) {
-  const opts = [`<option value=""${!selected ? ' selected' : ''}>${esc(st.network.symbol)}${pf ? ` · ${esc(units(pf.balance))}` : ''}</option>`];
-  for (const t of (pf && pf.tokens) || []) opts.push(`<option value="${esc(t.address)}"${same(selected, t.address) ? ' selected' : ''}>${esc(t.symbol)} · ${esc(units(t.balance, t.decimals))}</option>`);
-  return opts.join('');
+  // a token picked in the all view keeps its label (read there) until this network's balances arrive
+  const part = pfAll && (pfAll.parts || []).find((p) => p.net && p.net.key === st.network.key);
+  const known = (part && part.pf && part.pf.tokens) || [];
+  return sendAssetChoices({ symbol: st.network.symbol, coinBalance: pf ? pf.balance : null, tokens: pf ? pf.tokens : null, selected, known })
+    .map((o) => `<option value="${esc(o.value)}"${o.selected ? ' selected' : ''}>${esc(o.label)}${o.balance != null ? ` · ${esc(units(o.balance, o.decimals))}` : ''}</option>`).join('');
 }
 
 // ---- Send (0.9.0): what an amount is worth, and who an address is ----
@@ -537,6 +631,7 @@ const screens = {
   </form>`,
 
   home: () => {
+    if (allNow()) return homeAll();
     const a = st.accounts[st.selected];
     const bal = pf ? units(pf.balance, 18, 4) : '…';
     return `${top(true)}<div class="pad">
@@ -562,7 +657,7 @@ const screens = {
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
-      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.oysbio && st.network.testnet ? `<button class="link" data-act="go" data-view="quantum" type="button">${ic('hash')}Quantum vault</button>` : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
+      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.oysbio ? `<button class="link" data-act="go" data-view="quantum" type="button">${ic('hash')}Quantum vault</button>` : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
     </div>`;
   },
 
@@ -693,7 +788,7 @@ const screens = {
     const fee = p && p.feeBps != null ? `${(p.feeBps / 100).toFixed(p.feeBps % 100 ? 2 : 0)}%` : '—';
     return `${top(true)}<div class="pad">
       ${head('Private bridge', esc(st.network.name))}
-      <div class="card nav-row static"><span class="fi">${ic('shield')}</span><span class="grow"><b>Send without a trail</b><span class="small muted">One private balance, a relayer and one-time addresses: on the chain the payment does not lead back to this wallet.</span></span></div>
+      <div class="card nav-row static"><span class="fi">${ic('shield')}</span><span class="grow"><b>Send without a trail</b><span class="small muted">On the chain, payments do not lead back to this wallet.</span></span></div>
       ${p && p.mode === 'xchain' ? `<dl class="card kv" id="private-info">
         <dt>Status</dt><dd><span class="tag lime">Open</span></dd>
         <dt>Between</dt><dd>${esc(p.to.join(' · '))}</dd>
@@ -708,7 +803,7 @@ const screens = {
         <dt>Gas</dt><dd>paid by the relayer</dd>
       </dl>` : '<div class="card"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>'}
       ${p && p.reason ? `<div class="note warn">${esc(p.reason)}</div>` : ''}
-      <p class="small muted">${p && p.mode === 'xchain' ? 'It opens in the OysBio app: you pay a one-time deposit address from any wallet or exchange, and the payout on the other chain is not matched to it.' : 'It opens in the OysBio app: one signature from this wallet unlocks your private balance, and the proofs are made on this computer.'}</p>
+      <p class="small muted">Opens in the OysBio app.</p>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row">${backBtn()}<a class="btn${p && p.enabled ? '' : ' ghost'}" id="private-open" href="${esc(url)}" target="_blank" rel="noreferrer">Open private bridge</a></div>
@@ -911,7 +1006,7 @@ const screens = {
     <div class="spacer"></div>
   </div>`,
 
-  // The quantum vault (0.7.3, testnet only): a vault contract whose only key is a hash-based one-time signature
+  // The quantum vault (0.7.3; both OysBio networks since 0.10.7, a trial on Mainnet): a vault contract whose only key is a hash-based one-time signature
   // (Winternitz over keccak256), made from the recovery phrase. Every transfer is signed by the next key, and the
   // selected account pays the network fee. core/quantum.js and the quantum actions of the background.
   quantum: () => {
@@ -921,10 +1016,10 @@ const screens = {
     if (!q.available) {
       return `${top(true)}<div class="pad">
         ${head(title, 'Hash-based one-time keys')}
-        <div class="card">${empty('hash', `The quantum vault runs on OysBio Chain Testnet for now. It comes to ${esc(q.networkName)} only after an independent audit.`)}</div>
+        <div class="card">${empty('hash', `The quantum vault runs on OysBio Chain only, not on ${esc(q.networkName)}.`)}</div>
         ${noteHtml()}
         <div class="spacer"></div>
-        <div class="row">${backBtn()}<button class="btn" data-act="qswitch" type="button">Switch to the testnet</button></div>
+        <div class="row">${backBtn()}<button class="btn" data-act="qswitch" type="button">Switch to OysBio Chain</button></div>
       </div>`;
     }
     if (q.noPhrase) {
@@ -939,15 +1034,15 @@ const screens = {
     const payer = st.accounts[st.selected];
     if (!q.deployed) {
       return `${top(true)}<div class="pad">
-        ${head(title, `From ${esc(q.wallet)} · OysBio Testnet`)}
+        ${head(title, `From ${esc(q.wallet)} · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet · Trial'}`)}
         <ul class="facts">
           <li>${ic('hash')}<div><b>Keys built from hashes</b><span>Winternitz over keccak256: no elliptic curve to break.</span></div></li>
           <li>${ic('key')}<div><b>A new key for every transfer</b><span>Each one names the next. A used key never signs again.</span></div></li>
           <li>${ic('words')}<div><b>From your recovery phrase</b><span>Same words, same vault. Nothing new to write down.</span></div></li>
         </ul>
         <dl class="card kv flat"><dt>Vault address</dt><dd class="mono">${esc(short(q.address))}</dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
-        ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee. Get test coins from the faucet first.</div>`}
-        <p class="small muted">Testnet only: the vault contract is verified, not audited yet.</p>
+        ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee.${q.testnet ? ' Get test coins from the faucet first.' : ''}</div>`}
+        <p class="small muted">${q.trial ? 'Trial on Mainnet: the vault contract is verified, not audited.' : 'The vault contract is verified, not audited.'}</p>
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row">${backBtn()}<button class="btn" data-act="qcreate" type="button"${busy || !q.enough ? ' disabled' : ''}>Create vault</button></div>
@@ -959,9 +1054,9 @@ const screens = {
     const p = q.pending;
     const pendingText = p ? (p.token ? `${units(p.token.amount, p.token.decimals)} ${p.token.symbol} to ${short(p.token.to)}` : `${units(p.value)} ${q.symbol} to ${short(p.to)}${p.call ? ' (contract call)' : ''}`) : '';
     return `${top(true)}<div class="pad">
-      ${head(title, `From ${esc(q.wallet)} · OysBio Testnet`)}
+      ${head(title, `From ${esc(q.wallet)} · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet · Trial'}`)}
       <section class="card qcard">
-        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" type="button" title="Copy the vault address">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">Not audited</span></div>
+        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" type="button" title="Copy the vault address">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Not audited'}</span></div>
         <div class="qbal"><span id="qbal">${esc(units(q.balance, 18, 4))}</span><small>${esc(q.symbol)}</small></div>
         ${q.tokens && q.tokens.length ? `<p class="small muted qtok">${q.tokens.slice(0, 3).map((t) => `${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`).join(' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
         <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
@@ -1018,7 +1113,7 @@ const screens = {
       <section class="card pcard">
         <button class="prefresh" data-act="prefresh" type="button" aria-label="Read the private balance again" title="Read again">${ic('refresh')}</button>
         <div class="pbal"><span id="pbal" title="${esc(formatAmount(d.balance))} ${sym}">${esc(units(d.balance, 18, 4))}</span><small>${sym}</small></div>
-        ${d.listProblem ? `<p class="small pline bad">${ic('alert')}${esc(d.listProblem)}</p>` : d.listed ? `<p class="small pline">${ic('check')}Validators signed ${esc(units(d.listed.amount, 18, 4))} ${sym}, ${esc(ago(d.listed.at * 1000))}</p>` : '<p class="small pline">New balances are in the validators\' signed list within 10 minutes.</p>'}
+        ${d.listProblem ? `<p class="small pline bad">${ic('alert')}${esc(d.listProblem)}</p>` : d.listed ? `<p class="small pline">${ic('check')}Validators signed ${esc(units(d.listed.amount, 18, 4))} ${sym}, ${esc(ago(d.listed.at * 1000))}</p>` : '<p class="small pline">Signed within 10 minutes.</p>'}
         ${out > 0n ? `<p class="small pline">${ic('clock')}On its way out: ${esc(units(out, 18, 4))} ${sym}</p>` : ''}
       </section>
       <div class="actions three">
@@ -1026,11 +1121,10 @@ const screens = {
         <button class="action" data-act="go" data-view="privateAdd" type="button"${off ? ' disabled' : ''}><span class="fi">${ic('plus')}</span>Add</button>
         <button class="action" data-act="go" data-view="privateWithdraw" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('receive')}</span>Withdraw</button>
       </div>
-      ${d.state === 'paused' ? '<div class="note warn">Private transactions are paused at the moment. Your private balance stays where it is, and you can still read it.</div>' : d.state === 'waiting' ? '<div class="note warn">Not enough validators answer at the moment, so nothing can be sent. Reading works. Try again in a few minutes.</div>' : d.state === 'stopped' ? '<div class="note warn">The validators have stopped and an operator has to look. Your private balance is kept, and you can still read it.</div>' : ''}
-      ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Its time is over: check once more, then look at the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
+      ${d.state === 'paused' ? '<div class="note warn">Paused. Your balance is safe.</div>' : d.state === 'waiting' ? '<div class="note warn">Cannot send right now. Try again soon.</div>' : d.state === 'stopped' ? '<div class="note warn">Stopped for a check. Your balance is kept.</div>' : ''}
+      ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Expired: check the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
       ${noteHtml()}
       <section class="card list phist" id="phist">${privateHistoryHtml()}</section>
-      <p class="small muted pfine">${PRIVACY}</p>
     </div>`;
   },
 
@@ -1081,8 +1175,8 @@ const screens = {
         <dt>${out ? 'Fee' : 'Network fee'}</dt><dd>${out ? `${esc(formatAmount(p.fee))} ${sym}` : 'None'}</dd>
         <dt>Left after</dt><dd>${esc(formatAmount(p.after))} ${sym}</dd>
       </dl>
-      ${n > 2 ? '' : `<p class="small muted pfine">${out ? 'The payment out of the vault is a visible transaction on the Testnet. It normally arrives in a minute or two; a large one can come in parts.' : PRIVACY}</p>`}
-      <div class="note warn">${out ? 'Once the validators have signed it, it cannot be undone.' : n > 2 ? 'This cannot be undone.' : 'This cannot be undone. Nobody can bring a sent amount back.'}</div>
+      ${n > 2 ? '' : `<p class="small muted pfine">${out ? 'Public transaction, about a minute.' : PRIVACY}</p>`}
+      <div class="note warn">This cannot be undone.</div>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="pback" type="button"${busy ? ' disabled' : ''}>Back</button><button class="btn" data-act="psign" type="button"${busy ? ' disabled' : ''}>${busy ? 'Waiting for the validators…' : out ? 'Sign and withdraw' : 'Sign and send'}</button></div>
@@ -1100,12 +1194,12 @@ const screens = {
       <h1>${good ? (out ? 'Withdrawal accepted' : 'Sent privately') : bad ? 'Not confirmed' : 'Not confirmed yet'}</h1>
       <p class="center pact">${actionHtml(d.action)}</p>
       <dl class="card kv pkv">
-        <dt>Validators</dt><dd>${good ? 'Enough validators signed the receipt, checked by this wallet' : bad ? esc(d.problem || 'The receipt is not valid.') : 'Enough validators must sign it; that is not done yet.'}</dd>
+        <dt>Receipt</dt><dd>${good ? 'Signed and checked' : bad ? esc(d.problem || 'The receipt is not valid.') : 'Not signed yet'}</dd>
         <dt>Order</dt><dd class="mono">${esc(String(d.order || '').slice(0, 18))}…</dd>
       </dl>
-      ${good ? `<p class="small muted center">${out ? 'The coins normally arrive in a minute or two, as a visible transaction.' : PRIVACY}</p>`
-        : bad ? '<div class="note bad">The service answered "final", but that answer is not proven by the validators. Treat it as not sent, and do not sign it again. Check again in a moment, or look at the history later.</div>'
-          : '<div class="note warn">The order was handed over. Do not sign it again: if it is taken in, it is paid once. Check again in a moment.</div>'}
+      ${good ? `<p class="small muted center">${out ? 'Arrives in about a minute, in public.' : PRIVACY}</p>`
+        : bad ? '<div class="note bad">Not proven. Treat as not sent; do not sign again.</div>'
+          : '<div class="note warn">Handed over. Do not sign it again.</div>'}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row">${good ? '' : `<button class="btn" data-act="pagain" type="button"${busy ? ' disabled' : ''}>${busy ? 'Asking…' : 'Check again'}</button>`}<button class="btn${good ? '' : ' ghost'}" data-act="pdone" type="button">${approveMode ? 'Close' : 'Done'}</button></div>
@@ -1125,12 +1219,12 @@ const screens = {
         ${list ? recipientsHtml(list.map(([x, v]) => [x, v]), list.length === 1) : other ? `<p class="small muted center">${e.kind === 'received' ? 'from' : 'to'}</p><p class="mono pone">${esc(other)}</p>` : ''}
       </section>
       <dl class="card kv pkv">
-        <dt>Receipt</dt><dd>${e.verified ? 'signed by the validators' : `<span class="bad">${esc(e.problem)}</span>`}</dd>
+        <dt>Receipt</dt><dd>${e.verified ? 'signed' : `<span class="bad">${esc(e.problem)}</span>`}</dd>
         ${e.fee ? `<dt>Fee</dt><dd>${esc(formatAmount(e.fee))} ${sym}</dd>` : ''}
         ${e.order ? `<dt>Order</dt><dd class="mono">${esc(e.order.slice(0, 18))}…</dd>` : ''}
         ${e.tx ? `<dt>On the chain</dt><dd><a class="mono" href="${esc(st.network.explorer)}/tx/${esc(e.tx)}" target="_blank" rel="noreferrer">${esc(short(e.tx))}</a></dd>` : ''}
       </dl>
-      <p class="small muted pfine">${e.tx ? 'This step is a visible transaction on the Testnet.' : 'Only the sender and the receiver can read this entry.'}</p>
+      <p class="small muted pfine">${e.tx ? 'Public transaction.' : 'Only sender and receiver can read it.'}</p>
       ${noteHtml()}
       <div class="spacer"></div><button class="btn ghost" data-act="go" data-view="private" type="button">Back</button>
     </div>`;
@@ -1142,14 +1236,14 @@ const screens = {
     const q = view.quote;
     const sym = esc(st.network.symbol);
     return `${top(true)}<form class="pad" data-form="padd">
-      ${head('Add to private balance', 'From this account on the Testnet', 'private')}
+      ${head('Add to private balance', 'From this account', 'private')}
       <div class="card field-group">
         <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="pmax" type="button">Max</button></div>
         <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
         <p class="small muted padd-min" id="padd-min">${esc(addMinimum())}</p></div>
       </div>
       ${q ? `<dl class="card kv"><dt>Goes to</dt><dd>the private vault <span class="mono">${esc(short(PRIVATE_VAULT))}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${sym}</dd><dt>Counts after</dt><dd>20 blocks, about a minute</dd></dl>${q.enough ? '' : `<div class="note bad">Not enough ${sym} for the amount plus the fee.</div>`}` : ''}
-      <p class="small muted pfine">Adding is an ordinary transaction: the amount and this address are visible on the chain. What you send from the private balance afterwards is not.</p>
+      <p class="small muted pfine">Adding is public.</p>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="private" type="button">Cancel</button><button class="btn" type="submit"${busy || (q && !q.enough) ? ' disabled' : ''}>${q ? 'Add now' : 'Review'}</button></div>
@@ -1164,11 +1258,11 @@ const screens = {
     return `${top(true)}<form class="pad" data-form="pwithdraw">
       ${head('Withdraw', `Available: ${esc(units(priv.data.balance, 18, 6))} ${sym}`, 'private')}
       <div class="card field-group">
-        <div><label for="to">To (0x address; this wallet is filled in)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" required value="${esc(f.to)}"></div>
+        <div><label for="to">To (0x address)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" required value="${esc(f.to)}"></div>
         <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(f.amount)}"><button class="chip" data-act="pmax" type="button">Max</button></div></div>
-        <p class="small muted">Fee: ${esc(formatAmount(PRIVATE_LIMITS.withdrawFee))} ${sym}, on top of the amount.</p>
+        <p class="small muted">Fee: ${esc(formatAmount(PRIVATE_LIMITS.withdrawFee))} ${sym}</p>
       </div>
-      <p class="small muted pfine">The coins leave the vault in a visible transaction to that address. A withdrawal to an exchange may not be credited: withdraw to a wallet of your own first.</p>
+      <p class="small muted pfine">Public. Not to an exchange address.</p>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="private" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>Review</button></div>
@@ -1177,7 +1271,7 @@ const screens = {
 
   // ---- what came in, and whether the wallet looks (0.10.0) ----
   inbox: () => `${top(true)}<div class="pad">
-    ${head('Notifications', 'What came in while Chat and Private were closed')}
+    ${head('Notifications')}
     <section class="card list inbox-list" id="inbox-list">${inboxListHtml()}</section>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -1187,12 +1281,9 @@ const screens = {
     const set = (inbox && inbox.settings) || { watch: true, desktop: false };
     return `${top(true)}<div class="pad">
     ${head('Notifications', 'New messages and private transfers', 'settings')}
-    <label class="ntoggle"><span class="grow"><b>Look for what comes in</b><span class="small muted">Every minute: chat messages and private transfers to this account</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
-    <label class="ntoggle"><span class="grow"><b>Alerts on this computer</b><span class="small muted">A short alert on the screen, never with the text of a message</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
-    <ul class="facts small-facts">
-      <li>${ic('lock')}<div><b>Private messages and transfers</b><span>Found while the wallet is unlocked, with this account's keys, which never leave this browser. Public messages also while it is locked.</span></div></li>
-      <li>${ic('globe')}<div><b>What the wallet asks</b><span>The OysBio explorer, for this account's address. The list stays in memory until the browser closes.</span></div></li>
-    </ul>
+    <label class="ntoggle"><span class="grow"><b>Check for new items</b><span class="small muted">Every minute</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
+    <label class="ntoggle"><span class="grow"><b>Desktop alerts</b><span class="small muted">Never shows message text</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
+    <p class="small muted">Keys never leave this browser.</p>
     ${noteHtml()}
     <div class="spacer"></div>
     <div class="row"><button class="btn ghost" data-act="go" data-view="settings" type="button">Back</button><button class="btn" data-act="go" data-view="inbox" type="button">Open the list</button></div>
@@ -1211,10 +1302,10 @@ const screens = {
     <button class="nav-row" data-act="go" data-view="networks" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>Networks</b><span class="small muted">Ethereum, Base, BNB Chain and more; add a network or change an RPC</span></span>${ic('next')}</button>
     <button class="nav-row" data-act="go" data-view="addToken" type="button"><span class="fi">${ic('coins')}</span><span class="grow"><b>Tokens</b><span class="small muted">Add or remove a token</span></span>${ic('next')}</button>
     <button class="nav-row" data-act="go" data-view="approvals" type="button"><span class="fi">${ic('shield')}</span><span class="grow"><b>Token permissions</b><span class="small muted">See and revoke what contracts may spend</span></span>${ic('next')}</button>
-    <button class="nav-row" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">A private balance; send to one wallet or many</span></span>${ic('next')}</button>
-    <button class="nav-row" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span><span class="grow"><b>Chat</b><span class="small muted">Public and private messages, kept on the chain</span></span>${ic('next')}</button>
-    <button class="nav-row" data-act="go" data-view="alerts" type="button"><span class="fi">${ic('bell')}</span><span class="grow"><b>Notifications</b><span class="small muted">New messages and private transfers</span></span>${ic('next')}</button>
-    <button class="nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Testnet: a vault with hash-based one-time keys, from your recovery phrase</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private transactions</b><span class="small muted">Send privately</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span><span class="grow"><b>Chat</b><span class="small muted">Messages on chain</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="alerts" type="button"><span class="fi">${ic('bell')}</span><span class="grow"><b>Notifications</b><span class="small muted">Messages and transfers</span></span>${ic('next')}</button>
+    <button class="nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b><span class="small muted">Hash-based one-time keys, from your recovery phrase · Trial on Mainnet</span></span>${ic('next')}</button>
     </div>
     <div class="card list"><h2>Connected sites</h2>${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
     ${view.revealed ? `${[...(view.mnemonic ? [{ name: 'Wallet 1', mnemonic: view.mnemonic }] : []), ...(view.phrases || [])].map((p) => `<div class="card"><h2>${esc(p.name)} · recovery phrase</h2>${words(p.mnemonic)}</div>`).join('')}<div class="note warn">Anyone who sees these words can take your coins.</div><button class="btn ghost" data-act="hide-phrase" type="button">Hide</button>` : !(st.wallets || []).length ? '' : `
@@ -1338,9 +1429,9 @@ const screens = {
 // ---- private transactions: what the screens share (0.8.0) ----
 // the two smallest amounts, in the app's words: less than the first lies in the vault and belongs to nobody; the second is
 // for an address that has no private balance yet (only the service knows which ones those are)
-const addMinimum = () => `Smallest amount to add: ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${st.network.symbol}. Less than that is credited to nobody.`;
-const firstMinimum = () => `The first amount for an address without a private balance is at least ${formatAmount(PRIVATE_LIMITS.firstAmount)} ${st.network.symbol}.`;
-const PRIVACY = 'The transfer is not on the chain and not in any explorer. Only the sender and the receiver can read it afterwards. OysBio\'s validators check it when it is sent.';
+const addMinimum = () => `Minimum ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${st.network.symbol}. Less is lost.`;
+const firstMinimum = () => `First payment to a new address: min ${formatAmount(PRIVATE_LIMITS.firstAmount)} ${st.network.symbol}.`;
+const PRIVACY = 'Not on the chain. Only you two can read it.';
 // as many history rows as fit under the card without scrolling: one less for a withdrawal on its way, two for a notice
 const privateRows = () => {
   const d = priv.data || {};
@@ -1361,19 +1452,18 @@ function recipientsHtml(list, single) {
 // service that does not answer, the first use of an account
 function privateGate() {
   const a = st.accounts[st.selected];
-  const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions', 'To one wallet or many, off the chain')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
-  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'These screens are for the Testnet. Private transfers on OysBio Chain have their own page.')}</div>`, `${backBtn()}<button class="btn" data-act="private-page" type="button">Open the page</button>`);
+  const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
+  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'Private transfers have their own page.')}</div>`, `${backBtn()}<button class="btn" data-act="private-page" type="button">Open the page</button>`);
   if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
   const d = priv.data;
   if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
   // version 2 is open: the screens of version 1 would only offer what nobody takes in any more
   if (d.ended) {
     return `${top(true)}<div class="pad">
-      ${head('Private transactions', 'Version 2 has its own page')}
+      ${head('Private transactions')}
       <ul class="facts" id="private-ended">
-        <li>${ic('clock')}<div><b>Version 1 has ended</b><span>Nothing is sent, added or withdrawn on this screen any more.</span></div></li>
-        <li>${ic('coins')}<div><b>Every balance was moved</b><span>Only its own address can take it, on the new page: as a private balance, or back to the address on the chain, in public.</span></div></li>
-        <li>${ic('shield')}<div><b>Version 2 works with proofs</b><span>The wallet makes the proof in this browser. The validators do not see who pays whom or how much.</span></div></li>
+        <li>${ic('clock')}<div><b>Version 1 has ended</b><span>Use the new page.</span></div></li>
+        <li>${ic('coins')}<div><b>Every balance was moved</b><span>Only its own address can take it.</span></div></li>
       </ul>
       ${noteHtml()}
       <div class="spacer"></div>
@@ -1385,12 +1475,9 @@ function privateGate() {
     return `${top(true)}<div class="pad">
       ${head('Private transactions', `${esc(a.name)} · OysBio Testnet`)}
       <ul class="facts">
-        <li>${ic('veil')}<div><b>Off the chain</b><span>A private transfer is in no block and in no explorer.</span></div></li>
-        <li>${ic('key')}<div><b>For the sender and the receiver</b><span>Only the two of them can read it afterwards.</span></div></li>
-        <li>${ic('shield')}<div><b>Checked by the validators</b><span>They check it when it is sent, and enough of them must sign it.</span></div></li>
+        <li>${ic('veil')}<div><b>Off the chain</b><span>Only sender and receiver can read it.</span></div></li>
+        <li>${ic('shield')}<div><b>Adding and withdrawing are public</b><span>Sending is not.</span></div></li>
       </ul>
-      <p class="small muted pfine">Adding and withdrawing are visible transactions. The key that reads your history is made from this account, in this browser, and kept in memory only while the wallet is open.</p>
-      <p class="small muted pfine">What somebody sent you before this moment waits on the validators' servers, and until you open your balance their operators could read it.</p>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row">${backBtn()}<button class="btn" data-act="popen" type="button"${busy ? ' disabled' : ''}>${busy ? 'Opening…' : 'Open my balance'}</button></div>
@@ -1417,7 +1504,7 @@ function privateHistoryHtml() {
   const headRow = `<div class="phist-head"><h2>History</h2>${pager}</div>`;
   if (priv.herr) return `${headRow}<p class="small muted center pnone">${esc(priv.herr)} <button class="link" data-act="phist" type="button">Try again</button></p>`;
   if (!h) return `${headRow}<div class="skeleton"></div><div class="skeleton"></div>`;
-  if (!h.items.length) return `${headRow}<p class="small muted center pnone">Nothing yet. Add ${esc(st.network.symbol)} to your private balance, or let somebody send you some.</p>`;
+  if (!h.items.length) return `${headRow}<p class="small muted center pnone">Nothing yet.</p>`;
   return headRow + h.items.slice(from, from + privateRows()).map((e, i) => {
     const t = entryText(e);
     const when = e.at ? ago(e.at * 1000) : '';
@@ -1539,7 +1626,33 @@ function describeHtml(d) {
   return '';
 }
 
+// the all view (0.10.7): every network read by the background through its own RPC, held only in memory
+// one read at a time per key: render() calls this again while the first read is still on its way
+let pfAllBusy = '';
+function loadAll(force) {
+  const key = `all:${st.selected}:${st.accounts[st.selected].address}:${showTest ? 1 : 0}`;
+  if (key !== pfAllKey) { pfAll = null; pfAllKey = key; } else if (!force && pfAll) return;
+  if (pfAllBusy === key) return;
+  pfAllBusy = key;
+  const paint = () => {
+    if (key !== pfAllKey || !allNow()) return;
+    const l = document.getElementById('list');
+    if (l) l.innerHTML = listHtml();
+    const b = document.getElementById('bal');
+    if (b) { b.textContent = allBalance(); b.dataset.size = sizeOf(b.textContent); }
+    const f = document.getElementById('fiat-slot');
+    if (f) f.innerHTML = allTotalHtml();
+  };
+  call('portfolioAll', { test: showTest }).finally(() => { if (pfAllBusy === key) pfAllBusy = ''; }).then((r) => {
+    if (key !== pfAllKey) return;
+    pfAll = { parts: (r.parts || []).map((p) => ({ net: st.networks.find((n) => n.key === p.key), pf: p.pf || null, failed: !!p.failed })).filter((p) => p.net) };
+    paint();
+  }).catch(() => { if (key === pfAllKey) { pfAll = { parts: [] }; paint(); } });
+  call('prices').then((r) => { px = r; paint(); }).catch(() => {});
+}
+
 async function loadAssets(force) {
+  if (allNow()) return loadAll(force);
   const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
   if (key !== pfKey) { pf = null; feed = null; pfKey = key; } else if (!force && pf && feed) return;
   let first = !pf;
@@ -1597,6 +1710,8 @@ async function render() {
   else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone') name = 'home';
   if (isPrivate(name) && name !== 'privateDone') loadPrivate();
   app.dataset.screen = name;
+  screenNow = name;
+  pickSheet = null;
   app.innerHTML = name === 'approve' ? approveScreen() : screens[name]();
   // the network picker stays open across a redraw of the screen under it (only where the header has the network)
   if (netSheet && app.querySelector('.net-pill')) app.insertAdjacentHTML('beforeend', netSheetHtml());
@@ -1760,9 +1875,23 @@ app.addEventListener('click', async (e) => {
       return;
     }
     if (act === 'net-add') { netSheet = null; return go('network'); }
+    if (act === 'all-go') return openPick(b.dataset.then);
+    if (act === 'pick-close') return closePick();
+    if (act === 'pick-net' && pickSheet) {
+      const then = pickSheet.then;
+      return leaveAll(b.dataset.key, then, then === 'send' ? { asset: '' } : {});
+    }
+    if (act === 'all-row') return leaveAll(b.dataset.net, 'send', { asset: b.dataset.asset || '' });
     if (act === 'net-pick') {
       const key = b.dataset.key;
       netSheet = null;
+      // "All networks" changes only what the home page shows; the network sites see stays as it is
+      if (key === '__all') {
+        await call('setAllView', { on: true });
+        tab = 'tokens';
+        return go('home');
+      }
+      if (st.allView) await call('setAllView', { on: false });
       if (key !== st.network.key) {
         await call('setNetwork', { key });
         pf = null; feed = null;
@@ -1772,7 +1901,7 @@ app.addEventListener('click', async (e) => {
     }
     if (act === 'go') return go(b.dataset.view);
     if (act === 'tab') { tab = b.dataset.tab; return render(); }
-    if (act === 'lock') { await call('lock'); pf = null; feed = null; return go('home'); }
+    if (act === 'lock') { await call('lock'); pf = null; feed = null; pfAll = null; pfAllKey = ''; return go('home'); }
     if (act === 'copy') { await navigator.clipboard.writeText(b.dataset.text); return copied(b); }
     if (act === 'send-to') {
       const to = document.getElementById('to');
@@ -1956,7 +2085,7 @@ app.addEventListener('click', async (e) => {
     }
     if (act === 'pdone') return go(approveMode ? 'home' : 'private');
     // ---- the quantum vault (0.7.3) ----
-    if (act === 'qswitch') { await call('setNetwork', { key: 'testnet' }); pf = null; feed = null; return go('quantum'); }
+    if (act === 'qswitch') { await call('setNetwork', { key: 'mainnet' }); pf = null; feed = null; return go('quantum'); }
     if (act === 'qfund') return go('send', { asset: '', to: view.qinfo.address });
     if (act === 'qsend') return go('quantumSend', { qinfo: view.qinfo });
     if (act === 'qmax') {
@@ -2075,6 +2204,7 @@ app.addEventListener('change', async (e) => {
       paintNets();
       const t = document.getElementById('net-test');
       if (t) t.focus();
+      if (allNow()) loadAll(false); // the all view adds or drops test networks
     } else if (what === 'fiat') {
       await call('setFiat', { code: e.target.value });
       note = { kind: 'ok', text: `Values are now shown in ${fiatOf(MARKET, e.target.value).name}.` };
@@ -2135,6 +2265,7 @@ app.addEventListener('change', async (e) => {
 
 // Escape closes the menu of a network first, then the network picker
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pickSheet) { e.preventDefault(); return closePick(); }
   if (e.key !== 'Escape' || !netSheet) return;
   e.preventDefault();
   if (netSheet.menu) { netSheet.menu = null; paintNets(); } else closeNets();

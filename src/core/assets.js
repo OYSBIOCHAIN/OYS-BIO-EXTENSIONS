@@ -2,7 +2,8 @@ import { createPublicClient, http, erc20Abi, erc721Abi, encodeFunctionData, getA
 import { chainOf } from './networks.js';
 import { describeLocal } from './requests.js';
 
-const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
+// rpc: options of viem's http transport (the all view waits less and does not retry, 0.10.7)
+const reader = (n, rpc) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc, rpc) });
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 export const erc1155Abi = parseAbi([
   'function safeTransferFrom(address from, address to, uint256 id, uint256 value, bytes data)',
@@ -35,8 +36,8 @@ export async function tokenInfo(n, address) {
   }
 }
 
-export async function portfolio(n, address, custom = []) {
-  const c = reader(n);
+export async function portfolio(n, address, custom = [], opts = {}) {
+  const c = reader(n, opts.rpc);
   // the OysBio explorer lists what an address holds; on other networks only the tokens the user added are read
   const [balance, info] = await Promise.all([c.getBalance({ address }), n.oysbio ? api(n, `/address/${address}?tab=transfers`).catch(() => null) : null]);
   const byAddr = new Map();
@@ -53,7 +54,8 @@ export async function portfolio(n, address, custom = []) {
     }
   }));
 
-  const collections = ((info && info.holdings) || []).filter((h) => h.kind !== 'ERC-20');
+  // the all-networks view (0.10.7) shows no NFTs and skips reading them
+  const collections = opts.nfts === false ? [] : ((info && info.holdings) || []).filter((h) => h.kind !== 'ERC-20');
   const nfts = [];
   if (collections.length) {
     const rows = [...((info && info.transfers) || [])];

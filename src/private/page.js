@@ -9,6 +9,8 @@ import { MODE, VIEW } from './net.js';
 import Page from './Page.vue';
 
 // inside the wallet's window or the side panel: their own size and layout (Page.vue)
+// every mode of the wallet: the short wallet look (0.10.7), the long explanations stay on app.oys.bio
+document.documentElement.classList.add('oyswallet');
 if (MODE !== 'tab') document.documentElement.classList.add('inwallet', `in-${MODE}`);
 document.title = `${VIEW === 'chat' ? 'Chat' : 'Private transfers'} · OysBio Wallet`;
 createApp(Page).mount('#app');
