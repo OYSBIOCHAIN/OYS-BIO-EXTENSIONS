@@ -436,3 +436,70 @@ test('QR1/QR2: what is signed reaches the RPC only in eth_sendRawTransaction, an
   const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
   assert.doesNotMatch(bg, /createWalletClient|\.sendTransaction\(/, 'one send path, signed in the wallet');
 });
+
+// ---- fix-all of 24 December 2026 (OysBio Wallet 0.10.10) ----
+test('OYS-901: a private deposit without the fee its page showed is refused; chat and Add check it too', async () => {
+  await clean();
+  const r = await ui('pvAdd', { network: 'testnet', owner: me, value: '1000000000000000000' });
+  assert.match(r.error || '', /Review the network fee first\. Nothing was sent\./);
+  const r2 = await ui('pvAdd', { network: 'testnet', owner: me, value: '1000000000000000000', maxFee: 'lots' });
+  assert.match(r2.error || '', /Review the network fee first/);
+  assert.equal(chain.sent.length, 0);
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  for (const a of ['pvAdd', 'ctSend', 'privateAdd']) {
+    const body = bg.slice(bg.indexOf(`  async ${a}(args) {`), bg.indexOf('\n  },', bg.indexOf(`  async ${a}(args) {`)));
+    assert.match(body, /const [^;]*shown = needShownFee\(args\.maxFee\)[\s\S]*sendFrom\([^;]*, shown\)/, `${a} sends only with the shown fee`);
+  }
+  for (const [f, a] of [['private/wallet.js', 'ctSend'], ['private/wallet.js', 'pvAdd'], ['popup.js', 'privateAdd']]) {
+    const s = fs.readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+    assert.match(s, new RegExp(`'${a}', \\{[^}]*maxFee: [\\w.]+\\.maxFee`), `${f} passes the fee it showed to ${a}`);
+  }
+});
+
+test('OYS-908: when the prices cannot be read, the last answer comes back marked as old, with the time it was read', async () => {
+  const real = globalThis.fetch, realNow = Date.now;
+  let down = false;
+  globalThis.fetch = async (u, o) => {
+    if (!String(u).includes('/prices')) return real(u, o);
+    if (down) throw new Error('offline');
+    return new Response(JSON.stringify({ source: 'market', stale: false, updatedAt: 1, fiat: { usd: 1 }, assets: { oys: { usd: 0.3 } } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const fresh = await ui('prices');
+    assert.equal(fresh.stale, false);
+    assert.ok(fresh.readAt > 0);
+    down = true;
+    const t0 = realNow();
+    Date.now = () => t0 + 120000;
+    const old = await ui('prices');
+    assert.equal(old.stale, true, 'marked as old');
+    assert.equal(old.readAt, fresh.readAt, 'with the time it was read');
+    assert.deepEqual(old.assets, fresh.assets);
+  } finally { globalThis.fetch = real; Date.now = realNow; }
+  const pop = fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8');
+  assert.match(pop, /function pxNote\(\) \{[^]*?px\.stale && px\.readAt \? `, read \$\{new Date\(px\.readAt\)[^]*?may be out of date/);
+  assert.doesNotMatch(pop, /px\.stale \? ', may be out of date' : ''/, 'every price line goes through pxNote');
+});
+
+test('OYS-909: after an approval, the bridge transfer is bounded by its own shown fee', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const prep = bg.slice(bg.indexOf('  async bridgePrepare(args) {'), bg.indexOf('  async bridgeConfirm('));
+  const conf = bg.slice(bg.indexOf('  async bridgeConfirm('), bg.indexOf('const job = {', bg.indexOf('  async bridgeConfirm(')));
+  assert.match(prep, /fee\.transferMaxFee = /);
+  assert.match(prep, /transferMaxFee: fee && fee\.transferMaxFee/);
+  assert.match(conf, /const transferCap = saved\.ofApprove \? saved\.transferMaxFee : saved\.maxFee;/);
+  assert.match(conf, /if \(!SHOWN_FEE\.test\(String\(transferCap \?\? ''\)\)\) throw/);
+  assert.match(conf, /value: BigInt\(p\.tx\.value\) \}, transferCap, saved\.priceAt\)/);
+  assert.doesNotMatch(conf, /ofApprove \? undefined/, 'no transfer without a cap');
+  assert.match(fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8'), /fee\.transferMaxFee \? ` for the approval, then at most/);
+});
+
+test('OYS-910: a token transfer always shows the token contract, also when its symbol was read', async () => {
+  __t.set(await ui('state'));
+  const TOK = '0x' + '7'.repeat(40);
+  for (const d of [{ action: 'transfer', token: { symbol: 'USDC', decimals: 6 }, tokenAddress: TOK, to, amount: '1000000' }, { action: 'transfer', tokenAddress: TOK, to, amount: '5' }, { action: 'transfer', nft: true, token: { symbol: 'ART', decimals: 0 }, tokenAddress: TOK, to, amount: '3' }]) {
+    const h = words(__t.describeHtml(d));
+    assert.ok(h.includes(TOK), h);
+  }
+  assert.match(words(__t.describeHtml({ action: 'transfer', token: { symbol: 'USDC', decimals: 6 }, tokenAddress: TOK, to, amount: '1000000' })), /Send 1 USDC .*token 0x7{40}/);
+});

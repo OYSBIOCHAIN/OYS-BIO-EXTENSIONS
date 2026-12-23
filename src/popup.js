@@ -342,13 +342,19 @@ const newPasswordFields = (label = 'New password (at least 8 characters)') => `<
 const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
       <div class="file-alt"><details class="paste"><summary class="small">Or paste the text of the file</summary><textarea id="kt" name="json" autocomplete="off" spellcheck="false" placeholder="{&quot;version&quot;:3,&quot;crypto&quot;:…}"></textarea></details>${inTab ? '' : `<a class="small" href="popup.html?view=${tabView}" target="_blank" rel="noopener" title="Use this if the popup closes when you pick the file">Open in a tab</a>`}</div>`;
 
+// OYS-908: prices that may be old say so, with the time they were read
+function pxNote() {
+  if (!px) return '';
+  const when = px.stale && px.readAt ? `, read ${new Date(px.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  return `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? `, may be out of date${esc(when)}` : ''}</span>`;
+}
 function tokensHtml() {
   if (!pf) return '<div class="skeleton"></div><div class="skeleton"></div>';
   // the coin of the network carries the network's own icon (as in the network picker)
   const native = `<button class="item as-btn" data-act="send-asset" data-asset="" type="button">${st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(st.network)}<span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}${valueLine(pf.balance, 18, null)}</span></button>`;
   // A token's own picture (on-chain contractURI, as the explorer reports it) when it has one, else its letters.
   const rows = pf.tokens.map((t) => `<button class="item as-btn" data-act="send-asset" data-asset="${esc(t.address)}" type="button">${t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span><span class="amount">${esc(units(t.balance, t.decimals))}${valueLine(t.balance, t.decimals, t.address)}</span></button>`).join('');
-  return `${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : '<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>'}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button>${px && !st.network.testnet ? `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? ', may be out of date' : ''}</span>` : ''}</div>`;
+  return `${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : '<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>'}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button>${px && !st.network.testnet ? pxNote() : ''}</div>`;
 }
 function nftsHtml() {
   if (!pf) return '<div class="skeleton tall"></div>';
@@ -397,7 +403,7 @@ function allListHtml() {
   }).join('');
   const missed = c.failed ? `<span class="small muted">${c.failed} network${c.failed === 1 ? '' : 's'} did not answer</span>` : '';
   if (!rows) return `${empty('coins', 'No balance on any network.')}${missed ? `<div class="list-foot">${missed}</div>` : ''}`;
-  return `${rows}<div class="list-foot">${missed}${px ? `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? ', may be out of date' : ''}</span>` : ''}</div>`;
+  return `${rows}<div class="list-foot">${missed}${pxNote()}</div>`;
 }
 // the total of every network in money on the home card
 function allTotalHtml() {
@@ -797,7 +803,7 @@ const screens = {
         <dt>Route</dt><dd>${esc(BR_NAMES[p.router] || p.router)}${p.mode === 'private' ? ', confidential' : ''}</dd>
         <dt>Cost</dt><dd>${p.totalUsd != null ? esc(brUsd(p.totalUsd)) : ''}${esc(pct)}<br><span class="small muted">includes OysBio's 2%</span></dd>
         <dt>Time</dt><dd>${esc(brTime(p.timeSec))}</dd>
-        <dt>Network fee</dt><dd>${fee.short ? `<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? `<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? `at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? ' for the approval, then the bridge' : ''}${fee.enough === false ? '<br><span class="small bad">not enough ' + esc(fee.symbol) + ' on ' + esc(p.fromChain) + '</span>' : ''}` : '—'}</dd>
+        <dt>Network fee</dt><dd>${fee.short ? `<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? `<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? `at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? (fee.transferMaxFee ? ` for the approval, then at most ${esc(feeText(fee.transferMaxFee))} ${esc(fee.symbol)} for the bridge` : ' for the approval, then the bridge') : ''}${fee.enough === false ? '<br><span class="small bad">not enough ' + esc(fee.symbol) + ' on ' + esc(p.fromChain) + '</span>' : ''}` : '—'}</dd>
       </dl>
       ${p.approve ? `<p class="small muted">Two steps, both signed by this wallet: an approval of exactly ${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}, then the bridge.</p>` : ''}
       ${p.kind === 'deposit' ? `<p class="small muted">Pays the router's one-time deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against the router's own signature. If it cannot be completed, everything goes back to this wallet.</p>` : '<p class="small muted">The transaction goes to the router\'s own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>'}
@@ -1069,7 +1075,7 @@ const screens = {
         </ul>
         <dl class="card kv flat"><dt>Vault address</dt><dd><span class="mono">${esc(short(q.address))}</span> <span class="small muted">${esc(`${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only`)}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
         ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee.${q.testnet ? ' Get test coins from the faucet first.' : ''}</div>`}
-        <p class="small muted">${q.trial ? 'Trial on Mainnet. ' : ''}The vault's source code is published (OysBioQuantumVault.sol); it is not audited, and your vault may show as unverified on the explorer.</p>
+        <p class="small muted">${q.trial ? 'Trial on Mainnet. ' : ''}The vault's source code is published (OysBioQuantumVault.sol). It has been audited internally; an external audit will be commissioned once funding is available. Your vault may show as unverified on the explorer.</p>
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row">${backBtn()}<button class="btn" data-act="qcreate" type="button"${busy || !q.enough ? ' disabled' : ''}>Create vault</button></div>
@@ -1083,7 +1089,7 @@ const screens = {
     return `${top(true)}<div class="pad">
       ${head(title, `From ${esc(q.wallet)} · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet · Trial'}`)}
       <section class="card qcard">
-        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" data-done="${esc(`Copied · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only`)}" type="button" title="${esc(`Copy the vault address: it works on ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only. Coins sent to it on any other network are lost.`)}">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Not audited'}</span></div>
+        <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" data-done="${esc(`Copied · ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only`)}" type="button" title="${esc(`Copy the vault address: it works on ${q.testnet ? 'OysBio Testnet' : 'OysBio Mainnet'} only. Coins sent to it on any other network are lost.`)}">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Internal audit'}</span></div>
         <div class="qbal"><span id="qbal">${esc(units(q.balance, 18, 4))}</span><small>${esc(q.symbol)}</small></div>
         ${q.tokens && q.tokens.length ? `<p class="small muted qtok">${q.tokens.slice(0, 3).map((t) => `${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`).join(' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
         <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
@@ -1415,6 +1421,10 @@ const screens = {
       if (v.kind === 'address') {
         title = 'Register your private address?';
         body = `<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately on ${esc(on.name)}, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
+      } else if (v.kind === 'balance') {
+        // the key request of the privacy pools (core/private-guard.js; app.oys.bio only, the exact fields)
+        title = 'Unlock your private balance on this site?';
+        body = `<div class="card"><p>This page gets the keys of the privacy pool balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) on ${esc(on.name)}.</p><p class="small muted">Whoever holds this signature can spend that balance. The wallet signs it only for app.oys.bio.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       } else if (v.kind === 'key') {
         title = 'Register the key of your private history?';
         body = `<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
@@ -1646,7 +1656,7 @@ function describeHtml(d) {
   const mine = st.accounts[st.selected].address;
   if (d.action === 'transfer') {
     const from = d.from && !same(d.from, mine) ? `<p class="small">Taken from ${a(d.from)}, with a permission this account has there.</p>` : '';
-    return `<div class="card list"><div class="item">${avatar(d.token ? d.token.symbol : '?')}<span class="grow"><span>${d.nft ? `Send NFT number ${esc(d.amount)}` : `Send ${much(d.amount)}`}</span><span class="small muted">to ${a(d.to)}</span>${d.token ? '' : `<span class="small muted">${d.nft ? 'collection' : 'token'} ${a(d.tokenAddress)}</span>`}</span></div></div>${from}`;
+    return `<div class="card list"><div class="item">${avatar(d.token ? d.token.symbol : '?')}<span class="grow"><span>${d.nft ? `Send NFT number ${esc(d.amount)}` : `Send ${much(d.amount)}`}</span><span class="small muted">to ${a(d.to)}</span><span class="small muted">${d.nft ? 'collection' : 'token'} ${a(d.tokenAddress)}</span></span></div></div>${from}`;
   }
   if (d.action === 'approve' && d.nft) return `<div class="note warn">This lets ${a(d.spender)} take <b>NFT number ${esc(d.amount)}</b> of the collection ${a(d.tokenAddress)} at any time, until you remove the permission.</div>`;
   if (d.action === 'approve' && d.amount === '0' && !d.more) return `<div class="note ok">This removes the permission of ${a(d.spender)} for ${token}.</div>`;

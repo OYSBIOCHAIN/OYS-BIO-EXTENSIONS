@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.10 — 2026-12-23
+
+- Privacy pools (Testnet): the key request of the privacy pool page (typed data PrivateBalance) is signed only for https://app.oys.bio, only with the exact fields and the pinned entrypoint, as the wallet's own object. Other sites and other forms of it, also as a text to sign, are refused.
+- Private payments, chat payments and private adds refuse to send when the network fee is above the most the screen showed; the bridge caps its gas and shows its fee as "at most".
+- A token transfer always shows the token contract; prices that could not be refreshed are marked as old, with the time they were read.
+- Content security policy in the wallet window (connect only to the wallet itself) and the Private page (connect only to the two OysBio explorers), stricter than the manifest, which keeps https: for the RPC a user adds.
+- Built-in contract addresses reconciled with chain/<network>/contracts.json and checked on chain (Multi-Send on both networks, holder and validator staking and the bridge swap on the Testnet).
+- Quantum vault: version 0.2.0 (gas check after the call data is copied) is prepared with its own keys, and used only on a network where a reference vault is deployed and pinned. Deployed nowhere yet, so new vaults keep 0.1.1.
+- Texts: "audited internally; an external audit will be commissioned once funding is available".
+
 ## 0.10.9 — 2026-12-23
 
 - Plainer store texts: the listing now states every OysBio fee (2% on bridges, 0.01 OYS per private transfer, 5% on private withdrawals, the DEX protocol fee), the servers the wallet contacts, and the limits of the trial features.

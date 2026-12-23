@@ -1,5 +1,5 @@
 import { createPublicClient, http, keccak256, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi, toHex } from 'viem';
-import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, derivationsFor, dryRun, dryRunVerdict, callDataCheck, tokenSaidNo, findPublished } from './core/quantum.js';
+import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, derivationsFor, VAULT_V2, v2Reference, v2CodeProblem, dryRun, dryRunVerdict, callDataCheck, tokenSaidNo, findPublished } from './core/quantum.js';
 import { feeMoved, priceMoved } from './core/fee-cap.js';
 import { createBox, openBox, resealBox, sealWithKey, openWithKey, needsUpgrade } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, renameAccount, renameWallet, cleanName } from './core/accounts.js';
@@ -220,6 +220,15 @@ async function sendFrom(account, n, txIn, shown, at) {
   await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') });
   return hash;
 }
+
+// OYS-901: a page action that sends (pvAdd, ctSend, privateAdd) needs the fee its page showed; without it, nothing is sent
+const SHOWN_FEE = /^\d{1,30}(\.\d{1,18})?$/;
+function needShownFee(maxFee) {
+  if (!SHOWN_FEE.test(String(maxFee ?? ''))) throw new Error('Review the network fee first. Nothing was sent.');
+  return String(maxFee);
+}
+// OYS-909: before the approval is mined, the bridge transfer itself cannot be estimated; its cap is then this many gas
+const BRIDGE_GAS_CEILING = 1000000n;
 
 async function feeQuote(n, tx, from) {
   const c = reader(n);
@@ -1211,13 +1220,21 @@ const uiActions = {
       const value = BigInt(plan.tx.value);
       const q = plan.approve ? await feeQuote(n, { to: plan.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [plan.approve.spender, BigInt(plan.approve.amount)] }) }, address) : await feeQuote(n, { to: plan.tx.to, data: plan.tx.data === '0x' ? undefined : plan.tx.data, value }, address);
       fee = { maxFee: q.maxFee, balance: q.balance, enough: q.enough, symbol: n.symbol, ofApprove: !!plan.approve };
+      // OYS-909: with an approval, the bridge transfer gets its own cap, shown apart; it is estimated when the network can
+      // already do so, else a fixed gas ceiling at today's price
+      if (plan.approve) {
+        const t = { to: plan.tx.to, data: plan.tx.data === '0x' ? undefined : plan.tx.data, value };
+        let tq = null;
+        try { tq = await feeQuote(n, t, address); } catch { tq = null; }
+        fee.transferMaxFee = tq ? tq.maxFee : formatEther(BRIDGE_GAS_CEILING * perGas(await feesOf(n)));
+      }
     } catch (e) {
       const m = e.shortMessage || e.message || '';
       fee = /insufficient|exceeds the balance|funds/i.test(m) ? { short: true, symbol: n.symbol } : { error: m.slice(0, 160), symbol: n.symbol };
     }
     const id = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     // the fee that is shown bounds the transaction it was shown for (W6; internal review, 21 December 2026, L9)
-    await S.set({ bridgePlan: { id, at: Date.now(), plan, account: address.toLowerCase(), maxFee: fee && fee.maxFee ? fee.maxFee : null, ofApprove: !!plan.approve, priceAt: await priceAt(n).catch(() => null) } });
+    await S.set({ bridgePlan: { id, at: Date.now(), plan, account: address.toLowerCase(), maxFee: fee && fee.maxFee ? fee.maxFee : null, transferMaxFee: fee && fee.transferMaxFee ? fee.transferMaxFee : null, ofApprove: !!plan.approve, priceAt: await priceAt(n).catch(() => null) } });
     return { id, plan: { ...plan, network: n.name }, fee };
   },
   async bridgeConfirm({ id }) {
@@ -1228,6 +1245,9 @@ const uiActions = {
     if (Date.now() - saved.at > 120000) throw new Error('This quote is more than two minutes old. Review again for a fresh one.');
     await S.remove('bridgePlan');
     const p = saved.plan;
+    // OYS-909: the bridge transfer is bounded by the fee shown for it, also after an approval
+    const transferCap = saved.ofApprove ? saved.transferMaxFee : saved.maxFee;
+    if (!SHOWN_FEE.test(String(transferCap ?? ''))) throw new Error('The network fee of this bridge could not be checked. Nothing was sent. Review again.');
     const n = networkById(p.chainId, l.customNetworks, l.rpcOverrides);
     if (!n) throw new Error(`Add ${p.fromChain} under Settings, Networks first.`);
     const c = reader(n);
@@ -1245,7 +1265,7 @@ const uiActions = {
       }
       if (Date.now() - saved.at > 300000) throw new Error('The approval took so long that the quote is too old. Nothing was bridged and the approval stays: review again for a fresh quote.');
     }
-    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) }, saved.ofApprove ? undefined : saved.maxFee, saved.priceAt);
+    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) }, transferCap, saved.priceAt);
     const job = {
       router: p.router, mode: p.mode, hash, chainId: p.chainId, track: p.track || {}, depositAddress: p.depositAddress || null, from: p.from, to: p.to, amount: p.amount,
       amountOut: p.amountOut, minOut: p.minOut, recipient: p.recipient, fromSymbol: p.fromSymbol, toSymbol: p.toSymbol, fromChain: p.fromChain, toChain: p.toChain,
@@ -1367,6 +1387,12 @@ const uiActions = {
       if (args && args.vault !== undefined && !same(args.vault, v.address)) throw new Error('The selected account changed while you were reviewing: this is another vault. Nothing was sent.');
       const code = await c.getCode({ address: v.address });
       if (code && code !== '0x') return { address: v.address, hash: null, already: true };
+      // a vault of 0.2.0 only where its pinned reference vault has the pinned code (OYS-1105; deployed nowhere yet)
+      if (v.derivation === VAULT_V2.id) {
+        const ref = v2Reference(n.key);
+        const problem = v2CodeProblem(n.key, ref ? await c.getCode({ address: ref.address }) : null);
+        if (problem) throw new Error(problem);
+      }
       const deploy = { address: CREATEX, abi: CREATEX_ABI, functionName: 'deployCreate2', args: [createxSalt(0), v.initCode] };
       const { result } = await c.simulateContract({ account, ...deploy });
       if (!same(result, v.address)) throw new Error('CreateX would place the vault at another address than this wallet expects. Nothing was sent.');
@@ -1592,7 +1618,8 @@ const uiActions = {
   },
   async pvAdd(args) {
     const { n, account } = await pvAccount(args);
-    return { hash: await sendFrom(account, n, pvDeposit(n, args.value), args.maxFee) };
+    const tx = pvDeposit(n, args.value), shown = needShownFee(args.maxFee);
+    return { hash: await sendFrom(account, n, tx, shown) };
   },
   async pvRead({ network, method, params }) {
     if (!PV_READ.has(method)) throw new Error('This page cannot ask the network that.');
@@ -1615,7 +1642,8 @@ const uiActions = {
   async ctSend(args) {
     const { n, account, address } = await ctAccount(args), c = chatCall(n.id, args.data, args.value);
     await ownChatKey(account, address, c);
-    return { hash: await sendFrom(account, n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, args.maxFee) };
+    const shown = needShownFee(args.maxFee);
+    return { hash: await sendFrom(account, n, { to: getAddress(CHAT[n.id]), data: args.data, value: c.value }, shown) };
   },
   // ---- what came in (0.10.0, watch.js) ----
   async inboxList() {
@@ -1649,7 +1677,8 @@ const uiActions = {
   async privateAdd(args) {
     const { n, account } = await privateContext(args, true);
     const value = await privateAddValue(args);
-    return { hash: await sendFrom(account, n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }, args.maxFee) };
+    const shown = needShownFee(args.maxFee);
+    return { hash: await sendFrom(account, n, { to: getAddress(PRIVATE_VAULT), value, gas: 21000n }, shown) };
   },
   async activityFeed() {
     const { address, l } = await current();
@@ -1783,7 +1812,7 @@ const uiActions = {
         } else if (p.kind === 'typed') {
           const v = privateTyped(p.payload.typed, p.origin);
           if (v && v.refuse) throw new Error(v.refuse);
-          if (v && v.from !== address.toLowerCase()) throw new Error('This order is for another account. Nothing was signed.');
+          if (v && !v.anyone && v.from !== address.toLowerCase()) throw new Error('This order is for another account. Nothing was signed.');
           if (v && v.kind === 'key' && (await priv.key(account, v.number)).publicKey !== v.key) throw new Error('This is not the history key of this account: whoever made it could read your private history. Nothing was signed.');
           if (v) {
             const { EIP712Domain, ...types } = v.typed.types;
@@ -1871,10 +1900,12 @@ const uiActions = {
     try {
       const p = await mainnetApi('/prices');
       if (!p || typeof p !== 'object' || !p.assets || typeof p.assets !== 'object' || !p.fiat || typeof p.fiat !== 'object') throw new Error('bad answer');
-      priceCache.body = { source: String(p.source || ''), stale: !!p.stale, updatedAt: Number(p.updatedAt) || null, fiat: p.fiat, assets: p.assets };
+      priceCache.body = { source: String(p.source || ''), stale: !!p.stale, updatedAt: Number(p.updatedAt) || null, readAt: t, fiat: p.fiat, assets: p.assets };
       priceCache.at = t;
     } catch (e) {
       if (!priceCache.body) throw new Error('Prices are not available right now.');
+      // OYS-908: the last answer, marked as old, with the time it was read
+      return { ...priceCache.body, stale: true, readAt: priceCache.at };
     }
     return priceCache.body;
   },
@@ -2106,9 +2137,9 @@ async function handleRpc(msg, sender) {
       // orders of the private book are shown in words, or refused (core/private-guard.js)
       const v = privateTyped(typed, origin);
       if (v && v.refuse) return rpcError(v.refuse.startsWith('Only ') ? 4100 : -32602, v.refuse);
-      if (v && address && v.from !== address.toLowerCase()) return E.unauthorized();
+      if (v && !v.anyone && address && v.from !== address.toLowerCase()) return E.unauthorized();
       const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action, chainId: Number(typed.domain.chainId) } : null; // the network of the order itself: a site can switch the wallet to another one while it asks
-      return ask('typed', origin, tabId, msg.id, { typed, shown: read.shown, name: read.name, left: read.left, hidden: read.hidden, who: v ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
+      return ask('typed', origin, tabId, msg.id, { typed, shown: read.shown, name: read.name, left: read.left, hidden: read.hidden, who: v && !v.anyone ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);
     }
     case 'eth_sendTransaction': {
       if (!connected) return E.unauthorized();

@@ -2,6 +2,8 @@
 <html lang="en" class="night apphost" data-theme="dark" data-site="tool">
 <head>
   <meta charset="utf-8">
+  <!-- OYS-825 (0.10.10): stricter than the manifest for this page; it reads only the API of the two OysBio explorers -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' https://explorer.oys.bio https://explorer-testnet.oys.bio">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OysBio Wallet</title>
   <link rel="icon" href="icons/icon-32.png">

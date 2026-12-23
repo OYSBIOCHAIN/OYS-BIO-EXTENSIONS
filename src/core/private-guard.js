@@ -21,7 +21,13 @@
 //    the app may ask, only on the Testnet, and only for the way back to the same address: with a private address in the text the balance
 //    would go to whoever holds its keys, and the wallet could not say who that is. (The page never asks for that: a private address that is
 //    registered gets the balance by itself.)
+// 6. The key request of the privacy pools (typed data PrivateBalance, app.oys.bio/testnet/privacy; explorer/web/src/lib/
+//    privacy-core.js keyRequest; OYS-101, wallet 0.10.10). Its signature is the seed of the keys of the pool balance:
+//    whoever has it can spend that balance. Only https://app.oys.bio may ask, only on the Testnet, only with the exact
+//    fields for the pinned entrypoint (core/pins.js); the wallet signs its own object. Any other request that contains
+//    its sentence, typed data or a text to sign, is refused, from the app as well.
 import { hexToBytes, hashTypedData, getAddress } from 'viem/utils';
+import { PINS } from './pins.js';
 import { VAULT, NETWORKS, LIMITS, historyKeyText, checkOrder, typedData, orderHash, formatAmount, recipientProblem, amountProblem } from './private-tx-core.js';
 
 export const PRIVATE_CHAIN = 69798;
@@ -40,6 +46,8 @@ const REFUSE_ADDRESS = `Only ${PRIVATE_ORIGIN} may register the private address 
 const REFUSE_CLAIM = `Only ${PRIVATE_ORIGIN} may ask for the text that takes the version 1 balance of this account out of the private transactions. Nothing was signed.`;
 const REFUSE_CLAIM_FORM = 'This is not the text OysBio Wallet knows for taking back a version 1 balance. Nothing was signed.';
 const REFUSE_CLAIM_TO = 'OysBio Wallet signs this only for a withdrawal back to the same address. With another destination in it the version 1 balance could go to somebody else. Nothing was signed.';
+const REFUSE_BALANCE = `Only ${PRIVATE_ORIGIN} may ask for the signature that unlocks the private balance of the privacy pools: it can spend that balance. Nothing was signed.`;
+const REFUSE_BALANCE_FORM = 'This is not the request OysBio Wallet knows for unlocking the private balance of the privacy pools. Nothing was signed.';
 const REFUSE_ORDER = 'This is not an order of the private book that OysBio Wallet can read. Nothing was signed.';
 
 // letters of other scripts that look like Latin ones
@@ -50,6 +58,10 @@ const MARKS = ['openmyprivateoyshistory', 'thissignaturemakesthekeythatreadsit',
 const MARKS_V2 = ['openmyprivateoysbalance', 'thissignaturecanspendmyprivatebalance', 'oysbioshieldedkey'];
 const MARK_CLAIM = 'movemybalanceofversion1to';
 const markedClaim = (s) => squash(s).includes(MARK_CLAIM);
+const MARKS_BALANCE = ['unlockmyprivatebalance', 'whoeverholdsthissignaturecanspendyourprivatebalance'];
+const markedBalance = (s) => { const t = squash(s); return MARKS_BALANCE.some((m) => t.includes(m)); };
+/** Does this text, or anything it plainly encodes, contain the sentence of the key request of the privacy pools? */
+export const readsAsBalanceText = (text) => reads(text, markedBalance, 0);
 const marked = (s) => { const t = squash(s); return MARKS.some((m) => t.includes(m)) || MARKS_V2.some((m) => t.includes(m)); };
 const markedV2 = (s) => { const t = squash(s); return MARKS_V2.some((m) => t.includes(m)); };
 
@@ -114,6 +126,8 @@ export function historyTextRequest(data, origin, now = Math.floor(Date.now() / 1
   let bytes;
   try { bytes = hexToBytes(data); } catch { return null; }
   const text = utf8(bytes);
+  // the sentence of the key request of the privacy pools is signed only as its typed data: as a text, from no site
+  if (!readsAsHistoryText(text) && readsAsBalanceText(text)) return { refuse: origin === PRIVATE_ORIGIN ? REFUSE_BALANCE_FORM : REFUSE_BALANCE };
   if (!readsAsHistoryText(text)) return readsAsClaimText(text) ? claimRequest(text, bytes, origin, now) : null;
   const v2 = readsAsShieldedText(text);
   if (origin !== PRIVATE_ORIGIN) return { refuse: v2 ? REFUSE_TEXT_V2 : REFUSE_TEXT };
@@ -151,7 +165,7 @@ const count = (v) => (/^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger
 
 /**
  * Typed data asked by a page. Returns null when it has nothing to do with private transactions, { refuse } when it must
- * not be signed, or what is signed, for the screen: { kind: 'one' | 'many' | 'withdraw' | 'key' | 'address', from, recipients,
+ * not be signed, or what is signed, for the screen: { kind: 'one' | 'many' | 'withdraw' | 'key' | 'address' | 'balance', from, recipients,
  * count, total, fee, number, key, action, typed }. `typed` is the wallet's own object with the same hash: that one is
  * signed. recipients is null when the page sent a list of recipients only as its hash. An order that stays valid for
  * longer than the 15 minutes the service allows is refused: a page could keep its signature and use it on a later day.
@@ -164,6 +178,7 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
     return { refuse: origin === PRIVATE_ORIGIN ? (v2 ? REFUSE_FORM_V2 : REFUSE_FORM) : v2 ? REFUSE_TEXT_V2 : REFUSE_TEXT };
   }
   if (all.some((s) => readsAsClaimText(s)) || markedClaim(all.join('')) || markedClaim(flat)) return { refuse: origin === PRIVATE_ORIGIN ? REFUSE_CLAIM_FORM : REFUSE_CLAIM };
+  if ((t && t.primaryType === 'PrivateBalance') || all.some((s) => readsAsBalanceText(s)) || markedBalance(all.join('')) || markedBalance(flat)) return balanceRequest(t, origin);
   const d = (t && t.domain) || {};
   if (!isVault(d.verifyingContract) && !isMainnetVault(d.verifyingContract) && squash(d.name) !== 'oysbioprivatetransactions') return null;
   const main = Number(d.chainId) === MAINNET;
@@ -222,6 +237,39 @@ export function privateTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
     }
   } catch { /* not readable */ }
   return { refuse: REFUSE_ORDER };
+}
+
+/** The key request of the privacy pools, exactly as the page builds it (privacy-core.js keyRequest), or null without a pinned entrypoint. */
+export function balanceTyped(chainId) {
+  const entrypoint = PINS[chainId]?.privacy?.entrypoint;
+  if (!entrypoint) return null;
+  return {
+    domain: { name: 'OysBio Private Transactions', version: '1', chainId: Number(chainId) },
+    types: {
+      EIP712Domain: fieldsOf([['name', 'string'], ['version', 'string'], ['chainId', 'uint256']]),
+      PrivateBalance: fieldsOf([['action', 'string'], ['entrypoint', 'address'], ['warning', 'string']]),
+    },
+    primaryType: 'PrivateBalance',
+    message: {
+      action: 'Unlock my private balance',
+      entrypoint: getAddress(entrypoint),
+      warning: 'Sign this only on the official OysBio explorer. Whoever holds this signature can spend your private balance.',
+    },
+  };
+}
+// It names no account: any account of the wallet may sign it, for the page of the app (anyone: true).
+function balanceRequest(t, origin) {
+  if (origin !== PRIVATE_ORIGIN) return { refuse: REFUSE_BALANCE };
+  try {
+    if (t.primaryType !== 'PrivateBalance' || Number(t.domain.chainId) !== PRIVATE_CHAIN) return { refuse: REFUSE_BALANCE_FORM };
+    const typed = balanceTyped(PRIVATE_CHAIN);
+    if (!typed) return { refuse: REFUSE_BALANCE_FORM };
+    const { EIP712Domain, ...types } = t.types;
+    const asked = hashTypedData({ domain: t.domain, types, primaryType: t.primaryType, message: t.message });
+    const { EIP712Domain: own, ...mine } = typed.types;
+    if (hashTypedData({ ...typed, types: mine }) !== asked) return { refuse: REFUSE_BALANCE_FORM };
+    return { kind: 'balance', from: null, anyone: true, recipients: null, count: 0, total: null, fee: null, action: typed.message.action, typed };
+  } catch { return { refuse: REFUSE_BALANCE_FORM }; }
 }
 
 // The registration of a private address of version 2, as the page builds it (shielded-core.js registrationData), or null.

@@ -24,6 +24,7 @@
 import { concat, decodeFunctionData, encodeAbiParameters, encodeDeployData, getAddress, getContractAddress, keccak256, pad, stringToHex, toFunctionSelector, toHex } from 'viem';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import CODE from './quantum-vault-code.json' with { type: 'json' };
+import CODE_V2 from './quantum-vault-v2-code.json' with { type: 'json' };
 
 export const CHAINS = 67;
 const STEPS = 15;
@@ -62,9 +63,39 @@ export const DERIVATIONS = [
     genesis: { mainnet: QUANTUM_NETWORKS.mainnet.genesis, testnet: QUANTUM_NETWORKS.testnet.genesis },
   },
 ];
-/** The derivations to scan on one network (key as in core/networks.js) whose genesis is `genesis`, newest first. */
-export const derivationsFor = (netKey, genesis) =>
-  DERIVATIONS.filter((d) => d.genesis[netKey] && String(d.genesis[netKey]).toLowerCase() === String(genesis || '').toLowerCase());
+// OysBioQuantumVault 0.2.0 (OYS-1105, prepared in wallet 0.10.10): execute checks the gas after the call data is copied.
+// Same constructor, same execute, same storage; only the creation code differs, so its vaults have other addresses.
+// It has its OWN master tag: with the tag of 0.1.1 the one-time keys of a phrase's 0.2.0 vault would be the keys of its
+// 0.1.1 vault, and one key would sign two messages (each message names its vault). It is used only on a network where
+// a reference vault of 0.2.0 is deployed and verified and pinned here (`deployed`: { address, runtimeCodeKeccak }, as in
+// chain/<network>/contracts.json OysBioQuantumVaultV2); the background reads that code before it creates a vault with it.
+// Deployed nowhere yet (24 Dec 2026): both are null, so every network keeps creating 0.1.1 vaults. When it is pinned it
+// becomes the first entry for that network and is ADDED to DERIVATIONS for good (old vaults stay found).
+export const VAULT_V2 = {
+  id: 'master-v3/vault-0.2.0',
+  masterTag: 'OysBio Quantum Vault master v3',
+  saltTag: 'OysBio Quantum Vault salt v1',
+  createx: CREATEX,
+  vaultIndex: 0,
+  code: { version: CODE_V2.version, bytecode: CODE_V2.bytecode, constructor: CODE_V2.constructor, bytecodeSha256: CODE_V2.bytecodeSha256 },
+  genesis: { mainnet: QUANTUM_NETWORKS.mainnet.genesis, testnet: QUANTUM_NETWORKS.testnet.genesis },
+  deployed: { mainnet: null, testnet: null },
+};
+const pinnedRef = (r) => !!r && /^0x[0-9a-fA-F]{40}$/.test(String(r.address)) && /^0x[0-9a-fA-F]{64}$/.test(String(r.runtimeCodeKeccak));
+/** The reference vault of 0.2.0 on a network ({ address, runtimeCodeKeccak }), or null where it is not deployed. */
+export const v2Reference = (netKey, v2 = VAULT_V2) => (pinnedRef(v2.deployed?.[netKey]) ? v2.deployed[netKey] : null);
+/** The derivations to scan on one network (key as in core/networks.js) whose genesis is `genesis`, newest first:
+ *  0.2.0 first only where its reference vault is pinned. */
+export const derivationsFor = (netKey, genesis, v2 = VAULT_V2) =>
+  [...(v2Reference(netKey, v2) && !DERIVATIONS.some((d) => d.id === v2.id) ? [v2] : []), ...DERIVATIONS]
+    .filter((d) => d.genesis[netKey] && String(d.genesis[netKey]).toLowerCase() === String(genesis || '').toLowerCase());
+/** Before a vault of 0.2.0 is created: the code at the pinned reference vault must be the pinned one. Returns a reason, or null. */
+export function v2CodeProblem(netKey, code, v2 = VAULT_V2) {
+  const ref = v2Reference(netKey, v2);
+  if (!ref) return 'The vault version 0.2.0 is not deployed on this network.';
+  if (!code || code === '0x' || keccak256(code).toLowerCase() !== String(ref.runtimeCodeKeccak).toLowerCase()) return 'The reference vault of version 0.2.0 on this network does not have the pinned code. Nothing was sent.';
+  return null;
+}
 
 export const VAULT_ABI = [
   { type: 'function', name: 'keyHash', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },

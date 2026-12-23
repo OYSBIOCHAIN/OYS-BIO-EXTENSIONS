@@ -76,8 +76,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   to one wallet or to a list, take coins out, and read the history. The zero-knowledge proofs are made on your computer, inside the extension, so no website is
   involved. Taking coins out costs 5% of the amount; a private transfer costs 0.01 OYS, whatever the amount.
 - Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
-  transfer when the law requires it. Adding and taking out are ordinary, public transactions. Not independently audited,
-  and not offered in every country.
+  transfer when the law requires it. Adding and taking out are ordinary, public transactions. Audited internally; an
+  external audit will be commissioned once funding is available. Not offered in every country.
 - The [OysBio App](https://app.oys.bio/shielded) does the same with the wallet as signer. The text that opens the private
   balance can spend it, so it is signed for app.oys.bio only, word for word. Every other site is refused.
 - The page is the one of the App, and the programs that make the proofs are the published ones, byte for byte
@@ -117,8 +117,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - A vault whose only key is a hash-based one-time signature (Winternitz over keccak256), made from your recovery
   phrase: the same words give the same vault on any computer. Each transfer is signed by a new key, and a key never
   signs two different transfers, also across browsers: before a key's first signature the wallet looks for one
-  already made public. On OysBio Mainnet it is an optional trial: the vault contract has not been audited, so use it
-  only with small amounts.
+  already made public. On OysBio Mainnet it is an optional trial: the vault contract has been audited internally, and an
+  external audit will be commissioned once funding is available, so use it only with small amounts.
 
 **Swap and bridge**
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory

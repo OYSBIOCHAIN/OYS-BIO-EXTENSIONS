@@ -45,7 +45,10 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
   try {
     await buildPrivate(out, { bundle: true, minify: true, target: 'chrome111', legalComments: 'none', define: {} });
     for (const f of ['private.html', 'private.js', 'private.css', 'private-worker.js']) assert.ok(fs.statSync(path.join(out, f)).size > 200, f);
-    const html = read(out, 'private.html');
+    const page = read(out, 'private.html');
+    // the policy names the two explorers it may read (OYS-825); nothing else in the page names another site
+    assert.match(page, /<meta http-equiv="Content-Security-Policy" content="[^"]*connect-src 'self' https:\/\/explorer\.oys\.bio https:\/\/explorer-testnet\.oys\.bio">/);
+    const html = page.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
     assert.doesNotMatch(html, /https?:\/\/|\son[a-z]+=|<script(?![^>]*src=)/i);
     for (const u of read(out, 'private.css').matchAll(/url\(([^)]*)\)/g)) assert.doesNotMatch(u[1], /^["']?(https?:)?\/\//, u[1].slice(0, 60));
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
