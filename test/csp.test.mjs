@@ -49,12 +49,12 @@ test('OYS-825: no page policy allows more than the manifest, and none allows eva
   assert.ok(m['connect-src'].includes('https:'));
 });
 
-test('OYS-825: the store workflows publish only a tag that is on main and matches the version (public clone)', (t) => {
+test('OYS-825: the store workflow publishes only a tag that is on main and matches the version (public clone)', (t) => {
   const dir = path.join(HERE, '..', '.github', 'workflows');
   if (!fs.existsSync(dir)) return t.skip('no workflows here (the wallet inside the chain repository)');
-  const files = ['publish-chrome-web-store.yml', 'publish-firefox-amo.yml'].filter((f) => fs.existsSync(path.join(dir, f)));
+  const files = ['publish-chrome-web-store.yml'].filter((f) => fs.existsSync(path.join(dir, f)));
   if (!fs.existsSync(path.join(dir, 'ci.yml'))) return t.skip('not the public clone (only a copy of a workflow here)');
-  assert.equal(files.length, 2, 'both store workflows');
+  assert.equal(files.length, 1, 'the Chrome store workflow (Chrome only)');
   for (const f of files) {
     const y = fs.readFileSync(path.join(dir, f), 'utf8');
     assert.match(y, /merge-base --is-ancestor/, `${f}: the tagged commit must be on main`);
