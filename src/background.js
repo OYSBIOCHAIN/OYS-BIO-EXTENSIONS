@@ -24,8 +24,8 @@ import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
 import { keysFrom } from './private/app/lib/chat-crypto.js';
-import { normalizeName, isValidName, parseNameInput, namesTypedData, nameCommitment, newSecret, nameTokenId, COMMIT_BLOCKS } from './core/names.js';
-import { namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, NAME_STATUS, nameCallNote, shownExpiry, isPermanentExpiry } from './core/names-net.js';
+import { normalizeName, isValidName, parseNameInput, namesTypedData, nameCommitment, newSecret, nameTokenId, mineCommitPow, COMMIT_BLOCKS } from './core/names.js';
+import { namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, NAME_STATUS, nameCallNote, shownExpiry, isPermanentExpiry, commitWorkOf, namesV15, RELAY_TRIES } from './core/names-net.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -917,6 +917,32 @@ async function renewable(n, c, nm, address) {
 }
 // the secrets of name reservations waiting for their registration (in memory only: a commitment is useless without its secret)
 const nameCommits = new Map();
+// the relay's rules (GET /api/names), or null when they cannot be read now (then the built-in commitBits apply)
+async function namesInfo(c) {
+  try {
+    const r = await fetch(c.info, { credentials: 'omit', signal: AbortSignal.timeout(15000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+// the relay's proof of work on a reservation where it asks for one (Mainnet; security review 23 Dec 2026, SR-01): made here
+// in the background, a few seconds; no work where none is needed (Testnet)
+async function nameCommitWork(n, c, commitment, owner, info) {
+  const { bits, day } = commitWorkOf(info, c, n.id);
+  if (!bits) return { bits, day, body: {} };
+  const { workDay, workNonce } = await mineCommitPow({ commitment, owner, chainId: n.id, contract: c.contract, bits, day });
+  return { bits, day, body: { workDay, workNonce } };
+}
+// the names contract's VERSION, read from the chain. When it cannot be read nothing is signed or sent (review NR3-05): the
+// wallet never guesses which signature type or call the contract takes
+async function namesVersion(n, c, what = 'signed') {
+  const v = String(await nameRead(n, c, 'VERSION', []).catch(() => ''));
+  if (!/^\d+\.\d+\./.test(v)) throw new Error(`Could not read the names contract; try again. Nothing was ${what}.`);
+  return v;
+}
+// wait (at most secs seconds) until the network's chain has reached a block
+async function untilBlock(n, ready, secs = 90) {
+  for (let i = 0; i < secs && (await reader(n).getBlockNumber()) < ready; i++) await new Promise((s) => setTimeout(s, 1000));
+}
 const namesNow = async () => { const l = await local(); const n = netOf(l); return { l, n, c: namesOf(n) }; };
 const sameAccount = (from, address) => { if (from != null && String(from).toLowerCase() !== String(address || '').toLowerCase()) throw new Error('The account changed in another window. Nothing was sent. Look at it again.'); };
 const mediaCache = new Map();
@@ -1236,16 +1262,33 @@ const uiActions = {
     if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
     const secret = newSecret();
     const commitment = nameCommitment(nm, address, secret, n.id, c.contract);
-    const r = await fetch(c.commit, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: address, commitment }), signal: AbortSignal.timeout(60000) });
-    const j = await r.json().catch(() => ({}));
+    // contract 1.5.0 relay (review IR-3): the account signs the request off-chain, so the reservation counts against this
+    // account only when it really asked for it (the signature never goes on the chain and moves nothing). The Mainnet relay
+    // takes signed reservations only (SR-13) and with its proof of work (SR-01: workDay, workNonce)
+    const deadline = Math.floor(Date.now() / 1000) + 3600;
+    const sig = await account.signTypedData(namesTypedData('commit', { chainId: n.id, contract: c.contract, commitment, owner: address, deadline }));
+    const send = async (info) => {
+      const work = await nameCommitWork(n, c, commitment, address, info);
+      const res = await fetch(c.commit, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: address, commitment, deadline, sig, ...work.body }), signal: AbortSignal.timeout(60000) });
+      return { r: res, j: await res.json().catch(() => ({})), work };
+    };
+    let { r, j, work } = await send(await namesInfo(c));
+    // refused for its work (the relay's rules changed, or could not be read before): read them again and, when they now ask
+    // for other work, send the same signed reservation once more with it
+    if (r.status === 400 && /proof of work/i.test(String(j.error || ''))) {
+      const info = await namesInfo(c);
+      const w = info && commitWorkOf(info, c, n.id);
+      if (w && (w.bits !== work.bits || w.day !== work.day)) ({ r, j } = await send(info));
+    }
     if (!r.ok || !j.txHash) throw new Error(j.error || `The name service answered ${r.status}. Nothing changed.`);
     const rc = await reader(n).waitForTransactionReceipt({ hash: j.txHash, timeout: 90_000 });
     if (rc.status !== 'success') throw new Error('The reservation failed on the chain. Nothing changed.');
-    nameCommits.set(`${n.key}:${address.toLowerCase()}:${nm}`, { secret, at: Date.now() });
-    // the registration must land at least two blocks after the commitment: wait until the chain is there (a node of the
-    // relay one block behind still sees it ready)
-    const ready = rc.blockNumber + BigInt(COMMIT_BLOCKS);
-    for (let i = 0; i < 90 && (await reader(n).getBlockNumber()) < ready; i++) await new Promise((s) => setTimeout(s, 1000));
+    // the registration must land at least two blocks after the commitment: wait until the chain is one block past that, so
+    // a node of the relay one block behind still sees it ready and the first registration request is not refused as too new
+    // (review NR3-06: the relay counts every request, 20 an hour per address)
+    const ready = rc.blockNumber + BigInt(COMMIT_BLOCKS) + 1n;
+    nameCommits.set(`${n.key}:${address.toLowerCase()}:${nm}`, { secret, at: Date.now(), ready });
+    await untilBlock(n, ready);
     return { ok: true, name: nm };
   },
   // register, renew or release the selected account's name, free: the account signs (EIP-712), the relay sends it
@@ -1262,7 +1305,7 @@ const uiActions = {
     const nm = normalizeName(name);
     if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
     // the free relay takes only a first name: an account that holds one buys a further name itself (nameTx)
-    if (action === 'register' && (await nameRead(n, c, 'registrationFee', [address])) > 0n) throw new Error('This account already holds a name. A further name is bought from the account itself.');
+    if (action === 'register' && (await nameRead(n, c, 'registrationFee', [address])) > 0n) throw new Error('This account already has a primary name. A further name is bought from the account itself.');
     const worked = action !== 'release';
     if (worked && !/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
     // contract 1.4.0: only a free name renews, free, once per account per period; a bought name never expires
@@ -1272,14 +1315,36 @@ const uiActions = {
     if (action === 'register' && (!committed || Date.now() - committed.at > 86_000_000)) throw new Error('This name was not reserved first (or the wallet was closed meanwhile). Start again.');
     const nonce = await nameRead(n, c, 'nonces', [address]);
     const deadline = Math.floor(Date.now() / 1000) + 3600;
-    const typed = namesTypedData(action, { chainId: n.id, contract: c.contract, name: nm, owner: address, powNonce: worked ? BigInt(powNonce) : 0n, nonce, deadline });
+    // contract 1.5.0 (review IR-4) binds the reservation secret into the Register signature; 1.2.0-1.4.0 sign the older type
+    // without it. When the version cannot be read nothing is signed (review NR3-05)
+    const binds = action === 'register' && committed && namesV15(await namesVersion(n, c));
+    // the chain is where the reservation may be revealed (nameCommit waited for it already; this covers a slow chain)
+    if (action === 'register' && committed.ready) await untilBlock(n, committed.ready, 30);
+    const typed = namesTypedData(action, { chainId: n.id, contract: c.contract, name: nm, owner: address, secret: binds ? committed.secret : undefined, powNonce: worked ? BigInt(powNonce) : 0n, nonce, deadline });
     const sig = await account.signTypedData(typed);
-    const r = await fetch(c.relay, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, owner: address, name: nm, deadline, powNonce: worked ? String(powNonce) : undefined, secret: committed ? committed.secret : undefined, sig }), signal: AbortSignal.timeout(60000) });
-    const j = await r.json().catch(() => ({}));
+    const body = JSON.stringify({ action, owner: address, name: nm, deadline, powNonce: worked ? String(powNonce) : undefined, secret: committed ? committed.secret : undefined, sig });
+    // a registration right after its reservation may still be a block too early for the relay's node: the same signed request
+    // goes again a few seconds later (a refusal uses up nothing), RELAY_TRIES requests at most (review NR3-06: the relay takes
+    // 20 requests an hour per address, and the wallet already waited for the blocks before the first one)
+    let r, j;
+    for (let i = 1; ; i++) {
+      r = await fetch(c.relay, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(60000) });
+      j = await r.json().catch(() => ({}));
+      if (r.ok || i >= RELAY_TRIES || !/still too new/.test(String(j.error || ''))) break;
+      await new Promise((ok) => setTimeout(ok, 4000));
+    }
+    // SR-04: the relay does not renew a name this account received by a transfer in its current period. The account renews it
+    // itself (nameTx renew: still no fee, only the network fee); the popup asks first. The refused Renew signature could
+    // only renew this account's own name, and runs out within the hour.
+    if (action === 'renew' && r.status === 409) return { ownRenew: true, name: nm, text: j.error || 'The free relay does not renew this name. Renew it from this account (it pays the network fee).' };
     if (!r.ok || !j.txHash) throw new Error(j.error || `The name service answered ${r.status}. Nothing changed.`);
     if (committed) nameCommits.delete(key);
     const rc = await reader(n).waitForTransactionReceipt({ hash: j.txHash, timeout: 90_000 });
-    if (rc.status !== 'success') throw new Error('The name transaction failed on the chain. Nothing changed.');
+    if (rc.status !== 'success') {
+      // only contract 1.5.0 can cancel unused signatures (useNonce); on 1.4.0 a signature runs out within the hour by itself
+      const v15 = namesV15(await nameRead(n, c, 'VERSION', []).catch(() => ''));
+      throw new Error(`The name transaction failed on the chain. Nothing changed. ${v15 ? 'If you think the signature could still be used later, cancel unused signatures on the Names screen.' : 'The signature runs out within the hour.'}`);
+    }
     namesCache.key = '';
     const [held, expiry] = await nameRead(n, c, 'heldBy', [address]);
     return { hash: j.txHash, name: held, expiry: shownExpiry(expiry), done: action === 'release' ? 0 : shownExpiry(await nameRead(n, c, 'expiryOf', [nm]).catch(() => 0n)) };
@@ -1291,14 +1356,20 @@ const uiActions = {
     if (!address) throw new Error('Unlock the wallet first.');
     const n = netOf(l), c = namesOf(n);
     if (!c) return { on: false };
-    const [[names, expiries, total], [primary], regFee, fee, freeFrom] = await Promise.all([
+    const [[names, expiries, total], [primary], regFee, fee, freeFrom, version] = await Promise.all([
       nameRead(n, c, 'namesOf', [address, 0n, 50n]), nameRead(n, c, 'heldBy', [address]), nameRead(n, c, 'registrationFee', [address]), nameRead(n, c, 'fee'), nameRead(n, c, 'freeRenewalFrom', [address]),
+      nameRead(n, c, 'VERSION').then(String).catch(() => ''),
     ]);
     const list = names.map((name, i) => ({ ...heldName(name, expiries[i]), primary: name === primary }));
-    return { on: true, network: n.key, address, names: list, total: Number(total), primary: primary || '', registrationFee: formatEther(regFee), fee: formatEther(fee), freeRenewalFrom: Number(freeFrom), symbol: n.symbol };
+    return { on: true, network: n.key, address, names: list, total: Number(total), primary: primary || '', registrationFee: formatEther(regFee), fee: formatEther(fee), freeRenewalFrom: Number(freeFrom), symbol: n.symbol,
+      // contract 1.5.0 or later (review NR3-02/NR3-03): cancel unused signatures (useNonce), the price follows the primary name,
+      // a received name never becomes primary. false also when the version could not be read (the popup then offers less)
+      version, v15: namesV15(version) };
   },
   // what the account sends itself (contract 1.4.0): commit + register of a further name (with the fee, paid once: the name
-  // never expires), the primary name, a transfer. There is no paid renewal: a free name renews free by the relay (nameAct). Without sign: the quote (network fee and the coins that go with it). With sign: sent, but only
+  // never expires), the primary name, a transfer, and (contract 1.5.0, review IR-4) cancel: useNonce voids every name
+  // signature of the account that is not used yet. There is no paid renewal: a free name renews free by the relay (nameAct), and
+  // only a name the relay refuses (received by a transfer in its current period, SR-04) is renewed here, with no coins. Without sign: the quote (network fee and the coins that go with it). With sign: sent, but only
   // with the network fee and the price the screen showed (price: the coins, maxFee: the network fee), and for a transfer only
   // to the address typed twice. Waits for the receipt.
   async nameTx({ action, name, to, again, powNonce, price, maxFee, from, network, sign: yes } = {}) {
@@ -1308,11 +1379,16 @@ const uiActions = {
     const n = reviewedNet(l, { network }, true);
     const c = namesOf(n);
     if (!c) throw new Error('Wallet names are not on this network.');
-    const nm = normalizeName(name);
-    if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    // cancel names no name: it uses up the account's signature counter
+    const nm = action === 'cancel' ? '' : normalizeName(name);
+    if (action !== 'cancel' && !isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
     const key = `${n.key}:${address.toLowerCase()}:${nm}`;
     let fn, args, value = 0n, secret;
-    if (action === 'commit') {
+    if (action === 'cancel') {
+      // only contract 1.5.0 has useNonce (review NR3-02): on 1.4.0 (Testnet) the call would only revert
+      if (!namesV15(await namesVersion(n, c, 'sent'))) throw new Error('Cancelling unused name signatures needs the names contract 1.5, which this network does not have. A name signature runs out within the hour by itself. Nothing was sent.');
+      fn = 'useNonce'; args = [];
+    } else if (action === 'commit') {
       secret = newSecret();
       fn = 'commit'; args = [nameCommitment(nm, address, secret, n.id, c.contract)];
     } else if (action === 'register') {
@@ -1322,6 +1398,11 @@ const uiActions = {
       value = await nameRead(n, c, 'registrationFee', [address]);
       if (value === 0n) throw new Error('The first name of an account is free: take it with the free way. Nothing was sent.');
       fn = 'register'; args = [nm, BigInt(powNonce), committed.secret];
+    } else if (action === 'renew') {
+      // only after the relay refused it (SR-04, nameAct ownRenew): a free name, free of any fee, the network fee only
+      if (!/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+      await renewable(n, c, nm, address);
+      fn = 'renew'; args = [nm, BigInt(powNonce)];
     } else if (action === 'primary') {
       fn = 'setPrimary'; args = [nm];
     } else if (action === 'transfer') {
@@ -1335,7 +1416,7 @@ const uiActions = {
     const tx = { to: getAddress(c.contract), data: encodeFunctionData({ abi: NAMES_WRITE_ABI, functionName: fn, args }), value };
     if (!yes) {
       // a commitment with a throwaway secret costs the same gas as the real one
-      return { ...(await feeQuote(n, tx, address)), action, name: nm, price: formatEther(value), symbol: n.symbol };
+      return { ...(await feeQuote(n, tx, address)), action, name: nm, price: formatEther(value), symbol: n.symbol, ...(action === 'renew' ? { powNonce: String(powNonce) } : {}) };
     }
     // never more coins than the screen showed (the fee is fixed in the contract; only a further name costs coins, once)
     if (String(price ?? '') !== formatEther(value)) throw new Error(`The price is now ${formatEther(value)} ${n.symbol}. Nothing was sent. Look at it again.`);
@@ -1349,6 +1430,8 @@ const uiActions = {
       for (let i = 0; i < 90 && (await reader(n).getBlockNumber()) < ready; i++) await new Promise((s2) => setTimeout(s2, 1000));
     }
     if (action === 'register') nameCommits.delete(key);
+    // the reservations stay: a new signature can still finish them
+    if (action === 'cancel') return { hash, name: '', expiry: 0, cancelled: true };
     return { hash, name: nm, expiry: shownExpiry(await nameRead(n, c, 'expiryOf', [nm]).catch(() => 0n)) };
   },
   // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap

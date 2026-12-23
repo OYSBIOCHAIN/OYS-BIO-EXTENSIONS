@@ -1,15 +1,46 @@
-// OysBio Names in the wallet (0.10.12, contract 1.4.0): where the registry is on each network, and the small pure pieces the
-// popup and the background share. A name is an NFT (ERC-721): the first name of an account is free and gasless, lasts a
-// period and renews free (one free renewal per account per period, any free name it holds); each further name is bought
-// once for the contract's fee (1,000 OYS) from the account itself and never expires (no yearly fee, never renewed); every
-// name can be transferred. A name is optional: with no contract on a network (Mainnet until its address is filled in here)
-// the wallet shows nothing of it, and a wallet without a name works exactly as before.
+// OysBio Names in the wallet (0.10.13; contract 1.5.0 on Mainnet, 1.4.0 on Testnet): where the registry is on each network,
+// and the small pure pieces the popup and the background share. A name is an NFT (ERC-721): the first name of an account is
+// free and gasless, lasts a period and renews free (one free renewal per account per period, any free name it holds); each
+// further name is bought once for the contract's fee (1,000 OYS) from the account itself and never expires (no yearly fee,
+// never renewed); every name can be transferred. A name is optional: with no contract on a network the wallet shows nothing
+// of it, and a wallet without a name works exactly as before.
 import { parseNameInput, shortAddress, isValidName, nameTokenId, NAME_PERMANENT, isPermanentExpiry } from './names.js';
 
+// info: GET /api/names of the explorer (the wallet reads only the relay's rule for a reservation from it, commitWork);
+// commitBits: the reservation work the wallet does when that answer cannot be read. Security review 23 Dec 2026 (SR-01,
+// SR-13): the Mainnet relay takes a reservation only when the account signed it and with its proof of work; the Testnet
+// relay asks for no work.
 export const NAMES = {
-  testnet: { contract: '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
-  mainnet: { contract: '', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', difficulty: 0 },
+  testnet: { contract: '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', info: 'https://explorer-testnet.oys.bio/api/names', difficulty: 18, commitBits: 0 },
+  mainnet: { contract: '0xc9f19f884d2c8f37139d2165dff888e6a164c026', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', info: 'https://explorer.oys.bio/api/names', difficulty: 18, commitBits: 18 },
 };
+
+// whether a names contract VERSION ("1.5.0") is 1.5 or later: cancel unused signatures (useNonce), the Register signature binds
+// the reservation secret, the price follows the primary name, a received name never becomes primary. '' (not read) is not.
+export const namesV15 = (v) => /^(1\.([5-9]|\d\d)|[2-9]|\d\d)\./.test(String(v || ''));
+// The most requests the wallet sends the relay for one registration (review NR3-06): the relay takes 20 an hour per address,
+// and the wallet waits for the reservation's blocks before the first one, so a refusal as "still too new" is rare.
+export const RELAY_TRIES = 3;
+
+// The most reservation work the wallet does for the relay (2^24 hashes): a server that asks for more gets nothing, so a
+// wrong or hostile answer cannot keep the wallet busy for ever.
+export const MAX_COMMIT_BITS = 24;
+// The relay's proof of work for a reservation (SR-01): { bits, day }. `info` is the answer of GET /api/names, or null when it
+// could not be read: its relay.commitWork counts only when it is for this contract and chain, else the built-in commitBits
+// apply. day is the UTC day number; the server's is taken when it is within a day of this device's clock.
+export function commitWorkOf(info, c, chainId, nowMs = Date.now()) {
+  const local = Math.floor(nowMs / 86400000);
+  const w = info && info.relay && info.relay.commitWork;
+  const same = !!(info && c && String(info.contract || '').toLowerCase() === String(c.contract || '').toLowerCase() && Number(info.chainId) === Number(chainId));
+  let bits = c ? Number(c.commitBits) || 0 : 0;
+  let day = local;
+  if (same && w && Number.isInteger(w.bits) && w.bits >= 0) {
+    if (w.bits > MAX_COMMIT_BITS) throw new Error('The name service asks for more work than this wallet does. Nothing was sent.');
+    bits = w.bits;
+    if (Number.isInteger(w.utcDay) && Math.abs(w.utcDay - local) <= 1) day = w.utcDay;
+  }
+  return { bits, day };
+}
 
 // the registry of a network, or null: only the built-in OysBio networks, and only once their contract is set
 export function namesOf(n) {
@@ -29,14 +60,20 @@ export const NAMES_READ_ABI = [
   { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'isPermanent', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'bool' }] },
   { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'VERSION', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'string' }] },
 ];
 
-// the calls an account sends itself (a further name, the primary name, a transfer); a renewal is always free and goes by the relay
+// the calls an account sends itself (a further name, the primary name, a transfer). A renewal is always free of the fee and
+// goes by the relay; only a name the account received by a transfer in its current period is renewed by the account itself
+// (the relay answers 409 for it, SR-04): still no fee, the account pays only the network fee (renew is not payable)
 export const NAMES_WRITE_ABI = [
   { type: 'function', name: 'commit', stateMutability: 'nonpayable', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'register', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renew', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'setPrimary', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
   { type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable', inputs: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [] },
+  // contract 1.5.0 (review IR-4): voids every name signature of the account that is not used yet
+  { type: 'function', name: 'useNonce', stateMutability: 'nonpayable', inputs: [], outputs: [] },
 ];
 
 // the name inside an ERC-721 token id of the names contract (its characters, left-aligned in 32 bytes), or '' if none

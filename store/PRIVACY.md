@@ -1,7 +1,7 @@
 # OysBio Wallet Privacy Policy
 
-Version of 23 December 2026 (wallet 0.10.9). This is the same policy as https://oys.bio/wallet-privacy, written for every
-browser (Chrome and Firefox). Paste it into the privacy policy field on addons.mozilla.org.
+Version of 24 December 2026 (wallet 0.10.13). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
+published in the Chrome Web Store.
 
 ## In short
 
@@ -43,6 +43,7 @@ Your password is never stored. None of the data above is sent to us.
 | Chat messages you write: public ones as plain text, private ones encrypted on your computer | OysBio Chain, in a transaction you confirm, or through the relay of the OysBio explorer | Delivering the message. Everything on a blockchain is public and permanent; a private message stays encrypted, but that it exists does not |
 | Private transfers (optional): your public address, your private address and a signature when you open a private balance; then proofs that name no sender, receiver or amount | OysBio explorer | Running the private balance. A transfer carries a sealed record that an offline disclosure key can open, for a single transfer, when the law requires it. The service checks the country of your connection, because it is not offered in every country |
 | Quantum vault (optional): your vault address | OysBio explorer and RPC | Reading the vault's state and sending what you sign |
+| Wallet names (optional): the account address, the reservation and the signatures, only when you register, renew or release a name; nothing when you do not use names | OysBio explorer (explorer.oys.bio/api/names, explorer-testnet.oys.bio/api/names) | Sending your free name request to OysBio Chain for you. The name and its owner are public on the chain |
 
 The private transfer page downloads its proving keys from the OysBio explorer. They are data, not code, and each is
 checked against a SHA-256 stored in the add-on. The wallet loads no code from the internet.

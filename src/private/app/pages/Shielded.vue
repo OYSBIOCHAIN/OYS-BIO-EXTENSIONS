@@ -1,10 +1,10 @@
 <script setup>
 // Private transactions version 2: notes and zero-knowledge proofs. On the Testnet, and on the Mainnet as an optional trial with limits. The coins lie in the private vault of the chain; adding and
-// withdrawing are visible there, what happens in between is a proof that the three validators check without seeing who pays whom or how
+// withdrawing are visible there, what happens in between is a proof that the validators check without seeing who pays whom or how
 // much (audit/shielded-20261215/SPEC.md, shielded/service/DESIGN.md).
 //
 // What this page does not leave to the server (lib/shielded-client.js):
-//   - it shows only a state that two of the three validators signed; every page of the feed and of the list is checked against it;
+//   - it shows only a state that a quorum of the validators signed; every page of the feed and of the list is checked against it;
 //   - the keys come from one signature of a fixed text, asked for twice before anything is registered or added (F1), and stay in this tab;
 //   - the proof is made here, in a worker; the service gets the order with its proof, nothing else;
 //   - the private address of a 0x address comes from the list with its owner's signature.

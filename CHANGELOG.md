@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.13 — 2026-12-24
+
+- Wallet names on Mainnet (OysBio Names 1.5.0): the first name is free and gasless, renewals are free, a further name costs 1,000 OYS once and never expires; Send accepts a name on Mainnet and shows the address read from the contract with "name verified on chain".
+- Mainnet reservations are signed by the account and carry the relay's proof of work (the bits the relay states, at most 24; nothing is sent when it asks for more).
+- Cancel unused name signatures (Mainnet, contract 1.5 or later).
+- Testnet (Names 1.4.0) unchanged; messages follow what the 1.4.0 registry offers, and a request is refused with nothing signed when the registry cannot be read.
+- Fewer relay requests: the wallet waits for the reservation's blocks and asks at most three times.
+- Privacy policy: a row for the names relay.
+
 ## 0.10.12 — 2026-12-23
 
 - Wallet names (Testnet): an optional name for an account, 5 to 10 letters (a-z) or digits (0-9) and nothing else (for example arnod07), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.

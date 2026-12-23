@@ -276,8 +276,8 @@ test('every built-in network other than OysBio Chain has its coin priced, with t
     assert.equal(c.chainId, n.id, `${n.key} chain id`);
     assert.ok(market.coins[priceKeyOf(market, n.key, null)], `${n.key} coin price`);
   }
-  const px = { fiat: { usd: 1, idr: 16000 }, assets: { eth: { usd: 2000, change24h: 1 } } };
-  assert.equal(money(valueOf(0.5, 'eth', px, 'idr').value, fiatOf(market, 'idr')), 'Rp 16,000,000');
+  const px = { fiat: { usd: 1, myr: 4 }, assets: { eth: { usd: 2000, change24h: 1 } } };
+  assert.equal(money(valueOf(0.5, 'eth', px, 'myr').value, fiatOf(market, 'myr')), 'RM 4,000.00');
 });
 
 // ---- OYS-264: work factor, old vaults, strength meter; OYS-775: fee room ----

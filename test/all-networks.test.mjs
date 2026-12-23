@@ -16,7 +16,7 @@ const market = { chains: [
   { key: 'ethereum', native: { price: 'eth' }, tokens: [{ address: USDC, price: 'usdc' }] },
   { key: 'bsc', native: { price: 'bnb' }, tokens: [] },
 ] };
-const prices = { assets: { eth: { usd: 2000, change24h: 10 }, usdc: { usd: 1 }, bnb: { usd: 500 }, oys: { usd: 0.3 } }, fiat: { usd: 1, idr: 16000 } };
+const prices = { assets: { eth: { usd: 2000, change24h: 10 }, usdc: { usd: 1 }, bnb: { usd: 500 }, oys: { usd: 0.3 } }, fiat: { usd: 1, myr: 4 } };
 const WOYS = '0x00000000000000000000000000000000000000aa';
 const N = {
   oys: { key: 'oysbio', name: 'OysBio Chain', symbol: 'OYS', oysbio: true, dex: { woys: WOYS } },
@@ -73,8 +73,8 @@ test('all networks: no prices means no total, and values in another currency', (
   assert.equal(none.total, null);
   assert.equal(none.priced, false);
   assert.equal(none.rows[0].amount, 10);
-  const idr = combineAll(parts, { market, prices, fiat: 'idr' });
-  assert.equal(idr.total, 10 * 0.3 * 16000);
+  const myr = combineAll(parts, { market, prices, fiat: 'myr' });
+  assert.equal(myr.total, 10 * 0.3 * 4);
 });
 
 test('all networks: bad balances are skipped, test networks only when shown', () => {

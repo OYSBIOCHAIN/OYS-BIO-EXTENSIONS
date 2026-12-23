@@ -14,6 +14,10 @@
 //   - contract 1.4.0: a bought (further) name is paid once and never expires (expiry NAME_PERMANENT, isPermanentExpiry);
 //     there is no paid renewal. A free name lasts a period and renews free, one free renewal per address per period
 //     (freeRenewalFrom), whichever free name the address holds.
+//   - contract 1.5.0: a transfer never sets the receiver's primary name (it picks one with setPrimary); registering is free
+//     while the address has no primary name that is registered or in grace. The Register signature binds the commitment
+//     secret; useNonce voids every signature not used yet. The relay counts a commitment against an owner only with the
+//     owner's off-chain Commit signature (namesTypedData('commit', ...)).
 //   Apps always show the address a name resolves to (short form) next to the name before anything is sent.
 // only @noble/hashes (keccak), so the same file runs in the contracts tests, the explorer pages and the wallet
 import { keccak_256 } from '@noble/hashes/sha3.js';
@@ -77,6 +81,7 @@ export const NAMES_ABI = [
   { type: 'function', name: 'isPermanent', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'bool' }] },
   { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'useNonce', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'difficulty', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint8' }] },
   { type: 'function', name: 'addressOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'address' }] },
   { type: 'function', name: 'nameOf', stateMutability: 'view', inputs: [{ name: 'addr', type: 'address' }], outputs: [{ name: '', type: 'string' }] },
@@ -225,10 +230,55 @@ export async function minePow({ name, owner, chainId, contract, difficulty, roun
   }
 }
 
+const commitPre = (commitment, owner, chainId, contract, day, nonce) => {
+  const hex = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const word = (h) => String(h).toLowerCase().replace(/^0x/, '');
+  return '0x' + word(commitment).padStart(64, '0') + word(owner) + hex(chainId) + word(contract) + hex(day) + hex(nonce);
+};
+/**
+ * The free relay's own proof of work on a reservation (explorer server only; the contract does not check it; security
+ * review 23 Dec 2026, SR-01): keccak256(abi.encodePacked(commitment, owner, chainId, contract, day, nonce)), where day is
+ * the UTC day number (unix seconds / 86400). GET /api/names says the bits in relay.commitWork (0: none needed); the
+ * reservation request then carries workDay and workNonce.
+ */
+export function commitPowHash(commitment, owner, chainId, contract, day, nonce) {
+  return hexOf(keccak_256(bytesOf(commitPre(commitment, owner, chainId, contract, day, nonce))));
+}
+
+/** Finds the relay's proof of work on a reservation (see commitPowHash). Returns { workDay, workNonce (string), tries, ms }. */
+export async function mineCommitPow({ commitment, owner, chainId, contract, bits, day = Math.floor(Date.now() / 86400000), start = 0n, slice = 20000, onProgress }) {
+  const buf = bytesOf(commitPre(commitment, owner, chainId, contract, day, 0n));
+  const at = buf.length - 32;
+  const d = Number(bits);
+  const t0 = Date.now();
+  let n = BigInt(start);
+  let tries = 0;
+  for (;;) {
+    for (let k = 0; k < slice; k++, n++, tries++) {
+      let x = n;
+      for (let i = 31; i >= 0; i--) { buf[at + i] = Number(x & 255n); x >>= 8n; }
+      const h = keccak_256(buf);
+      let ok = true;
+      for (let b = 0; b < d; b += 8) {
+        const need = Math.min(8, d - b);
+        if (h[b >> 3] >> (8 - need) !== 0) { ok = false; break; }
+      }
+      if (ok) return { workDay: Number(day), workNonce: n.toString(), tries: tries + 1, ms: Date.now() - t0 };
+    }
+    if (onProgress && (await onProgress(tries)) === false) throw new Error('stopped');
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
 /** EIP-712 typed data for the owner's signature (viem signTypedData / eth_signTypedData_v4). */
-export function namesTypedData(kind, { chainId, contract, name, owner, powNonce, nonce, deadline }) {
+export function namesTypedData(kind, { chainId, contract, name, owner, secret, powNonce, nonce, deadline, commitment }) {
   const domain = { name: 'OysBio Names', version: '1', chainId: Number(chainId), verifyingContract: contract };
-  if (kind === 'register') return { domain, primaryType: 'Register', types: { Register: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  // contract 1.5.0: the secret of the commitment is part of the Register signature. Without a secret (null or undefined)
+  // this is the Register type of contracts 1.2.0-1.4.0, which a 1.5.0 contract refuses (BadSignature)
+  if (kind === 'register' && secret == null) return { domain, primaryType: 'Register', types: { Register: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  if (kind === 'register') return { domain, primaryType: 'Register', types: { Register: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'secret', type: 'bytes32' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, secret, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  // off-chain only (never sent to the contract): the owner asks the relay to store this commitment for it
+  if (kind === 'commit') return { domain, primaryType: 'Commit', types: { Commit: [{ name: 'commitment', type: 'bytes32' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }] }, message: { commitment, owner, deadline: BigInt(deadline) } };
   if (kind === 'renew') return { domain, primaryType: 'Renew', types: { Renew: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
   if (kind === 'release') return { domain, primaryType: 'Release', types: { Release: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, nonce: BigInt(nonce), deadline: BigInt(deadline) } };
   throw new Error('namesTypedData: unknown kind ' + kind);

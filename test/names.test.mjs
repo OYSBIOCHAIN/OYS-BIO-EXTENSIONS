@@ -1,5 +1,6 @@
-// OysBio Names in the wallet (0.10.12): an optional, free name for an account. Mainnet shows nothing of it while its
-// registry address is empty; a wallet without a name works as before; a name on Send always resolves on the chain.
+// OysBio Names in the wallet (0.10.13): an optional, free name for an account, on Mainnet (contract 1.5.0) and Testnet
+// (contract 1.4.0); a wallet without a name works as before; a name on Send always resolves on the chain. On Mainnet the
+// reservation is signed by the account and carries the relay's proof of work (security review 23 Dec 2026, SR-01/SR-13).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,8 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress, parseTransaction, parseEther } from 'viem';
 import { load, ui, L, chain, RPC, server } from './fake-chrome.mjs';
-import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning } from '../src/core/names-net.js';
-import { namesTypedData, nameCommitment, nameTokenId, NAME_PERMANENT } from '../src/core/names.js';
+import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning, commitWorkOf, MAX_COMMIT_BITS, namesV15, RELAY_TRIES } from '../src/core/names-net.js';
+import { namesTypedData, nameCommitment, nameTokenId, NAME_PERMANENT, commitPowHash, powOk } from '../src/core/names.js';
 import { describeLocal } from '../src/core/requests.js';
 import { encodeFunctionData, parseAbi } from 'viem';
 const ERC721_EXTRA = parseAbi(['function transferFrom(address from, address to, uint256 tokenId)', 'function approve(address to, uint256 tokenId)', 'function setApprovalForAll(address operator, bool approved)']);
@@ -20,17 +21,26 @@ const src = (...p) => fs.readFileSync(path.join(HERE, '..', 'src', ...p), 'utf8'
 const TESTNET = { key: 'testnet', oysbio: true, id: 69798 }, MAINNET = { key: 'mainnet', oysbio: true, id: 69797 };
 
 // ---- the background, against the fake chain ----
-const CONTRACT = NAMES.testnet.contract.toLowerCase();
+const CONTRACT = NAMES.testnet.contract.toLowerCase(), MCONTRACT = NAMES.mainnet.contract.toLowerCase();
 const held = new Map(); // address(lower) -> [name, expiry] of its primary name
 const extra = new Map(); // address(lower) -> [[name, expiry], ...]: its other names (contract 1.4.0: bought ones never expire)
 let freeFrom = 0n; // freeRenewalFrom of every account
-let lastRelay = null, lastCommit = null;
+let version = '1.5.0'; // OysBioNames.VERSION (null: the call cannot be read)
+let lastRelay = null, lastCommit = null, lastCommitUrl = '', lastRelayUrl = '', relayCalls = 0;
+// the explorers' GET /api/names (relay.commitWork) as the tests set it; null: the server cannot be reached
+const info = { testnet: null, mainnet: null };
+let infoReads = 0, commitCalls = 0;
+// the Mainnet relay's checks of a reservation (explorer/lib/names-relay.js apiCommit): signed only, with its work
+let commitNeedsBits = 0;
+// the relay's answers to a renewal (409: a name received by a transfer in its period, SR-04) and to an early registration
+let renew409 = false, tooNewOnce = false, tooNewAlways = false;
 const expiryIn = (name) => { for (const [, v] of held) if (v[0] === name) return v[1]; for (const [, l] of extra) for (const v of l) if (v[0] === name) return v[1]; return 0n; };
 chain.call = (c) => {
-  if (String(c.to).toLowerCase() !== CONTRACT) return '0x';
+  if (![CONTRACT, MCONTRACT].includes(String(c.to).toLowerCase())) return '0x';
   const { functionName, args } = decodeFunctionData({ abi: NAMES_READ_ABI, data: c.data });
   const out = (r) => encodeFunctionResult({ abi: NAMES_READ_ABI, functionName, result: r });
   if (functionName === 'difficulty') return out(18);
+  if (functionName === 'VERSION') return version == null ? '0x' : out(version);
   if (functionName === 'nonces') return out(0n);
   if (functionName === 'heldBy') return out(held.get(args[0].toLowerCase()) || ['', 0n]);
   if (functionName === 'addressOf') { const e = [...held.entries()].find(([, v]) => v[0] === args[0]); return out(e ? getAddress(e[0]) : '0x0000000000000000000000000000000000000000'); }
@@ -46,19 +56,38 @@ chain.call = (c) => {
   return '0x';
 };
 const TX = '0x' + 'cd'.repeat(32), TXC = '0x' + 'ce'.repeat(32);
-// the commitment is mined in block 14; the fake chain is at block 16, so the registration may follow at once
+// the relay's commitment is mined in block 13 and the account's own in block 14; the fake chain is at block 16, so the
+// registration may follow at once (the wallet waits for COMMIT_BLOCKS + 1 after the relay's, review NR3-06)
 const receipt = (hash, blockNumber) => ({ transactionHash: hash, transactionIndex: '0x0', blockHash: '0x' + '1'.repeat(64), blockNumber, from: '0x' + '0'.repeat(40), to: CONTRACT, cumulativeGasUsed: '0x1', gasUsed: '0x1', effectiveGasPrice: '0x1', contractAddress: null, logs: [], logsBloom: '0x' + '0'.repeat(512), status: '0x1', type: '0x2' });
 chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' && m.params[0] === TX ? receipt(TX, '0x10')
-  : m.method === 'eth_getTransactionReceipt' && m.params[0] === TXC ? receipt(TXC, '0xe')
+  : m.method === 'eth_getTransactionReceipt' && m.params[0] === TXC ? receipt(TXC, '0xd')
   : m.method === 'eth_getTransactionReceipt' ? receipt(m.params[0], '0xe') : undefined);
 const realFetch = globalThis.fetch;
+const json = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (url, o) => {
-  if (String(url) === NAMES.testnet.commit) {
-    lastCommit = JSON.parse(o.body);
-    return new Response(JSON.stringify({ ok: true, action: 'commit', owner: lastCommit.owner, txHash: TXC }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const u = String(url);
+  for (const k of ['testnet', 'mainnet']) {
+    if (u === NAMES[k].info) { infoReads++; const v = typeof info[k] === 'function' ? info[k]() : info[k]; return v ? json(v) : json({ error: 'down' }, 502); }
   }
-  if (String(url) !== NAMES.testnet.relay) return realFetch(url, o);
+  if (u === NAMES.testnet.commit || u === NAMES.mainnet.commit) {
+    commitCalls++;
+    lastCommitUrl = u;
+    lastCommit = JSON.parse(o.body);
+    if (u === NAMES.mainnet.commit && commitNeedsBits) {
+      const b = lastCommit;
+      const good = Number.isInteger(b.workDay) && /^\d{1,78}$/.test(String(b.workNonce ?? '')) && powOk(commitPowHash(b.commitment, b.owner, 69797, NAMES.mainnet.contract, b.workDay, BigInt(b.workNonce)), commitNeedsBits);
+      if (!good) return json({ error: `This reservation needs the relay's proof of work (${commitNeedsBits} bits, relay.commitWork in GET /api/names). Update the page or the wallet and try again.` }, 400);
+      if (!b.sig) return json({ error: 'The free name relay takes no more unsigned reservations today.' }, 503);
+    }
+    return json({ ok: true, action: 'commit', owner: lastCommit.owner, txHash: TXC });
+  }
+  if (u !== NAMES.testnet.relay && u !== NAMES.mainnet.relay) return realFetch(url, o);
+  lastRelayUrl = u;
+  relayCalls++;
   lastRelay = JSON.parse(o.body);
+  if (lastRelay.action === 'renew' && renew409) return json({ error: 'This name came to this wallet by a transfer in its current period, so the free relay does not renew it. Renew it from the wallet itself (the wallet pays the gas).' }, 409);
+  if (lastRelay.action === 'register' && tooNewAlways) return json({ error: 'The reservation of this name is still too new. Wait a few seconds and try again.' }, 400);
+  if (lastRelay.action === 'register' && tooNewOnce) { tooNewOnce = false; return json({ error: 'The reservation of this name is still too new. Wait a few seconds and try again.' }, 400); }
   if (lastRelay.action === 'register') held.set(lastRelay.owner.toLowerCase(), [lastRelay.name, 1830000000n]);
   return new Response(JSON.stringify({ ok: true, action: lastRelay.action, name: lastRelay.name, owner: lastRelay.owner, txHash: TX }), { status: 200, headers: { 'content-type': 'application/json' } });
 };
@@ -68,11 +97,20 @@ await ui('create', { password: 'a-long-password-1' });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
 const me = (await ui('state')).accounts[0].address;
 
-test('names: optional per network: Mainnet hidden while its address is empty, Testnet on, custom networks never', () => {
-  assert.equal(namesOf(MAINNET), NAMES.mainnet.contract ? NAMES.mainnet : null);
-  if (!NAMES.mainnet.contract) assert.equal(namesOf(MAINNET), null);
+test('names: per network: Mainnet 1.5.0 and Testnet 1.4.0 on, custom networks never', () => {
+  assert.equal(namesOf(MAINNET).contract, '0xc9f19f884d2c8f37139d2165dff888e6a164c026', 'the live Mainnet registry (1.5.0, chain/mainnet/contracts.json)');
+  assert.equal(NAMES.mainnet.difficulty, 18);
+  assert.equal(NAMES.mainnet.relay, 'https://explorer.oys.bio/api/names/relay');
+  assert.equal(NAMES.mainnet.commit, 'https://explorer.oys.bio/api/names/commit');
+  assert.equal(NAMES.mainnet.info, 'https://explorer.oys.bio/api/names');
+  assert.equal(NAMES.mainnet.commitBits, 18, 'the Mainnet relay default (NAMES_RELAY_COMMIT_BITS_MAINNET)');
+  // Testnet exactly as before: the same registry and relay, and no reservation work
   assert.equal(namesOf(TESTNET).contract, '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f');
+  assert.equal(NAMES.testnet.relay, 'https://explorer-testnet.oys.bio/api/names/relay');
+  assert.equal(NAMES.testnet.commit, 'https://explorer-testnet.oys.bio/api/names/commit');
+  assert.equal(NAMES.testnet.commitBits, 0);
   assert.equal(NAMES.testnet.difficulty, 18);
+  assert.equal(namesOf({ key: 'mainnet', oysbio: false, id: 69797 }), null, 'a custom network named mainnet gets no registry');
   assert.equal(namesOf({ key: 'testnet', oysbio: false, id: 69798 }), null, 'a custom network named testnet gets no registry');
   assert.equal(namesOf({ key: 'mine', oysbio: true }), null);
 });
@@ -125,9 +163,11 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
   for (const [f, text] of [['background.js', bg], ['popup.js', p], ['core/names-net.js', net]]) assert.doesNotMatch(text, /renewalFee/, `${f} reads no renewal fee`);
   assert.equal(NAMES_READ_ABI.some((x) => x.name === 'renewalFee'), false);
   assert.equal(NAMES_READ_ABI.some((x) => x.name === 'isPermanent'), true);
-  assert.equal(NAMES_WRITE_ABI.some((x) => x.name === 'renew'), false, 'the account never sends a renewal itself (it is free, by the relay)');
+  // the account sends a renewal itself only after the relay refused it (SR-04), and never with coins: renew is not payable
+  assert.equal(NAMES_WRITE_ABI.find((x) => x.name === 'renew').stateMutability, 'nonpayable');
+  assert.equal(NAMES_WRITE_ABI.filter((x) => x.stateMutability === 'payable').map((x) => x.name).join(), 'register', 'only a further name costs coins');
   assert.doesNotMatch(p, /nm\.renewal|x\.renewal|action: 'renew', name: nm\.name, powNonce, from, network \}\);\s*view\.ask/, 'no per-name renewal price, no paid renewal ask');
-  assert.doesNotMatch(bg, /action === 'renew'\) \{\s*if \(!\/\^/, 'nameTx has no renew action');
+  assert.match(bg, /\} else if \(action === 'renew'\) \{[\s\S]{0,400}await renewable\(n, c, nm, address\);\s*fn = 'renew'; args = \[nm, BigInt\(powNonce\)\];/, 'nameTx renew: only a free name in its renewal window, no value');
   // the popup: bought names never expire, the further name is paid once, free renewal only for free names in their window
   assert.match(p, /Buy another name: \$\{esc\(coinsOf\(h\.registrationFee, h\.symbol\)\)\} once/);
   assert.match(p, /No yearly fee, never expires\./);
@@ -144,9 +184,13 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
 });
 
 
-test('names (background): Mainnet answers off; Testnet answers on with no name for a new wallet', async () => {
+test('names (background): Mainnet and Testnet answer on with no name for a new wallet', async () => {
   await ui('setNetwork', { key: 'mainnet' });
-  if (!NAMES.mainnet.contract) assert.deepEqual(await ui('namesState', { fresh: true }), { ok: true, on: false });
+  const m = await ui('namesState', { fresh: true });
+  assert.equal(m.on, true);
+  assert.equal(m.chainId, 69797);
+  assert.equal(m.contract, NAMES.mainnet.contract);
+  assert.deepEqual(m.names, {});
   await ui('setNetwork', { key: 'testnet' });
   const s = await ui('namesState', { fresh: true });
   assert.equal(s.ok, true);
@@ -173,9 +217,18 @@ test('names (background): reserve first (commitment), then register: signed with
   assert.equal(lastRelay, null);
   const c = await ui('nameCommit', { name: 'Arnod07', from: me, network: 'testnet' });
   assert.equal(c.ok, true, c.error);
+  assert.equal(lastCommitUrl, NAMES.testnet.commit);
   assert.equal(lastCommit.owner, me);
+  // Testnet unchanged: the relay there asks for no work, so none is made or sent (also when its rules cannot be read)
+  assert.deepEqual(Object.keys(lastCommit).sort(), ['commitment', 'deadline', 'owner', 'sig']);
   assert.match(lastCommit.commitment, /^0x[0-9a-f]{64}$/);
   assert.equal(JSON.stringify(lastCommit).includes('arnod07'), false, 'the commitment hides the name');
+  // contract 1.5.0 relay (review IR-3): the reservation request carries the account's off-chain Commit signature
+  assert.ok(lastCommit.deadline > Date.now() / 1000 && lastCommit.deadline <= Date.now() / 1000 + 86400, 'a deadline within a day');
+  const typedC = namesTypedData('commit', { chainId: 69798, contract: NAMES.testnet.contract, commitment: lastCommit.commitment, owner: me, deadline: lastCommit.deadline });
+  assert.equal(typedC.primaryType, 'Commit');
+  assert.equal(await recoverTypedDataAddress({ ...typedC, signature: lastCommit.sig }), me, 'the reservation is signed by the account');
+  assert.equal(namesTyped(typedC, 'https://explorer-testnet.oys.bio').ok, true, 'the explorer may ask for the Commit signature');
   const r = await ui('nameAct', { action: 'register', name: 'Arnod07', powNonce: '12345', from: me, network: 'testnet' });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.name, 'arnod07');
@@ -184,12 +237,25 @@ test('names (background): reserve first (commitment), then register: signed with
   assert.equal(lastRelay.powNonce, '12345');
   assert.equal(nameCommitment('arnod07', me, lastRelay.secret, 69798, NAMES.testnet.contract), lastCommit.commitment, 'the registration reveals the reserved name');
   // the secret is used once: a second registration needs a new reservation
-  assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /already holds a name/, 'the relay takes a first name only');
+  assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /already has a primary name/, 'the relay takes a first name only');
   const h0 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
   assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /not reserved first/);
   held.set(me.toLowerCase(), h0);
-  const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  // contract 1.5.0 (review IR-4): the Register signature binds the secret of the reservation
+  const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, secret: lastRelay.secret, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  assert.deepEqual(typed.types.Register.map((x) => x.name), ['name', 'owner', 'secret', 'powNonce', 'nonce', 'deadline']);
   assert.equal(await recoverTypedDataAddress({ ...typed, signature: lastRelay.sig }), me, 'the signature is the account\'s own');
+  const other = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, secret: '0x' + '00'.repeat(32), powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  assert.notEqual(await recoverTypedDataAddress({ ...other, signature: lastRelay.sig }), me, 'another secret does not match the signature');
+  // the live Testnet contract 1.4.0 (wallet 0.10.12): the Register signature keeps the older type, without the secret
+  version = '1.4.0'; const h1 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
+  assert.equal((await ui('nameCommit', { name: 'arnod07', from: me, network: 'testnet' })).ok, true);
+  const r14 = await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '12345', from: me, network: 'testnet' });
+  assert.equal(r14.ok, true, r14.error);
+  const legacy = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  assert.deepEqual(legacy.types.Register.map((x) => x.name), ['name', 'owner', 'powNonce', 'nonce', 'deadline']);
+  assert.equal(await recoverTypedDataAddress({ ...legacy, signature: lastRelay.sig }), me, 'a 1.4.0 contract gets the 1.4.0 signature');
+  version = '1.5.0'; held.set(me.toLowerCase(), h1);
   const res = await ui('nameResolve', { name: 'arnod07' });
   assert.equal(res.address, me);
   const s = await ui('namesState', {});
@@ -241,7 +307,7 @@ test('names 1.3.0 (background): the free relay takes no second name; the account
   assert.ok(held.has(me.toLowerCase()), 'the earlier test registered arnod07');
   lastRelay = null;
   await ui('nameCommit', { name: 'second7', from: me, network: 'testnet' });
-  assert.match((await ui('nameAct', { action: 'register', name: 'second7', powNonce: '1', from: me, network: 'testnet' })).error, /already holds a name/);
+  assert.match((await ui('nameAct', { action: 'register', name: 'second7', powNonce: '1', from: me, network: 'testnet' })).error, /already has a primary name/);
   assert.equal(lastRelay, null, 'nothing went to the relay');
   const h = await ui('nameHeld');
   assert.equal(h.on, true);
@@ -280,9 +346,10 @@ test('names 1.3.0 (background): a further name: own commitment, then register wi
   assert.equal(d.args[0], 'second7');
   assert.equal(t.value, parseEther('1000'), 'exactly the fee');
   assert.equal(nameCommitment('second7', me, d.args[2], 69798, NAMES.testnet.contract), decodeFunctionData({ abi: NAMES_WRITE_ABI, data: parseTransaction(chain.sent[n0]).data }).args[0]);
-  // contract 1.4.0: there is no paid renewal: the account never sends one itself
-  assert.match((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /Unknown name action/);
-  assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).error, /Unknown name action/);
+  // contract 1.4.0: there is no paid renewal: a bought name is never renewed, a free one never with coins (SR-04 own renewal)
+  assert.match((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /bought and never expires/);
+  assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', from: me, network: 'testnet' })).error, /proof of work is missing/);
+  assert.equal((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
   // the account's names: the free primary one and the bought one, which never expires and is never in grace
   const h = await ui('nameHeld');
   assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnod07', true, false, false], ['second7', false, true, false]]);
@@ -342,6 +409,21 @@ test('names 1.3.0 (background): a transfer goes only to the address typed twice,
   assert.equal(t.value ?? 0n, 0n);
 });
 
+test('names 1.5.0 (background, review IR-4): cancel unused signatures: useNonce from the account, no name, no coins', async () => {
+  const q = await ui('nameTx', { action: 'cancel', from: me, network: 'testnet' });
+  assert.equal(q.ok, true, q.error);
+  assert.equal(q.price, '0');
+  const r = await ui('nameTx', { action: 'cancel', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.cancelled, true);
+  const { t, d } = sentCall();
+  assert.equal(d.functionName, 'useNonce');
+  assert.equal(t.value ?? 0n, 0n);
+  const p = src('popup.js');
+  assert.match(p, /data-act="nm-sigs"/, 'the Names screen offers it');
+  assert.match(p, /Received names do not become primary on their own/, 'the screen says a received name is not made primary');
+});
+
 test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warning; token ids read back to names', () => {
   const c = namesOf(TESTNET), to = '0x' + '77'.repeat(20);
   assert.equal(nameOfTokenId(nameTokenId('arnod07')), 'arnod07');
@@ -365,4 +447,194 @@ test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warnin
   assert.match(p, /transferWarning\(t\.name, t\.to\)/, 'the wallet\'s own Transfer screen shows the same warning');
   assert.match(p, /id="nt-again"/, 'the new address is typed twice');
   assert.match(p, /Buy for \$\{esc\(coinsOf\(view\.paid\.price, view\.paid\.symbol\)\)\} once/, 'the price (paid once) is on the button before anything is signed');
+});
+
+// ---- wallet 0.10.13: Mainnet (contract 1.5.0, relay with SR-01 commit work, SR-04 own renewal) ----
+const today = () => Math.floor(Date.now() / 86400000);
+const mInfo = (bits, utcDay = today(), o = {}) => ({ ok: true, chainId: 69797, contract: NAMES.mainnet.contract, version: '1.5.0', relay: { commitWork: { bits, utcDay } }, ...o });
+
+test('names 0.10.13: commitWorkOf: the relay rules for its own contract and chain, the built-in ones otherwise, never more than 24 bits', () => {
+  const now = Date.now(), d = Math.floor(now / 86400000);
+  assert.equal(MAX_COMMIT_BITS, 24);
+  assert.deepEqual(commitWorkOf(null, NAMES.mainnet, 69797, now), { bits: 18, day: d }, 'Mainnet without the relay rules: its 18 bits');
+  assert.deepEqual(commitWorkOf(null, NAMES.testnet, 69798, now), { bits: 0, day: d }, 'Testnet: no work');
+  assert.deepEqual(commitWorkOf(mInfo(10, d + 1), NAMES.mainnet, 69797, now), { bits: 10, day: d + 1 }, 'the relay day, a day off at most');
+  assert.deepEqual(commitWorkOf(mInfo(10, d + 5), NAMES.mainnet, 69797, now), { bits: 10, day: d }, 'a relay day far off: the own day');
+  assert.deepEqual(commitWorkOf(mInfo(5, d, { contract: '0x' + '33'.repeat(20) }), NAMES.mainnet, 69797, now), { bits: 18, day: d }, 'rules of another contract do not count');
+  assert.deepEqual(commitWorkOf(mInfo(5, d, { chainId: 69798 }), NAMES.mainnet, 69797, now), { bits: 18, day: d }, 'rules of another chain do not count');
+  assert.deepEqual(commitWorkOf(mInfo('x', d), NAMES.mainnet, 69797, now), { bits: 18, day: d });
+  assert.deepEqual(commitWorkOf({ chainId: 69798, contract: NAMES.testnet.contract, relay: { commitWork: { bits: 0, utcDay: d } } }, NAMES.testnet, 69798, now), { bits: 0, day: d });
+  assert.equal(commitWorkOf(mInfo(24, d), NAMES.mainnet, 69797, now).bits, 24);
+  assert.throws(() => commitWorkOf(mInfo(25, d), NAMES.mainnet, 69797, now), /more work than this wallet does/);
+});
+
+test('names 0.10.13 (background): a Mainnet reservation is signed for Mainnet and carries the relay\'s proof of work', async () => {
+  await ui('setNetwork', { key: 'mainnet' });
+  try {
+    commitNeedsBits = 10; info.mainnet = mInfo(10);
+    const n0 = commitCalls;
+    const c = await ui('nameCommit', { name: 'mainnm7', from: me, network: 'mainnet' });
+    assert.equal(c.ok, true, c.error);
+    assert.equal(commitCalls, n0 + 1);
+    assert.equal(lastCommitUrl, NAMES.mainnet.commit);
+    assert.deepEqual(Object.keys(lastCommit).sort(), ['commitment', 'deadline', 'owner', 'sig', 'workDay', 'workNonce']);
+    assert.equal(lastCommit.workDay, today());
+    assert.ok(powOk(commitPowHash(lastCommit.commitment, me, 69797, NAMES.mainnet.contract, lastCommit.workDay, BigInt(lastCommit.workNonce)), 10));
+    const typedC = namesTypedData('commit', { chainId: 69797, contract: NAMES.mainnet.contract, commitment: lastCommit.commitment, owner: me, deadline: lastCommit.deadline });
+    assert.equal(await recoverTypedDataAddress({ ...typedC, signature: lastCommit.sig }), me, 'signed for Mainnet and its contract');
+    assert.equal(namesTyped(typedC, 'https://explorer.oys.bio').ok, true, 'the Mainnet explorer may ask for it too');
+    // the relay rules cannot be read: the built-in 18 bits
+    commitNeedsBits = 18; info.mainnet = null;
+    assert.equal((await ui('nameCommit', { name: 'mainnm8', from: me, network: 'mainnet' })).ok, true);
+    assert.ok(powOk(commitPowHash(lastCommit.commitment, me, 69797, NAMES.mainnet.contract, lastCommit.workDay, BigInt(lastCommit.workNonce)), 18));
+    // the rules changed between the read and the send: refused once for its work, read again, sent once more with it
+    let reads = 0; commitNeedsBits = 8; info.mainnet = () => mInfo(reads++ ? 8 : 0);
+    const n1 = commitCalls;
+    const r = await ui('nameCommit', { name: 'mainnm9', from: me, network: 'mainnet' });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(commitCalls, n1 + 2, 'one refusal, one retry');
+    assert.ok(powOk(commitPowHash(lastCommit.commitment, me, 69797, NAMES.mainnet.contract, lastCommit.workDay, BigInt(lastCommit.workNonce)), 8));
+    // the same rules again after a refusal: no loop
+    commitNeedsBits = 8; info.mainnet = mInfo(0);
+    const n2 = commitCalls;
+    assert.match((await ui('nameCommit', { name: 'mainnm9', from: me, network: 'mainnet' })).error, /proof of work/);
+    assert.equal(commitCalls, n2 + 1);
+    // a relay asking for far more work than the wallet does: nothing is sent
+    info.mainnet = mInfo(30);
+    const n3 = commitCalls;
+    assert.match((await ui('nameCommit', { name: 'mainnm9', from: me, network: 'mainnet' })).error, /more work than this wallet does/);
+    assert.equal(commitCalls, n3);
+  } finally { commitNeedsBits = 0; info.mainnet = null; await ui('setNetwork', { key: 'testnet' }); }
+});
+
+test('names 0.10.13 (background): the Mainnet relay asking 16 bits (as live on 24 Dec 2026): the wallet does 16; the built-in 18 still passes it', async () => {
+  const d = today();
+  assert.deepEqual(commitWorkOf(mInfo(16, d), NAMES.mainnet, 69797), { bits: 16, day: d }, 'the relay bits, not the built-in 18, and no floor');
+  await ui('setNetwork', { key: 'mainnet' });
+  try {
+    commitNeedsBits = 16; info.mainnet = mInfo(16);
+    const n0 = commitCalls;
+    const c = await ui('nameCommit', { name: 'mainnm7', from: me, network: 'mainnet' });
+    assert.equal(c.ok, true, c.error);
+    assert.equal(commitCalls, n0 + 1, 'accepted at once');
+    assert.ok(powOk(commitPowHash(lastCommit.commitment, me, 69797, NAMES.mainnet.contract, lastCommit.workDay, BigInt(lastCommit.workNonce)), 16));
+    // the rules cannot be read: the built-in 18 bits are more than the relay's 16, so it is still accepted at once
+    info.mainnet = null;
+    const n1 = commitCalls;
+    assert.equal((await ui('nameCommit', { name: 'mainnm8', from: me, network: 'mainnet' })).ok, true);
+    assert.equal(commitCalls, n1 + 1);
+    assert.ok(powOk(commitPowHash(lastCommit.commitment, me, 69797, NAMES.mainnet.contract, lastCommit.workDay, BigInt(lastCommit.workNonce)), 18));
+  } finally { commitNeedsBits = 0; info.mainnet = null; await ui('setNetwork', { key: 'testnet' }); }
+});
+
+test('names 0.10.13 (background): a first name on Mainnet: reserved, then registered by the relay with the secret-bound signature, again when still too new', async () => {
+  const a = me.toLowerCase(), h0 = held.get(a), x0 = extra.get(a);
+  await ui('setNetwork', { key: 'mainnet' });
+  try {
+    held.delete(a); extra.delete(a);
+    commitNeedsBits = 10; info.mainnet = mInfo(10);
+    assert.equal((await ui('nameCommit', { name: 'mainnm7', from: me, network: 'mainnet' })).ok, true);
+    tooNewOnce = true;
+    const r = await ui('nameAct', { action: 'register', name: 'mainnm7', powNonce: '4242', from: me, network: 'mainnet' });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(tooNewOnce, false, 'refused once as too new, then sent again');
+    assert.equal(lastRelayUrl, NAMES.mainnet.relay);
+    assert.equal(nameCommitment('mainnm7', me, lastRelay.secret, 69797, NAMES.mainnet.contract), lastCommit.commitment);
+    const typed = namesTypedData('register', { chainId: 69797, contract: NAMES.mainnet.contract, name: 'mainnm7', owner: me, secret: lastRelay.secret, powNonce: 4242n, nonce: 0n, deadline: lastRelay.deadline });
+    assert.deepEqual(typed.types.Register.map((x) => x.name), ['name', 'owner', 'secret', 'powNonce', 'nonce', 'deadline']);
+    assert.equal(await recoverTypedDataAddress({ ...typed, signature: lastRelay.sig }), me);
+  } finally {
+    commitNeedsBits = 0; info.mainnet = null; tooNewOnce = false;
+    if (h0) held.set(a, h0); if (x0) extra.set(a, x0);
+    await ui('setNetwork', { key: 'testnet' });
+  }
+});
+
+test('names 0.10.13 (background, SR-04): a name the relay does not renew is renewed from the account: renew(name, work), no coins', async () => {
+  renew409 = true;
+  try {
+    const r = await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+    assert.equal(r.ownRenew, true, r.error);
+    assert.equal(r.name, 'arnod07');
+    assert.match(r.text, /transfer/);
+    const q = await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+    assert.equal(q.ok, true, q.error);
+    assert.equal(q.price, '0');
+    assert.equal(q.powNonce, '9');
+    assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', price: '1', maxFee: q.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 0/);
+    const s = await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
+    assert.equal(s.ok, true, s.error);
+    const { t, d } = sentCall();
+    assert.equal(d.functionName, 'renew');
+    assert.deepEqual(d.args, ['arnod07', 9n]);
+    assert.equal(t.value ?? 0n, 0n);
+  } finally { renew409 = false; }
+  const p = src('popup.js');
+  assert.match(p, /if \(r\.ownRenew\)/, 'the popup asks before the account renews it itself');
+  assert.match(p, /free of any fee/);
+});
+
+// ---- internal review round 3 (23 Dec 2026): NR3-02, NR3-03, NR3-05, NR3-06 ----
+test('names (review NR3-02/03): cancel unused signatures and the 1.5.0 texts only where the contract is 1.5.0', async () => {
+  assert.equal(namesV15('1.5.0'), true); assert.equal(namesV15('1.10.2'), true); assert.equal(namesV15('2.0.0'), true);
+  assert.equal(namesV15('1.4.0'), false); assert.equal(namesV15(''), false); assert.equal(namesV15(undefined), false);
+  try {
+    version = '1.4.0';
+    const h = await ui('nameHeld');
+    assert.equal(h.on, true, h.error);
+    assert.equal(h.version, '1.4.0');
+    assert.equal(h.v15, false, 'Testnet 1.4.0: no cancel button, no 1.5.0 price text');
+    const n0 = chain.sent.length;
+    const q = await ui('nameTx', { action: 'cancel', from: me, network: 'testnet' });
+    assert.match(q.error, /needs the names contract 1\.5/);
+    assert.match((await ui('nameTx', { action: 'cancel', price: '0', maxFee: '1', from: me, network: 'testnet', sign: true })).error, /needs the names contract 1\.5/);
+    assert.equal(chain.sent.length, n0, 'nothing was sent');
+    version = '1.5.0';
+    const h5 = await ui('nameHeld');
+    assert.equal(h5.v15, true);
+  } finally { version = '1.5.0'; }
+  const p = src('popup.js');
+  assert.match(p, /\$\{h\.v15 \? `<button class="link small" data-act="nm-sigs"/, 'the button shows only on 1.5.0');
+  assert.match(p, /if \(act === 'nm-sigs'\) \{\s+\/\/[^\n]*\n\s+if \(!h \|\| !h\.v15\) return;/, 'and the action runs only there');
+  assert.match(p, /const price = h\.v15 \? `Once a name is primary, a further name costs/, 'the 1.5.0 price rule only on 1.5.0');
+  assert.match(p, /: Number\(h\.registrationFee\) > 0 \? `A further name costs/, 'on 1.4.0 what the contract asks now');
+  assert.match(p, /: h\.v15 \? 'This account has no primary name in use\. Received names do not become primary on their own/);
+});
+
+test('names (review NR3-05): the contract version cannot be read: nothing is signed or sent', async () => {
+  const a = me.toLowerCase(), h0 = held.get(a), x0 = extra.get(a);
+  try {
+    held.delete(a); extra.delete(a);
+    assert.equal((await ui('nameCommit', { name: 'noverz7', from: me, network: 'testnet' })).ok, true);
+    version = null;
+    const r0 = relayCalls;
+    const r = await ui('nameAct', { action: 'register', name: 'noverz7', powNonce: '1', from: me, network: 'testnet' });
+    assert.match(r.error, /^Could not read the names contract; try again\. Nothing was signed\./);
+    assert.equal(relayCalls, r0, 'nothing went to the relay');
+    const n0 = chain.sent.length;
+    assert.match((await ui('nameTx', { action: 'cancel', from: me, network: 'testnet' })).error, /^Could not read the names contract; try again\. Nothing was sent\./);
+    assert.equal(chain.sent.length, n0);
+    assert.equal((await ui('nameHeld')).v15, false, 'the Names screen then offers no cancel');
+    // read again: the same reservation registers
+    version = '1.5.0';
+    const ok = await ui('nameAct', { action: 'register', name: 'noverz7', powNonce: '1', from: me, network: 'testnet' });
+    assert.equal(ok.ok, true, ok.error);
+  } finally { version = '1.5.0'; held.delete(a); if (h0) held.set(a, h0); if (x0) extra.set(a, x0); }
+});
+
+test('names (review NR3-06): at most RELAY_TRIES requests to the relay for a registration that stays too new', async () => {
+  assert.equal(RELAY_TRIES, 3);
+  const a = me.toLowerCase(), h0 = held.get(a), x0 = extra.get(a);
+  try {
+    held.delete(a); extra.delete(a);
+    assert.equal((await ui('nameCommit', { name: 'toonew7', from: me, network: 'testnet' })).ok, true);
+    tooNewAlways = true;
+    const r0 = relayCalls;
+    const r = await ui('nameAct', { action: 'register', name: 'toonew7', powNonce: '1', from: me, network: 'testnet' });
+    assert.match(r.error, /still too new/);
+    assert.equal(relayCalls - r0, RELAY_TRIES, 'three requests, not eleven');
+  } finally { tooNewAlways = false; held.delete(a); if (h0) held.set(a, h0); if (x0) extra.set(a, x0); }
+  const bg = src('background.js');
+  assert.match(bg, /const ready = rc\.blockNumber \+ BigInt\(COMMIT_BLOCKS\) \+ 1n;/, 'the wallet waits a block past the reservation before the first request');
+  assert.match(bg, /i >= RELAY_TRIES/);
 });

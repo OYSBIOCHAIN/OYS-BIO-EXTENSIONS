@@ -615,20 +615,32 @@ function heldRowHtml(h, nm) {
   return `<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? ' <span class="nm-tag ok">Primary</span>' : ''}${grace ? ` <span class="nm-tag warn">${open ? 'Renew now' : 'Ran out'}</span>` : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · ${esc(more)}</span>
     <span class="nm-acts">${open ? `<button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew free</button>` : ''}${nm.primary || grace ? '' : `<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${grace ? '' : `<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
 }
-// the primary name ran out (in its grace period) or is gone while the account holds a bought name: offer the bought one
+// the primary name ran out (in its grace period) or is gone while the account holds a bought name: offer the bought one.
+// Contract 1.5.0 (review IR-1): a name received by transfer or bought on the market never becomes primary on its own; while
+// the account has no primary name its first own name stays free, and making a received name primary ends that.
 function primaryHintHtml(h) {
   const p = h.names.find((x) => x.primary);
   if (p && (forever(p) || !p.grace)) return '';
-  const pick = h.names.find((x) => !x.primary && forever(x));
+  const pick = h.names.find((x) => !x.primary && forever(x)) || h.names.find((x) => !x.primary && !x.grace);
   if (!pick) return '';
-  const why = p ? `The primary name ${p.name} ran out.` : 'This account has no primary name in use.';
-  return `<div class="note warn" id="nm-primary-hint">${esc(why)} <b>${esc(pick.name)}</b> was bought and never expires.<div class="row"><button class="btn" data-act="nm-primary" data-name="${esc(pick.name)}" type="button"${busy ? ' disabled' : ''}>Make ${esc(pick.name)} primary</button></div></div>`;
+  // contract 1.4.0 (Testnet) prices by any name held: there the text says only what the contract asks now (review NR3-03)
+  const why = p ? `The primary name ${p.name} ran out.`
+    : h.v15 ? 'This account has no primary name in use. Received names do not become primary on their own, and while there is none the next name of this account is free.'
+      : 'This account has no primary name in use.';
+  const price = h.v15 ? `Once a name is primary, a further name costs ${coinsOf(h.fee, h.symbol)}.`
+    : Number(h.registrationFee) > 0 ? `A further name costs ${coinsOf(h.registrationFee, h.symbol)} once.` : '';
+  const what = forever(pick) ? `<b>${esc(pick.name)}</b> was bought and never expires.` : `<b>${esc(pick.name)}</b> is a free name: it renews free from the date shown.`;
+  return `<div class="note warn" id="nm-primary-hint">${esc(why)} ${what}${price ? ` ${esc(price)}` : ''}<div class="row"><button class="btn" data-act="nm-primary" data-name="${esc(pick.name)}" type="button"${busy ? ' disabled' : ''}>Make ${esc(pick.name)} primary</button></div></div>`;
 }
 // what the account will pay, shown before anything is signed (a new primary name: only the network fee)
 function nameAskHtml(h) {
   const q = view.ask;
   if (!q) return '';
-  const what = `Make <b>${esc(q.name)}</b> the primary name of this account`;
+  // contract 1.5.0 (review IR-4): useNonce voids every name signature of this account that is not used yet
+  // SR-04: a name received by a transfer in its current period is renewed by the account itself (no fee, the network fee only)
+  const what = q.action === 'cancel' ? 'Cancel every name signature of this account that is not used yet (a reservation stays and can be finished again)'
+    : q.action === 'renew' ? `The free relay does not renew <b>${esc(q.name)}</b>: it came to this account by a transfer in its current period. Renew it from this account, free of any fee`
+      : `Make <b>${esc(q.name)}</b> the primary name of this account`;
   return `<div class="note warn" id="nm-ask">${what}, plus a network fee of at most ${esc(coinsOf(q.maxFee, h.symbol))}.${q.enough === false ? ' <b>Not enough coins in this account.</b>' : ''}<div class="row"><button class="btn ghost" data-act="nm-cancel" type="button">Cancel</button><button class="btn" data-act="nm-ok" type="button"${busy || q.enough === false ? ' disabled' : ''}>Confirm</button></div></div>`;
 }
 function nameLineHtml(p) {
@@ -720,10 +732,19 @@ async function nameManage(act, name) {
     if (!q) return;
     busy = true; note = { kind: 'ok', text: 'Sending…' };
     await render();
-    try { await call('nameTx', { action: q.action, name: q.name, price: q.price, maxFee: q.maxFee, from, network, sign: true }); } finally { busy = false; view.ask = null; }
+    let r;
+    try { r = await call('nameTx', { action: q.action, name: q.name, powNonce: q.powNonce, price: q.price, maxFee: q.maxFee, from, network, sign: true }); } finally { busy = false; view.ask = null; }
     await loadNames(true);
     await openNames();
-    note = { kind: 'ok', text: `${q.name} is now the primary name of this account.` };
+    note = { kind: 'ok', text: q.action === 'cancel' ? 'Unused name signatures of this account are cancelled.' : q.action === 'renew' ? `${q.name} renewed. ${expiryWords(r && r.expiry)}.` : `${q.name} is now the primary name of this account.` };
+    return render();
+  }
+  if (act === 'nm-sigs') {
+    // only contract 1.5.0 can cancel them (review NR3-02); the button shows only there
+    if (!h || !h.v15) return;
+    busy = true; note = null;
+    await render();
+    try { view.ask = await call('nameTx', { action: 'cancel', from, network }); } finally { busy = false; }
     return render();
   }
   const nm = h && h.names.find((x) => x.name === name);
@@ -749,6 +770,9 @@ async function nameManage(act, name) {
       note = { kind: 'ok', text: 'Signing and renewing…' };
       await render();
       const r = await call('nameAct', { action: 'renew', name: nm.name, powNonce, from, network });
+      // SR-04: the relay refused (a name received by a transfer in its current period): the account renews it itself, after
+      // the screen shows the network fee (no other coins)
+      if (r.ownRenew) { view.ask = await call('nameTx', { action: 'renew', name: nm.name, powNonce, from, network }); busy = false; note = null; return render(); }
       busy = false;
       await loadNames(true);
       await openNames();
@@ -910,7 +934,8 @@ const screens = {
     ${primaryHintHtml(h)}
     ${noteHtml()}
     ${h.names.length ? `<section class="card list">${h.names.map((nm) => heldRowHtml(h, nm)).join('')}</section>` : '<div class="card"><p class="muted">This account holds no name.</p></div>'}
-    <p class="small muted">The primary name is the one shown for this account. The first name is free and renews free (one free renewal per account a year). Another name costs ${esc(coinsOf(h.fee, h.symbol))} once: no yearly fee, it never expires. Names are NFTs: a transferred name takes its payments with it.</p>
+    <p class="small muted">The primary name is the one shown for this account. The first name is free and renews free (one free renewal per account a year). Another name costs ${esc(coinsOf(h.fee, h.symbol))} once: no yearly fee, it never expires. Names are NFTs: a transferred name takes its payments with it.${h.v15 ? ' A name you receive is never made primary for you: pick it with Make primary.' : ''}</p>
+    ${h.v15 ? `<button class="link small" data-act="nm-sigs" type="button"${busy ? ' disabled' : ''}>Cancel unused name signatures</button>` : ''}
     <div class="spacer"></div>
     <button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? `Buy another name: ${esc(coinsOf(h.registrationFee, h.symbol))} once` : 'Add a free name'}</button>
   </div>`;
@@ -2289,7 +2314,7 @@ app.addEventListener('click', async (e) => {
     }
     if (act === 'nm-cancel') { view.ask = null; note = null; return render(); }
     if (act === 'nm-transfer') return go('nameTransfer', { held: view.held, tf: { name: b.dataset.name } });
-    if (act === 'nm-primary' || act === 'nm-renew' || act === 'nm-release' || act === 'nm-ok') return await nameManage(act, b.dataset.name);
+    if (act === 'nm-primary' || act === 'nm-renew' || act === 'nm-release' || act === 'nm-ok' || act === 'nm-sigs') return await nameManage(act, b.dataset.name);
     if (act === 'name-alt') {
       if (!view.pick) return;
       const i = document.getElementById('nmq');
