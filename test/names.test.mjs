@@ -7,8 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress, parseTransaction, parseEther } from 'viem';
 import { load, ui, L, chain, RPC, server } from './fake-chrome.mjs';
-import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, nameOfTokenId, nameCallNote, transferWarning } from '../src/core/names-net.js';
-import { namesTypedData, nameCommitment, nameTokenId } from '../src/core/names.js';
+import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning } from '../src/core/names-net.js';
+import { namesTypedData, nameCommitment, nameTokenId, NAME_PERMANENT } from '../src/core/names.js';
 import { describeLocal } from '../src/core/requests.js';
 import { encodeFunctionData, parseAbi } from 'viem';
 const ERC721_EXTRA = parseAbi(['function transferFrom(address from, address to, uint256 tokenId)', 'function approve(address to, uint256 tokenId)', 'function setApprovalForAll(address operator, bool approved)']);
@@ -21,8 +21,11 @@ const TESTNET = { key: 'testnet', oysbio: true, id: 69798 }, MAINNET = { key: 'm
 
 // ---- the background, against the fake chain ----
 const CONTRACT = NAMES.testnet.contract.toLowerCase();
-const held = new Map(); // address(lower) -> [name, expiry]
+const held = new Map(); // address(lower) -> [name, expiry] of its primary name
+const extra = new Map(); // address(lower) -> [[name, expiry], ...]: its other names (contract 1.4.0: bought ones never expire)
+let freeFrom = 0n; // freeRenewalFrom of every account
 let lastRelay = null, lastCommit = null;
+const expiryIn = (name) => { for (const [, v] of held) if (v[0] === name) return v[1]; for (const [, l] of extra) for (const v of l) if (v[0] === name) return v[1]; return 0n; };
 chain.call = (c) => {
   if (String(c.to).toLowerCase() !== CONTRACT) return '0x';
   const { functionName, args } = decodeFunctionData({ abi: NAMES_READ_ABI, data: c.data });
@@ -34,10 +37,11 @@ chain.call = (c) => {
   const FEE = parseEther('1000');
   if (functionName === 'fee') return out(FEE);
   if (functionName === 'registrationFee') return out(held.has(args[0].toLowerCase()) ? FEE : 0n);
-  if (functionName === 'renewalFee') return out((held.get(args[1].toLowerCase()) || [])[0] === args[0] ? 0n : FEE);
-  if (functionName === 'freeRenewalFrom') return out(0n);
-  if (functionName === 'expiryOf') return out(1830000000n);
-  if (functionName === 'namesOf') { const h = held.get(args[0].toLowerCase()); return out(h ? [[h[0]], [h[1]], 1n] : [[], [], 0n]); }
+  // contract 1.4.0 has no renewalFee: the read ABI cannot even ask for it (decodeFunctionData throws on an unknown call)
+  if (functionName === 'freeRenewalFrom') return out(freeFrom);
+  if (functionName === 'isPermanent') return out(expiryIn(args[0]) === NAME_PERMANENT);
+  if (functionName === 'expiryOf') return out(expiryIn(args[0]) || 0n);
+  if (functionName === 'namesOf') { const a = args[0].toLowerCase(), l = [...(held.has(a) ? [held.get(a)] : []), ...(extra.get(a) || [])]; return out([l.map((x) => x[0]), l.map((x) => x[1]), BigInt(l.length)]); }
   if (functionName === 'statusOf') { const taken = [...held.values()].some((v) => v[0] === args[0]); return out([taken ? 3 : 2, '0x0000000000000000000000000000000000000000', 0n, '']); }
   return '0x';
 };
@@ -86,6 +90,12 @@ test('names: what was typed in To: an address stays an address, a name is a name
   assert.match(expiryWords(now / 1000 + 10 * 86400, now), /Runs until 2027-01-02 \(10 days\)/);
   assert.match(expiryWords(now / 1000 - 5 * 86400, now), /renew within 25 days/);
   assert.equal(expiryWords(0), '');
+  // contract 1.4.0: a bought name's expiry is type(uint64).max and never becomes a date, however it arrives
+  assert.equal(NAME_PERMANENT, 2n ** 64n - 1n);
+  for (const x of [NAME_PERMANENT, NAME_PERMANENT.toString(), Number(NAME_PERMANENT), '18446744073709551615']) assert.equal(expiryWords(x, now), 'Never expires', String(x));
+  assert.equal(shownExpiry(NAME_PERMANENT), '18446744073709551615', 'handed to the popup as its exact decimal string');
+  assert.equal(shownExpiry(1830000000n), 1830000000);
+  assert.equal(shownExpiry(0n), 0);
 });
 
 test('names: the wallet copy of names.js is the canonical one (contracts/lib/names.mjs), when both are here', (t) => {
@@ -108,6 +118,29 @@ test('names: optional in the popup: Skip on the name step, no name step where th
   assert.match(p, /call\('nameCommit'/, 'register is two steps: reserve, then register');
   assert.match(p, /step 1 of 2/);
   assert.match(p, /round: BigInt\(nm\.expiry\)/, 'a renewal proof of work is bound to the current expiry');
+});
+
+test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable renew, a bought name shows "Never expires"', () => {
+  const bg = src('background.js'), p = src('popup.js'), net = src('core', 'names-net.js');
+  for (const [f, text] of [['background.js', bg], ['popup.js', p], ['core/names-net.js', net]]) assert.doesNotMatch(text, /renewalFee/, `${f} reads no renewal fee`);
+  assert.equal(NAMES_READ_ABI.some((x) => x.name === 'renewalFee'), false);
+  assert.equal(NAMES_READ_ABI.some((x) => x.name === 'isPermanent'), true);
+  assert.equal(NAMES_WRITE_ABI.some((x) => x.name === 'renew'), false, 'the account never sends a renewal itself (it is free, by the relay)');
+  assert.doesNotMatch(p, /nm\.renewal|x\.renewal|action: 'renew', name: nm\.name, powNonce, from, network \}\);\s*view\.ask/, 'no per-name renewal price, no paid renewal ask');
+  assert.doesNotMatch(bg, /action === 'renew'\) \{\s*if \(!\/\^/, 'nameTx has no renew action');
+  // the popup: bought names never expire, the further name is paid once, free renewal only for free names in their window
+  assert.match(p, /Buy another name: \$\{esc\(coinsOf\(h\.registrationFee, h\.symbol\)\)\} once/);
+  assert.match(p, /No yearly fee, never expires\./);
+  assert.match(p, /const forever = \(nm\) => !!\(nm && \(nm\.permanent \|\| isPermanentExpiry\(nm\.expiry\)\)\);/);
+  assert.match(p, /const bought = forever\(nm\), grace = !bought && !!nm\.grace, open = !bought && renewOpen\(h\);/);
+  assert.match(p, /\$\{open \? `<button class="btn ghost" data-act="nm-renew"/, 'Renew free only for a free name whose free renewal is open');
+  assert.match(p, /free renewal opens on \$\{dayOf\(h\.freeRenewalFrom\)\}/);
+  assert.match(p, /isPermanentExpiry\(view\.expiry\) \? 'Never expires/);
+  assert.doesNotMatch(p, /or pay|renews for|a year, paid/i, 'no paid renewal text');
+  // the primary name ran out while the account holds a bought name: offer the bought one as primary
+  assert.match(p, /function primaryHintHtml\(h\)/);
+  assert.match(p, /data-act="nm-primary" data-name="\$\{esc\(pick\.name\)\}" type="button"\$\{busy \? ' disabled' : ''\}>Make \$\{esc\(pick\.name\)\} primary/);
+  assert.match(p, /\$\{primaryHintHtml\(h\)\}/);
 });
 
 
@@ -201,7 +234,7 @@ test('names (sites): only the OysBio sites may ask for a names signature, for th
   assert.equal((bg.match(/namesTyped\(/g) || []).length, 2);
 });
 
-// ---- contract 1.3.0: names are NFTs; a further name is paid from the account; transfers warn ----
+// ---- contract 1.3.0/1.4.0: names are NFTs; a further name is paid once from the account and never expires; transfers warn ----
 const sentCall = () => { const t = parseTransaction(chain.sent[chain.sent.length - 1]); return { t, d: decodeFunctionData({ abi: NAMES_WRITE_ABI, data: t.data }) }; };
 
 test('names 1.3.0 (background): the free relay takes no second name; the account holds its names; release names the name', async () => {
@@ -212,7 +245,9 @@ test('names 1.3.0 (background): the free relay takes no second name; the account
   assert.equal(lastRelay, null, 'nothing went to the relay');
   const h = await ui('nameHeld');
   assert.equal(h.on, true);
-  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.renewal]), [['arnod07', true, '0']]);
+  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace, x.expiry]), [['arnod07', true, false, false, 1830000000]]);
+  assert.equal('renewal' in h.names[0], false, 'contract 1.4.0: no renewal price');
+  assert.equal(h.freeRenewalFrom, 0);
   assert.equal(h.registrationFee, '1000');
   assert.equal(h.fee, '1000');
   assert.match((await ui('nameAct', { action: 'release', from: me, network: 'testnet' })).error, /Not a wallet name/, 'a release names the name');
@@ -234,16 +269,60 @@ test('names 1.3.0 (background): a further name: own commitment, then register wi
   assert.match((await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1', maxFee: qr.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 1000/);
   assert.match((await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1000', from: me, network: 'testnet', sign: true })).error, /network fee first/);
   assert.equal(chain.sent.length, n0 + 1);
+  // once mined, the chain holds second7 as a bought name: it never expires (contract 1.4.0)
+  extra.set(me.toLowerCase(), [['second7', NAME_PERMANENT]]);
   const r = await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1000', maxFee: qr.maxFee, from: me, network: 'testnet', sign: true });
   assert.equal(r.ok, true, r.error);
+  assert.equal(r.expiry, '18446744073709551615', 'a bought name\'s expiry reaches the popup as a string, never a date');
+  assert.equal(expiryWords(r.expiry), 'Never expires');
   const { t, d } = sentCall();
   assert.equal(d.functionName, 'register');
   assert.equal(d.args[0], 'second7');
   assert.equal(t.value, parseEther('1000'), 'exactly the fee');
   assert.equal(nameCommitment('second7', me, d.args[2], 69798, NAMES.testnet.contract), decodeFunctionData({ abi: NAMES_WRITE_ABI, data: parseTransaction(chain.sent[n0]).data }).args[0]);
-  // a renewal of a name that is not the primary one costs the fee; the primary one, nothing
-  assert.equal((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).price, '1000');
-  assert.equal((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
+  // contract 1.4.0: there is no paid renewal: the account never sends one itself
+  assert.match((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /Unknown name action/);
+  assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).error, /Unknown name action/);
+  // the account's names: the free primary one and the bought one, which never expires and is never in grace
+  const h = await ui('nameHeld');
+  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnod07', true, false, false], ['second7', false, true, false]]);
+  assert.equal(h.names[1].expiry, '18446744073709551615');
+  assert.equal(h.registrationFee, '1000');
+  // a bought name is never renewed: refused before anything is signed or sent
+  lastRelay = null;
+  assert.match((await ui('nameAct', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /bought and never expires/);
+  assert.equal(lastRelay, null);
+  // a free name renews free only from freeRenewalFrom (one free renewal per account per period)
+  freeFrom = BigInt(Math.floor(Date.now() / 1000) + 30 * 86400);
+  assert.match((await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).error, /free renewal opens on \d{4}-\d{2}-\d{2}/);
+  assert.equal(lastRelay, null);
+  assert.equal((await ui('nameHeld')).freeRenewalFrom, Number(freeFrom));
+  freeFrom = 0n;
+  const rn = await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+  assert.equal(rn.ok, true, rn.error);
+  assert.equal(lastRelay.action, 'renew');
+});
+
+test('names 1.4.0 (background): a bought primary name is never expiring; a free primary in grace next to a bought name', async () => {
+  const a = me.toLowerCase(), h0 = held.get(a), x0 = extra.get(a);
+  try {
+    // the bought name is the primary one: never in grace, its expiry the exact string
+    held.set(a, ['second7', NAME_PERMANENT]); extra.set(a, [h0]);
+    const s = await ui('namesState', { fresh: true });
+    assert.deepEqual(s.names[a], { name: 'second7', expiry: '18446744073709551615', permanent: true, grace: false });
+    // the free primary name ran out (grace period) while the account holds a bought one
+    const ran = BigInt(Math.floor(Date.now() / 1000) - 5 * 86400);
+    held.set(a, [h0[0], ran]); extra.set(a, x0);
+    const s2 = await ui('namesState', { fresh: true });
+    assert.equal(s2.names[a].grace, true);
+    assert.equal(s2.names[a].permanent, false);
+    const h = await ui('nameHeld');
+    assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnod07', true, false, true], ['second7', false, true, false]]);
+    // making the bought one primary costs only the network fee
+    const q = await ui('nameTx', { action: 'primary', name: 'second7', from: me, network: 'testnet' });
+    assert.equal(q.ok, true, q.error);
+    assert.equal(q.price, '0');
+  } finally { held.set(a, h0); extra.set(a, x0); }
 });
 
 test('names 1.3.0 (background): a transfer goes only to the address typed twice, never to the account itself', async () => {
@@ -285,5 +364,5 @@ test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warnin
   assert.match(p, /if \(d\.nameNote\) return/);
   assert.match(p, /transferWarning\(t\.name, t\.to\)/, 'the wallet\'s own Transfer screen shows the same warning');
   assert.match(p, /id="nt-again"/, 'the new address is typed twice');
-  assert.match(p, /Buy for \$\{esc\(coinsOf\(view\.paid\.price, view\.paid\.symbol\)\)\}/, 'the price is on the button before anything is signed');
+  assert.match(p, /Buy for \$\{esc\(coinsOf\(view\.paid\.price, view\.paid\.symbol\)\)\} once/, 'the price (paid once) is on the button before anything is signed');
 });

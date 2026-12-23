@@ -5,7 +5,7 @@ import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
 import { normalizeName, isValidName, suggestionCandidates, minePow, nameDifficulty } from './core/names.js';
-import { statusWords, recipientKind, expiryWords, transferWarning } from './core/names-net.js';
+import { statusWords, recipientKind, expiryWords, transferWarning, isPermanentExpiry } from './core/names-net.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -603,18 +603,32 @@ function nameCardHtml() {
   return `<section class="card nm-card"><span class="grow"><span class="small muted">Wallet name of ${esc(a.name)}</span><b class="oname nm-big">${esc(nm.name)}</b><span class="small muted">${esc(expiryWords(nm.expiry))}</span></span>
     <span class="nm-acts"><button class="btn ghost" data-act="names" type="button"${busy ? ' disabled' : ''}>Manage names</button></span></section>`;
 }
-// 1.3.0: every name the account holds, each with its own renewal price; set primary, transfer, release, buy another
+// 1.4.0: every name the account holds. A bought name never expires (no renewal, no yearly fee); a free one renews free,
+// one free renewal per account per period, from freeRenewalFrom. Set primary, transfer, release, buy another.
 const coinsOf = (x, sym) => `${Number(x).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${sym}`;
+const forever = (nm) => !!(nm && (nm.permanent || isPermanentExpiry(nm.expiry)));
+const renewOpen = (h) => !Number(h.freeRenewalFrom) || Date.now() / 1000 >= Number(h.freeRenewalFrom);
+const dayOf = (sec) => new Date(Number(sec) * 1000).toISOString().slice(0, 10);
 function heldRowHtml(h, nm) {
-  const free = nm.renewal === '0' || Number(nm.renewal) === 0;
-  return `<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? ' <span class="nm-tag ok">Primary</span>' : ''}${nm.grace ? ' <span class="nm-tag warn">Renew now</span>' : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · renewal ${free ? 'free' : esc(coinsOf(nm.renewal, h.symbol))}</span>
-    <span class="nm-acts"><button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew${free ? ' free' : ''}</button>${nm.primary || nm.grace ? '' : `<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${nm.grace ? '' : `<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
+  const bought = forever(nm), grace = !bought && !!nm.grace, open = !bought && renewOpen(h);
+  const more = bought ? 'bought once, no yearly fee' : open ? 'renews free' : `free renewal opens on ${dayOf(h.freeRenewalFrom)}`;
+  return `<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? ' <span class="nm-tag ok">Primary</span>' : ''}${grace ? ` <span class="nm-tag warn">${open ? 'Renew now' : 'Ran out'}</span>` : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · ${esc(more)}</span>
+    <span class="nm-acts">${open ? `<button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew free</button>` : ''}${nm.primary || grace ? '' : `<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${grace ? '' : `<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
 }
-// what the account will pay, shown before anything is signed (a paid renewal, a new primary name)
+// the primary name ran out (in its grace period) or is gone while the account holds a bought name: offer the bought one
+function primaryHintHtml(h) {
+  const p = h.names.find((x) => x.primary);
+  if (p && (forever(p) || !p.grace)) return '';
+  const pick = h.names.find((x) => !x.primary && forever(x));
+  if (!pick) return '';
+  const why = p ? `The primary name ${p.name} ran out.` : 'This account has no primary name in use.';
+  return `<div class="note warn" id="nm-primary-hint">${esc(why)} <b>${esc(pick.name)}</b> was bought and never expires.<div class="row"><button class="btn" data-act="nm-primary" data-name="${esc(pick.name)}" type="button"${busy ? ' disabled' : ''}>Make ${esc(pick.name)} primary</button></div></div>`;
+}
+// what the account will pay, shown before anything is signed (a new primary name: only the network fee)
 function nameAskHtml(h) {
   const q = view.ask;
   if (!q) return '';
-  const what = q.action === 'renew' ? `Renew <b>${esc(q.name)}</b> for <b>${esc(coinsOf(q.price, h.symbol))}</b>` : `Make <b>${esc(q.name)}</b> the primary name of this account`;
+  const what = `Make <b>${esc(q.name)}</b> the primary name of this account`;
   return `<div class="note warn" id="nm-ask">${what}, plus a network fee of at most ${esc(coinsOf(q.maxFee, h.symbol))}.${q.enough === false ? ' <b>Not enough coins in this account.</b>' : ''}<div class="row"><button class="btn ghost" data-act="nm-cancel" type="button">Cancel</button><button class="btn" data-act="nm-ok" type="button"${busy || q.enough === false ? ' disabled' : ''}>Confirm</button></div></div>`;
 }
 function nameLineHtml(p) {
@@ -706,11 +720,10 @@ async function nameManage(act, name) {
     if (!q) return;
     busy = true; note = { kind: 'ok', text: 'Sending…' };
     await render();
-    let r;
-    try { r = await call('nameTx', { action: q.action, name: q.name, powNonce: q.powNonce, price: q.price, maxFee: q.maxFee, from, network, sign: true }); } finally { busy = false; view.ask = null; }
+    try { await call('nameTx', { action: q.action, name: q.name, price: q.price, maxFee: q.maxFee, from, network, sign: true }); } finally { busy = false; view.ask = null; }
     await loadNames(true);
     await openNames();
-    note = { kind: 'ok', text: q.action === 'renew' ? `${q.name} renewed. ${expiryWords(r.expiry)}.` : `${q.name} is now the primary name of this account.` };
+    note = { kind: 'ok', text: `${q.name} is now the primary name of this account.` };
     return render();
   }
   const nm = h && h.names.find((x) => x.name === name);
@@ -729,20 +742,18 @@ async function nameManage(act, name) {
   await render();
   try {
     if (act === 'nm-renew') {
+      // 1.4.0: only a free name renews, always free (signed here, sent by the relay); a bought name never expires
+      if (forever(nm)) throw new Error('This name was bought and never expires; it needs no renewal.');
+      if (!renewOpen(h)) throw new Error(`The free renewal opens on ${dayOf(h.freeRenewalFrom)}.`);
       const powNonce = await renewWork(nm);
-      if (Number(nm.renewal) === 0) {
-        // the primary name, in its free window: signed here, sent by the free relay
-        note = { kind: 'ok', text: 'Signing and renewing…' };
-        await render();
-        const r = await call('nameAct', { action: 'renew', name: nm.name, powNonce, from, network });
-        busy = false;
-        await loadNames(true);
-        await openNames();
-        note = { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.done || r.expiry)}.` };
-        return render();
-      }
-      const q = await call('nameTx', { action: 'renew', name: nm.name, powNonce, from, network });
-      view.ask = { ...q, powNonce };
+      note = { kind: 'ok', text: 'Signing and renewing…' };
+      await render();
+      const r = await call('nameAct', { action: 'renew', name: nm.name, powNonce, from, network });
+      busy = false;
+      await loadNames(true);
+      await openNames();
+      note = { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.done || r.expiry)}.` };
+      return render();
     } else {
       const q = await call('nameTx', { action: 'primary', name: nm.name, from, network });
       view.ask = q;
@@ -896,11 +907,12 @@ const screens = {
     return `${top(true)}<div class="pad">
     ${head('Wallet names', `${esc(a.name)} <span class="mono">${esc(short(a.address))}</span>`, 'accounts')}
     ${nameAskHtml(h)}
+    ${primaryHintHtml(h)}
     ${noteHtml()}
     ${h.names.length ? `<section class="card list">${h.names.map((nm) => heldRowHtml(h, nm)).join('')}</section>` : '<div class="card"><p class="muted">This account holds no name.</p></div>'}
-    <p class="small muted">The primary name is the one shown for this account; it renews free once a year. Each other name renews for ${esc(coinsOf(h.fee, h.symbol))} a year. Names are NFTs: a transferred name takes its payments with it.</p>
+    <p class="small muted">The primary name is the one shown for this account. The first name is free and renews free (one free renewal per account a year). Another name costs ${esc(coinsOf(h.fee, h.symbol))} once: no yearly fee, it never expires. Names are NFTs: a transferred name takes its payments with it.</p>
     <div class="spacer"></div>
-    <button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? `Buy another name · ${esc(coinsOf(h.registrationFee, h.symbol))}` : 'Add a free name'}</button>
+    <button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? `Buy another name: ${esc(coinsOf(h.registrationFee, h.symbol))} once` : 'Add a free name'}</button>
   </div>`;
   },
   nameTransfer: () => {
@@ -922,17 +934,17 @@ const screens = {
     const a = st.accounts[st.selected];
     const p = view.pick || (view.pick = { q: '' });
     return `${top(!view.first)}<form class="pad" data-form="name-pick">
-    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : view.paid ? head('Buy another name', `${esc(coinsOf(view.paid.price, view.paid.symbol))} a year, paid from this account.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
+    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : view.paid ? head('Buy another name', `${esc(coinsOf(view.paid.price, view.paid.symbol))} once, paid from this account. No yearly fee, never expires.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
     <div class="card field-group nm-pick">
       <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnod07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
-      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? `This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))}</b> (to the fee vault) plus network fees, and renews for the same each year unless it becomes the primary name.` : 'The first name is free for 365 days and renews free; further names are paid.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
+      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? `This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))} once</b> (to the fee vault) plus network fees. It never expires: no yearly fee, no renewal.` : 'The first name is free for 365 days and renews free; another name is bought once and never expires.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
     </div>
     ${p.work ? `<div class="note ok" id="nm-work" role="status">${esc(p.work)}</div>` : ''}
     ${noteHtml()}
     <div class="spacer"></div>
-    <div class="row"><button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button><button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>${view.paid ? `Buy for ${esc(coinsOf(view.paid.price, view.paid.symbol))}` : 'Take this name'}</button></div>
+    <div class="row"><button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button><button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>${view.paid ? `Buy for ${esc(coinsOf(view.paid.price, view.paid.symbol))} once` : 'Take this name'}</button></div>
   </form>`;
   },
   nameDone: () => {
@@ -943,7 +955,7 @@ const screens = {
     <h1 class="oname nm-hero">${esc(view.done)}</h1>
     <p class="mono center">${esc(short(a.address))}</p>
     <p class="muted center">Friends can send to <b>${esc(view.done)}</b> instead of the long address. The wallet always shows the address next to the name.</p>
-    <p class="small muted center">${esc(expiryWords(view.expiry))}. Renew it from Accounts, Manage names.</p>
+    <p class="small muted center">${isPermanentExpiry(view.expiry) ? 'Never expires: bought once, no yearly fee.' : `${esc(expiryWords(view.expiry))}. It renews free from Accounts, Manage names.`}</p>
     <div class="spacer"></div>
     <button class="btn" data-act="go" data-view="${view.first ? 'home' : 'accounts'}" type="button">${view.first ? 'Open my wallet' : 'Done'}</button>
   </div>`;
@@ -2262,7 +2274,12 @@ app.addEventListener('click', async (e) => {
       const r = await loadNames(true).catch(() => null);
       return r && r.on ? go('pickName', { first: true, pick: { q: '' } }) : go('home');
     }
-    if (act === 'name-add') return go('pickName', { pick: { q: '' } });
+    if (act === 'name-add') {
+      // an account whose primary name is gone may still hold names (a bought one never expires): manage those first
+      const h = await call('nameHeld').catch(() => null);
+      if (h && h.on && h.names.length) return go('names', { held: h, ask: null, releaseAsk: '' });
+      return go('pickName', { pick: { q: '' } });
+    }
     if (act === 'name-skip') return view.paid ? openNames() : go(view.first ? 'home' : 'accounts');
     if (act === 'names') return openNames();
     if (act === 'name-buy') {

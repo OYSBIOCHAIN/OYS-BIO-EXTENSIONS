@@ -10,8 +10,10 @@
 //     at least COMMIT_BLOCKS blocks later, so nobody who sees the registration waiting can take the name first; renewing
 //     needs a new proof of work (round = the current expiry), no commitment (contract 1.2.0).
 //   - contract 1.3.0: every name is an ERC-721 token (token id = nameTokenId(name)) that can be transferred or sold; the
-//     first name of an address is free, each further name costs the contract's `fee` (1,000 OYS), sent with register;
-//     the primary name renews free once a period (freeRenewalFrom), other renewals cost `fee`.
+//     first name of an address is free, each further name costs the contract's `fee` (1,000 OYS), sent with register.
+//   - contract 1.4.0: a bought (further) name is paid once and never expires (expiry NAME_PERMANENT, isPermanentExpiry);
+//     there is no paid renewal. A free name lasts a period and renews free, one free renewal per address per period
+//     (freeRenewalFrom), whichever free name the address holds.
 //   Apps always show the address a name resolves to (short form) next to the name before anything is sent.
 // only @noble/hashes (keccak), so the same file runs in the contracts tests, the explorer pages and the wallet
 import { keccak_256 } from '@noble/hashes/sha3.js';
@@ -45,12 +47,21 @@ export const RESERVED = ['admin', 'wallet', 'faucet', 'bridge', 'support', 'offi
 export const RESERVED_PREFIXES = RESERVED.map((w) => skel(w).slice(0, 7));
 export const BRAND_SKELETON = 'oysblo';
 export const STATUS = ['invalid', 'reserved', 'available', 'active', 'grace', 'lookalike'];
+/** The expiry of a bought name (contract 1.4.0): type(uint64).max, it never expires. */
+export const NAME_PERMANENT = 2n ** 64n - 1n;
+/** True for the expiry of a bought name that never expires (a bigint, a number or a decimal string; numbers lose precision
+ *  that high, so anything from 2^63 counts). */
+export function isPermanentExpiry(expiry) {
+  if (expiry == null || expiry === '') return false;
+  if (typeof expiry === 'number') return expiry >= 2 ** 63;
+  try { return BigInt(expiry) >= 2n ** 63n; } catch { return false; }
+}
 export const NAMES_ABI = [
   { type: 'function', name: 'commit', stateMutability: 'nonpayable', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'commits', stateMutability: 'view', inputs: [{ name: '', type: 'bytes32' }], outputs: [{ name: 'blockNumber', type: 'uint64' }, { name: 'time', type: 'uint64' }] },
   { type: 'function', name: 'register', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'registerFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
-  { type: 'function', name: 'renew', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renew', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'renewFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'powNonce', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'difficultyOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'uint8' }] },
   { type: 'function', name: 'release', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
@@ -63,7 +74,7 @@ export const NAMES_ABI = [
   { type: 'function', name: 'namesOf', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }, { name: 'start', type: 'uint256' }, { name: 'max', type: 'uint256' }], outputs: [{ name: 'names', type: 'string[]' }, { name: 'expiries', type: 'uint64[]' }, { name: 'total', type: 'uint256' }] },
   { type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
-  { type: 'function', name: 'renewalFee', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'isPermanent', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'bool' }] },
   { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'difficulty', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint8' }] },

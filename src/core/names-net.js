@@ -1,8 +1,10 @@
-// OysBio Names in the wallet (0.10.12, contract 1.3.0): where the registry is on each network, and the small pure pieces the
-// popup and the background share. Since 1.3.0 a name is an NFT (ERC-721): the first name of an account is free and gasless,
-// each further name costs the contract's fee (1,000 OYS) paid from the account itself, and a name can be transferred. A name is optional: with no contract on a network (Mainnet until its address is
-// filled in here) the wallet shows nothing of it, and a wallet without a name works exactly as before.
-import { parseNameInput, shortAddress, isValidName, nameTokenId } from './names.js';
+// OysBio Names in the wallet (0.10.12, contract 1.4.0): where the registry is on each network, and the small pure pieces the
+// popup and the background share. A name is an NFT (ERC-721): the first name of an account is free and gasless, lasts a
+// period and renews free (one free renewal per account per period, any free name it holds); each further name is bought
+// once for the contract's fee (1,000 OYS) from the account itself and never expires (no yearly fee, never renewed); every
+// name can be transferred. A name is optional: with no contract on a network (Mainnet until its address is filled in here)
+// the wallet shows nothing of it, and a wallet without a name works exactly as before.
+import { parseNameInput, shortAddress, isValidName, nameTokenId, NAME_PERMANENT, isPermanentExpiry } from './names.js';
 
 export const NAMES = {
   testnet: { contract: '0x41a812f565e941b722b1c059f714e57b76038313', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
@@ -25,15 +27,14 @@ export const NAMES_READ_ABI = [
   { type: 'function', name: 'namesOf', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }, { name: 'start', type: 'uint256' }, { name: 'max', type: 'uint256' }], outputs: [{ name: 'names', type: 'string[]' }, { name: 'expiries', type: 'uint64[]' }, { name: 'total', type: 'uint256' }] },
   { type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
-  { type: 'function', name: 'renewalFee', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'isPermanent', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'bool' }] },
   { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
 ];
 
-// the calls an account sends itself (a further name, a paid renewal, the primary name, a transfer)
+// the calls an account sends itself (a further name, the primary name, a transfer); a renewal is always free and goes by the relay
 export const NAMES_WRITE_ABI = [
   { type: 'function', name: 'commit', stateMutability: 'nonpayable', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'register', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
-  { type: 'function', name: 'renew', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'setPrimary', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
   { type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable', inputs: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [] },
 ];
@@ -89,8 +90,13 @@ export function recipientKind(text) {
   return name ? { kind: 'name', name } : { kind: 'none' };
 }
 
-// the date a name runs out, and the days left (negative in the grace period)
+// An expiry as the background hands it to the popup: a bought name's (type(uint64).max) as its exact decimal string, so it
+// never turns into a date; any other as a number of seconds.
+export const shownExpiry = (x) => (isPermanentExpiry(x) ? NAME_PERMANENT.toString() : Number(x || 0));
+
+// the date a name runs out, and the days left (negative in the grace period); a bought name never expires
 export function expiryWords(expiry, now = Date.now()) {
+  if (isPermanentExpiry(expiry)) return 'Never expires';
   const ms = Number(expiry) * 1000;
   if (!ms) return '';
   const days = Math.floor((ms - now) / 86400000);
@@ -119,4 +125,4 @@ export function namesTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
   return { ok: true, kind: String(t.primaryType || '') };
 }
 
-export { shortAddress };
+export { shortAddress, isPermanentExpiry, NAME_PERMANENT };
