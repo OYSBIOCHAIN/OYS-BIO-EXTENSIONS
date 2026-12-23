@@ -7,7 +7,7 @@
 import { parseNameInput, shortAddress, isValidName, nameTokenId, NAME_PERMANENT, isPermanentExpiry } from './names.js';
 
 export const NAMES = {
-  testnet: { contract: '0x41a812f565e941b722b1c059f714e57b76038313', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
+  testnet: { contract: '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
   mainnet: { contract: '', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', difficulty: 0 },
 };
 
