@@ -5,7 +5,7 @@
 - Wallet names (Testnet): an optional, free name for an account, 5 to 10 letters or digits (for example arnod07), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.
 - The name is shown in the header, the account list and Receive (large name, the full address under it, a copy button for each, the QR code of the address).
 - Send accepts a name: the wallet reads its address from the contract, always shows the address next to the name with "name verified on chain", and warns the first time you send to a name.
-- Free to take, renew (every 365 days) and release: the account signs, the OysBio relay pays the fee. Names that look alike (0/o, 1/l/i, 5/s, 8/b) cannot both be taken.
+- Free to take, renew (every 365 days) and release: the account signs, the OysBio relay pays the fee. Names that look alike (0/o, 1/l/i, 5/s, 8/b, rn/m, vv/w, cl/d) cannot both be taken, and a name never starts with 0x, so it cannot be mistaken for an address.
 - Mainnet shows nothing of names until its registry is live.
 
 ## 0.10.11 — 2026-12-23

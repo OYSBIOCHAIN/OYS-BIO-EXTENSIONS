@@ -4,7 +4,7 @@
 import { parseNameInput, shortAddress } from './names.js';
 
 export const NAMES = {
-  testnet: { contract: '0x8352afcf852c655e40c55ba02911f47b9d6de54e', relay: 'https://explorer-testnet.oys.bio/api/names/relay', difficulty: 18 },
+  testnet: { contract: '0x28e0d9d44809b847f589f3d75148a9a55db8c1a4', relay: 'https://explorer-testnet.oys.bio/api/names/relay', difficulty: 18 },
   mainnet: { contract: '', relay: 'https://explorer.oys.bio/api/names/relay', difficulty: 0 },
 };
 

@@ -51,7 +51,7 @@ const me = (await ui('state')).accounts[0].address;
 test('names: optional per network: Mainnet hidden while its address is empty, Testnet on, custom networks never', () => {
   assert.equal(namesOf(MAINNET), NAMES.mainnet.contract ? NAMES.mainnet : null);
   if (!NAMES.mainnet.contract) assert.equal(namesOf(MAINNET), null);
-  assert.equal(namesOf(TESTNET).contract, '0x8352afcf852c655e40c55ba02911f47b9d6de54e');
+  assert.equal(namesOf(TESTNET).contract, '0x28e0d9d44809b847f589f3d75148a9a55db8c1a4');
   assert.equal(NAMES.testnet.difficulty, 18);
   assert.equal(namesOf({ key: 'testnet', oysbio: false, id: 69798 }), null, 'a custom network named testnet gets no registry');
   assert.equal(namesOf({ key: 'mine', oysbio: true }), null);

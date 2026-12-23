@@ -2,7 +2,9 @@
 // explorer/web/src/lib/names.js and wallet/src/lib/names.js (contracts/test/names.test.mjs checks that the copies are equal).
 //   - a name (optional for every wallet; a wallet works the same without one): 5 to 10 characters of a-z and 0-9, at most
 //     one hyphen that is neither first nor last. The name alone is the alias, for example "arnod07";
-//   - its skeleton (look-alike form): 0->o, 1->l, i->l, 5->s, 8->b, hyphen dropped; the contract refuses a name whose
+//     A name may not start with "0x", so it can never be mistaken for the start of an address;
+//   - its skeleton (look-alike form): 0->o, 1->l, i->l, 5->s, 8->b, hyphen dropped, then the pairs rn->m, vv->w, cl->d
+//     (left to right, after the single letters, so c1 and ci also become d); the contract refuses a name whose
 //     skeleton is held by another name, and any name whose skeleton starts with a reserved word or contains the brand.
 //   Apps always show the address a name resolves to (short form) next to the name before anything is sent.
 // only @noble/hashes (keccak), so the same file runs in the contracts tests, the explorer pages and the wallet
@@ -14,9 +16,20 @@ const bytesOf = (hex) => { const h = hex.replace(/^0x/, ''); const out = new Uin
 export const NAME_MIN = 5;
 export const NAME_MAX = 10;
 const SKEL = { 0: 'o', 1: 'l', i: 'l', 5: 's', 8: 'b' };
+const PAIRS = { rn: 'm', vv: 'w', cl: 'd' };
+// the look-alike form of any string of allowed characters (validity is checked by the callers)
+const skel = (raw) => {
+  const m = [...raw].filter((c) => c !== '-').map((c) => SKEL[c] || c);
+  let out = '';
+  for (let i = 0; i < m.length; i++) {
+    const p = i + 1 < m.length ? PAIRS[m[i] + m[i + 1]] : undefined;
+    if (p) { out += p; i++; } else out += m[i];
+  }
+  return out;
+};
 /** Words no name may start with (in look-alike form, cut to 7 characters), and the brand no name may contain anywhere. */
 export const RESERVED = ['admin', 'wallet', 'faucet', 'bridge', 'support', 'official', 'treasury', 'explorer', 'validator'];
-export const RESERVED_PREFIXES = RESERVED.map((w) => w.replace(/i/g, 'l').replace(/-/g, '').slice(0, 7));
+export const RESERVED_PREFIXES = RESERVED.map((w) => skel(w).slice(0, 7));
 export const BRAND_SKELETON = 'oysblo';
 export const STATUS = ['invalid', 'reserved', 'available', 'active', 'grace', 'lookalike'];
 export const NAMES_ABI = [
@@ -47,15 +60,13 @@ export function normalizeName(s) {
 
 /** True when `name` (already lower case) is a valid name. */
 export function isValidName(name) {
-  return typeof name === 'string' && /^(?=.{5,10}$)[a-z0-9]+(-[a-z0-9]+)?$/.test(name);
+  return typeof name === 'string' && /^(?=.{5,10}$)(?!0x)[a-z0-9]+(-[a-z0-9]+)?$/.test(name);
 }
 
 /** The look-alike form of a valid name, or '' for an invalid one. */
 export function skeleton(name) {
   if (!isValidName(name)) return '';
-  let out = '';
-  for (const c of name) if (c !== '-') out += SKEL[c] || c;
-  return out;
+  return skel(name);
 }
 
 
