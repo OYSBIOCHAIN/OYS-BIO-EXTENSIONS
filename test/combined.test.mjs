@@ -181,7 +181,8 @@ test('max: the popup asks the background for the combined Max with the chosen so
   const body = bg.slice(bg.indexOf('async spendableTotal('), bg.indexOf('async quote(args)'));
   assert.match(body, /maxSend\(/);
   assert.match(body, /quantumBalanceOf\(n, s, index/);
-  assert.match(body, /qGasShown\(Q_MIN_GAS_COIN\) \* price \* 2n/);
+  // 0.10.15: plus the extra gas of a hybrid transaction when the account has hybrid signatures (0 otherwise)
+  assert.match(body, /\(qGasShown\(Q_MIN_GAS_COIN\) \+ \(await pqExtraFor\(n, address\)\)\) \* price \* 2n/);
 });
 
 // Review QR7 remainder (0.10.8 finish): swap and bridge receivers are checked against the user's own quantum vaults

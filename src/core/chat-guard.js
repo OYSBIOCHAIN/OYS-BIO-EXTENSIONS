@@ -2,7 +2,7 @@
 //   - The fixed key text (word for word the text of explorer/web/src/lib/chat-crypto.js, keyText): its signature makes the chat keys of an
 //     account, which open its messages and write in its name. Sites get it signed only on app.oys.bio and the two explorers.
 //   - Two calls of the chat contract of the network, pinned here: setKey(bytes) with a key of the one shape, and send(address, bytes).
-import { decodeFunctionData, hexToString, isAddress, isHex, parseAbi } from 'viem';
+import { decodeFunctionData, hexToString, isAddress, isHex, parseAbi, stringToHex } from 'viem';
 import { squash } from './private-guard.js';
 
 export const CHAT = { 69797: '0x577560e8de875c80d0cc69f85d147a380377fd68', 69798: '0x19e974916bc8fc45df746afd141d7ebbd6b2a4bc' };
@@ -37,7 +37,9 @@ export function chatTextRequest(data, origin) {
   if (!readsAsChatKeyText(text)) return null;
   if (!CHAT_ORIGINS.includes(origin)) return { refuse: `Only app.oys.bio and explorer.oys.bio may ask for the text that opens OysBio Chat: its signature reads your messages and writes in your name. Nothing was signed.` };
   const m = text.match(/\nAddress: (0x[0-9a-f]{40})\n/);
-  if (!m || text !== chatKeyText(m[1])) return { refuse: 'This is not the text of OysBio Chat word for word. Nothing was signed.' };
+  // byte for byte as well (review 24 Dec 2026, NEW-3): the decoder drops a leading byte order mark, so a text equal after
+  // decoding could still be other bytes; the wallet signs the bytes a site sends
+  if (!m || text !== chatKeyText(m[1]) || (isHex(data) && String(data).toLowerCase() !== stringToHex(chatKeyText(m[1])))) return { refuse: 'This is not the text of OysBio Chat word for word. Nothing was signed.' };
   return { owner: m[1] };
 }
 

@@ -1,5 +1,5 @@
-// OysBio Names in the wallet (0.10.13): an optional, free name for an account, on Mainnet (contract 1.5.0) and Testnet
-// (contract 1.4.0); a wallet without a name works as before; a name on Send always resolves on the chain. On Mainnet the
+// OysBio Names in the wallet (0.10.15): an optional, free name for an account, on Mainnet and Testnet (contract 1.6.0; the
+// older 1.4.0/1.5.0 behaviour is still covered where the wallet reads the version); a wallet without a name works as before; a name on Send always resolves on the chain. On Mainnet the
 // reservation is signed by the account and carries the relay's proof of work (security review 23 Dec 2026, SR-01/SR-13).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress, parseTransaction, parseEther } from 'viem';
 import { load, ui, L, chain, RPC, server } from './fake-chrome.mjs';
-import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning, commitWorkOf, MAX_COMMIT_BITS, namesV15, RELAY_TRIES } from '../src/core/names-net.js';
+import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning, commitWorkOf, MAX_COMMIT_BITS, namesV15, namesV16, REMINT_SAME_BLOCK, isRemintSameBlock, RELAY_TRIES } from '../src/core/names-net.js';
 import { namesTypedData, nameCommitment, nameTokenId, NAME_PERMANENT, commitPowHash, powOk } from '../src/core/names.js';
 import { describeLocal } from '../src/core/requests.js';
 import { encodeFunctionData, parseAbi } from 'viem';
@@ -25,7 +25,10 @@ const CONTRACT = NAMES.testnet.contract.toLowerCase(), MCONTRACT = NAMES.mainnet
 const held = new Map(); // address(lower) -> [name, expiry] of its primary name
 const extra = new Map(); // address(lower) -> [[name, expiry], ...]: its other names (contract 1.4.0: bought ones never expire)
 let freeFrom = 0n; // freeRenewalFrom of every account
-let version = '1.5.0'; // OysBioNames.VERSION (null: the call cannot be read)
+let version = '1.6.0'; // OysBioNames.VERSION (null: the call cannot be read)
+// contract 1.6.0: the registrant of each name is its holder, except the names in `received` (registered by OTHER_REG)
+const received = new Set();
+const OTHER_REG = '0x00000000000000000000000000000000000000bb';
 let lastRelay = null, lastCommit = null, lastCommitUrl = '', lastRelayUrl = '', relayCalls = 0;
 // the explorers' GET /api/names (relay.commitWork) as the tests set it; null: the server cannot be reached
 const info = { testnet: null, mainnet: null };
@@ -51,6 +54,13 @@ chain.call = (c) => {
   if (functionName === 'freeRenewalFrom') return out(freeFrom);
   if (functionName === 'isPermanent') return out(expiryIn(args[0]) === NAME_PERMANENT);
   if (functionName === 'expiryOf') return out(expiryIn(args[0]) || 0n);
+  if (functionName === 'registrant') {
+    const name = nameOfTokenId(BigInt(args[0]));
+    if (received.has(name)) return out(OTHER_REG);
+    for (const [a, v] of held) if (v[0] === name) return out(getAddress(a));
+    for (const [a, l] of extra) for (const v of l) if (v[0] === name) return out(getAddress(a));
+    return out('0x0000000000000000000000000000000000000000');
+  }
   if (functionName === 'namesOf') { const a = args[0].toLowerCase(), l = [...(held.has(a) ? [held.get(a)] : []), ...(extra.get(a) || [])]; return out([l.map((x) => x[0]), l.map((x) => x[1]), BigInt(l.length)]); }
   if (functionName === 'statusOf') { const taken = [...held.values()].some((v) => v[0] === args[0]); return out([taken ? 3 : 2, '0x0000000000000000000000000000000000000000', 0n, '']); }
   return '0x';
@@ -97,15 +107,16 @@ await ui('create', { password: 'a-long-password-1' });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
 const me = (await ui('state')).accounts[0].address;
 
-test('names: per network: Mainnet 1.5.0 and Testnet 1.4.0 on, custom networks never', () => {
-  assert.equal(namesOf(MAINNET).contract, '0xc9f19f884d2c8f37139d2165dff888e6a164c026', 'the live Mainnet registry (1.5.0, chain/mainnet/contracts.json)');
+test('names: per network: Mainnet and Testnet 1.6.0 on, custom networks never', () => {
+  assert.equal(namesOf(MAINNET).contract, '0xa459cb73a9b8d8d8201b989647585eea740c9245', 'the live Mainnet registry (1.6.0 from block 791,704, chain/mainnet/contracts.json)');
   assert.equal(NAMES.mainnet.difficulty, 18);
   assert.equal(NAMES.mainnet.relay, 'https://explorer.oys.bio/api/names/relay');
   assert.equal(NAMES.mainnet.commit, 'https://explorer.oys.bio/api/names/commit');
   assert.equal(NAMES.mainnet.info, 'https://explorer.oys.bio/api/names');
   assert.equal(NAMES.mainnet.commitBits, 18, 'the Mainnet relay default (NAMES_RELAY_COMMIT_BITS_MAINNET)');
-  // Testnet exactly as before: the same registry and relay, and no reservation work
-  assert.equal(namesOf(TESTNET).contract, '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f');
+  // Testnet: the 1.6.0 registry (from block 897,645; 1.4.0 retired), the same relay, and no built-in reservation work
+  assert.equal(namesOf(TESTNET).contract, '0x6983f4c0054bb241ff9fa9460a9633c3bbad5bfd');
+  for (const k of ['mainnet', 'testnet']) assert.match(NAMES[k].contract, /^0x[0-9a-f]{40}$/, 'lower-case, so the comparisons stay simple');
   assert.equal(NAMES.testnet.relay, 'https://explorer-testnet.oys.bio/api/names/relay');
   assert.equal(NAMES.testnet.commit, 'https://explorer-testnet.oys.bio/api/names/commit');
   assert.equal(NAMES.testnet.commitBits, 0);
@@ -165,14 +176,14 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
   assert.equal(NAMES_READ_ABI.some((x) => x.name === 'isPermanent'), true);
   // the account sends a renewal itself only after the relay refused it (SR-04), and never with coins: renew is not payable
   assert.equal(NAMES_WRITE_ABI.find((x) => x.name === 'renew').stateMutability, 'nonpayable');
-  assert.equal(NAMES_WRITE_ABI.filter((x) => x.stateMutability === 'payable').map((x) => x.name).join(), 'register', 'only a further name costs coins');
+  assert.equal(NAMES_WRITE_ABI.filter((x) => x.stateMutability === 'payable').map((x) => x.name).join(), 'register,makePermanent', 'only a further name and Keep forever (1.6.0, the fee once) cost coins');
   assert.doesNotMatch(p, /nm\.renewal|x\.renewal|action: 'renew', name: nm\.name, powNonce, from, network \}\);\s*view\.ask/, 'no per-name renewal price, no paid renewal ask');
   assert.match(bg, /\} else if \(action === 'renew'\) \{[\s\S]{0,400}await renewable\(n, c, nm, address\);\s*fn = 'renew'; args = \[nm, BigInt\(powNonce\)\];/, 'nameTx renew: only a free name in its renewal window, no value');
   // the popup: bought names never expire, the further name is paid once, free renewal only for free names in their window
   assert.match(p, /Buy another name: \$\{esc\(coinsOf\(h\.registrationFee, h\.symbol\)\)\} once/);
   assert.match(p, /No yearly fee, never expires\./);
   assert.match(p, /const forever = \(nm\) => !!\(nm && \(nm\.permanent \|\| isPermanentExpiry\(nm\.expiry\)\)\);/);
-  assert.match(p, /const bought = forever\(nm\), grace = !bought && !!nm\.grace, open = !bought && renewOpen\(h\);/);
+  assert.match(p, /const bought = forever\(nm\), grace = !bought && !!nm\.grace, mine = nm\.renews !== false, open = !bought && mine && renewOpen\(h\);/);
   assert.match(p, /\$\{open \? `<button class="btn ghost" data-act="nm-renew"/, 'Renew free only for a free name whose free renewal is open');
   assert.match(p, /free renewal opens on \$\{dayOf\(h\.freeRenewalFrom\)\}/);
   assert.match(p, /isPermanentExpiry\(view\.expiry\) \? 'Never expires/);
@@ -180,7 +191,7 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
   // the primary name ran out while the account holds a bought name: offer the bought one as primary
   assert.match(p, /function primaryHintHtml\(h\)/);
   assert.match(p, /data-act="nm-primary" data-name="\$\{esc\(pick\.name\)\}" type="button"\$\{busy \? ' disabled' : ''\}>Make \$\{esc\(pick\.name\)\} primary/);
-  assert.match(p, /\$\{primaryHintHtml\(h\)\}/);
+  assert.match(p, /\$\{ask \? '' : primaryHintHtml\(h\)\}/, 'on the Names screen, unless a confirmation is open');
 });
 
 
@@ -255,7 +266,7 @@ test('names (background): reserve first (commitment), then register: signed with
   const legacy = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.deepEqual(legacy.types.Register.map((x) => x.name), ['name', 'owner', 'powNonce', 'nonce', 'deadline']);
   assert.equal(await recoverTypedDataAddress({ ...legacy, signature: lastRelay.sig }), me, 'a 1.4.0 contract gets the 1.4.0 signature');
-  version = '1.5.0'; held.set(me.toLowerCase(), h1);
+  version = '1.6.0'; held.set(me.toLowerCase(), h1);
   const res = await ui('nameResolve', { name: 'arnod07' });
   assert.equal(res.address, me);
   const s = await ui('namesState', {});
@@ -451,7 +462,7 @@ test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warnin
 
 // ---- wallet 0.10.13: Mainnet (contract 1.5.0, relay with SR-01 commit work, SR-04 own renewal) ----
 const today = () => Math.floor(Date.now() / 86400000);
-const mInfo = (bits, utcDay = today(), o = {}) => ({ ok: true, chainId: 69797, contract: NAMES.mainnet.contract, version: '1.5.0', relay: { commitWork: { bits, utcDay } }, ...o });
+const mInfo = (bits, utcDay = today(), o = {}) => ({ ok: true, chainId: 69797, contract: NAMES.mainnet.contract, version: '1.6.0', relay: { commitWork: { bits, utcDay } }, ...o });
 
 test('names 0.10.13: commitWorkOf: the relay rules for its own contract and chain, the built-in ones otherwise, never more than 24 bits', () => {
   const now = Date.now(), d = Math.floor(now / 86400000);
@@ -574,6 +585,92 @@ test('names 0.10.13 (background, SR-04): a name the relay does not renew is rene
   assert.match(p, /free of any fee/);
 });
 
+// ---- contract 1.6.0 (OYS-1172, OYS-1180; live 24 Dec 2026) ----
+test('names 1.6.0 (background): only the registrant renews a free name free; a received one gets Keep forever (makePermanent, the fee once)', async () => {
+  assert.equal(namesV16('1.6.0'), true); assert.equal(namesV16('1.10.0'), true); assert.equal(namesV16('2.0.0'), true);
+  assert.equal(namesV16('1.5.0'), false); assert.equal(namesV16(''), false);
+  const a = me.toLowerCase(), later = BigInt(Math.floor(Date.now() / 1000) + 200 * 86400), gone = BigInt(Math.floor(Date.now() / 1000) - 86400);
+  const before = extra.get(a);
+  extra.set(a, [...(before || []), ['gifted1', later], ['gifted2', gone], ['bought7', NAME_PERMANENT]]);
+  received.add('gifted1'); received.add('gifted2');
+  try {
+    const h = await ui('nameHeld');
+    assert.equal(h.on, true, h.error);
+    assert.equal(h.v16, true);
+    const row = (nm) => h.names.find((x) => x.name === nm);
+    assert.deepEqual([row('arnod07').renews, row('arnod07').keep], [true, false], 'its own free name renews, nothing to keep');
+    assert.deepEqual([row('gifted1').renews, row('gifted1').keep], [false, true], 'a received free name: no Renew, Keep forever');
+    assert.deepEqual([row('gifted2').renews, row('gifted2').keep], [false, false], 'a received name that ran out can no longer be kept');
+    assert.deepEqual([row('bought7').renews, row('bought7').keep], [false, false], 'a bought name needs neither');
+    // Renew of a received name: refused before anything is signed or sent, with the way to keep it
+    const r0 = relayCalls, n0 = chain.sent.length;
+    assert.match((await ui('nameAct', { action: 'renew', name: 'gifted1', powNonce: '9', from: me, network: 'testnet' })).error, /gifted1 came to this account from another one, so it does not renew free[\s\S]*Keep it forever for 1,000 [^ ]+ once/);
+    assert.match((await ui('nameTx', { action: 'renew', name: 'gifted1', powNonce: '9', from: me, network: 'testnet' })).error, /does not renew free/);
+    assert.equal(relayCalls, r0, 'the relay was not asked');
+    // Keep forever: exactly the fee, once, from the account
+    const q = await ui('nameTx', { action: 'permanent', name: 'gifted1', from: me, network: 'testnet' });
+    assert.equal(q.ok, true, q.error);
+    assert.equal(q.price, '1000');
+    assert.match((await ui('nameTx', { action: 'permanent', name: 'gifted1', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 1000/);
+    const s1 = await ui('nameTx', { action: 'permanent', name: 'gifted1', price: '1000', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
+    assert.equal(s1.ok, true, s1.error);
+    const { t, d } = sentCall();
+    assert.equal(d.functionName, 'makePermanent');
+    assert.deepEqual(d.args, ['gifted1']);
+    assert.equal(t.value, parseEther('1000'));
+    assert.equal(chain.sent.length, n0 + 1);
+    assert.match((await ui('nameTx', { action: 'permanent', name: 'gifted2', from: me, network: 'testnet' })).error, /ran out: in its grace period it cannot be kept forever/);
+    assert.match((await ui('nameTx', { action: 'permanent', name: 'bought7', from: me, network: 'testnet' })).error, /already never expires/);
+    // before 1.6.0 there is no makePermanent and every free name renews as before
+    version = '1.5.0';
+    assert.match((await ui('nameTx', { action: 'permanent', name: 'gifted1', from: me, network: 'testnet' })).error, /needs the names contract 1\.6/);
+    const h5 = await ui('nameHeld');
+    assert.equal(h5.v16, false);
+    assert.deepEqual([h5.names.find((x) => x.name === 'gifted1').renews, h5.names.find((x) => x.name === 'gifted1').keep], [true, false]);
+  } finally { version = '1.6.0'; received.clear(); if (before) extra.set(a, before); else extra.delete(a); }
+  const p = src('popup.js');
+  assert.match(p, /data-act="nm-keep" data-name="\$\{esc\(nm\.name\)\}" type="button"\$\{busy \? ' disabled' : ''\} title="Keep forever: \$\{esc\(coinsOf\(h\.fee, h\.symbol\)\)\} once">Keep forever<\/button>/, 'the button: Keep forever; its line gives the fee, once');
+  assert.match(p, /const keep = nm\.keep \?/, 'shown only where the background says so');
+  assert.match(p, /q\.action === 'permanent' \? `Keep <b>/, 'the fee is shown before anything is sent');
+});
+
+test('names 1.6.0 (background): RemintSameBlock answered once is asked again from the next block; other errors are not', async () => {
+  assert.match(REMINT_SAME_BLOCK, /^0x[0-9a-f]{8}$/);
+  assert.equal(isRemintSameBlock({ message: 'x', cause: { message: 'execution reverted', data: REMINT_SAME_BLOCK } }), true);
+  assert.equal(isRemintSameBlock({ message: 'execution reverted', cause: { data: '0x12345678' } }), false);
+  const prev = chain.answer;
+  // after the refused call the chain moves on: every read of the block number is a block later
+  let estimates = 0, block = 0x10, moving = false, fail = false, other = false, remints = 0;
+  chain.answer = (m) => {
+    if (m.method === 'eth_blockNumber') { if (moving) block++; return '0x' + block.toString(16); }
+    if (m.method === 'eth_estimateGas') {
+      estimates++;
+      if (other) return { error: { code: 3, message: 'execution reverted', data: '0x12345678' } };
+      if (fail) { fail = false; moving = true; remints++; return { error: { code: 3, message: 'execution reverted', data: REMINT_SAME_BLOCK } }; }
+    }
+    return prev(m);
+  };
+  try {
+    const base = await ui('nameTx', { action: 'commit', name: 'again07', from: me, network: 'testnet' });
+    assert.equal(base.ok, true, base.error);
+    const per = estimates;
+    estimates = 0; fail = true;
+    const t0 = Date.now();
+    const q = await ui('nameTx', { action: 'commit', name: 'again07', from: me, network: 'testnet' });
+    assert.equal(q.ok, true, q.error);
+    assert.equal(remints, 1);
+    assert.equal(estimates, per + 1, 'asked once more, from the next block');
+    assert.ok(Date.now() - t0 < 14000, 'it waited for the next block, not for the time limit');
+    estimates = 0; other = true;
+    const e = await ui('nameTx', { action: 'commit', name: 'again07', from: me, network: 'testnet' });
+    assert.equal(e.ok, undefined);
+    assert.ok(e.error);
+    assert.equal(estimates, 1, 'another revert is not asked again');
+    assert.equal(remints, 1);
+  } finally { chain.answer = prev; }
+  assert.match(src('background.js'), /!\/still too new\|RemintSameBlock\|same block\/\.test/, 'the relay registration is tried again on it too');
+});
+
 // ---- internal review round 3 (23 Dec 2026): NR3-02, NR3-03, NR3-05, NR3-06 ----
 test('names (review NR3-02/03): cancel unused signatures and the 1.5.0 texts only where the contract is 1.5.0', async () => {
   assert.equal(namesV15('1.5.0'), true); assert.equal(namesV15('1.10.2'), true); assert.equal(namesV15('2.0.0'), true);
@@ -589,10 +686,11 @@ test('names (review NR3-02/03): cancel unused signatures and the 1.5.0 texts onl
     assert.match(q.error, /needs the names contract 1\.5/);
     assert.match((await ui('nameTx', { action: 'cancel', price: '0', maxFee: '1', from: me, network: 'testnet', sign: true })).error, /needs the names contract 1\.5/);
     assert.equal(chain.sent.length, n0, 'nothing was sent');
-    version = '1.5.0';
+    version = '1.6.0';
     const h5 = await ui('nameHeld');
     assert.equal(h5.v15, true);
-  } finally { version = '1.5.0'; }
+    assert.equal(h5.v16, true);
+  } finally { version = '1.6.0'; }
   const p = src('popup.js');
   assert.match(p, /\$\{h\.v15 \? `<button class="link small" data-act="nm-sigs"/, 'the button shows only on 1.5.0');
   assert.match(p, /if \(act === 'nm-sigs'\) \{\s+\/\/[^\n]*\n\s+if \(!h \|\| !h\.v15\) return;/, 'and the action runs only there');
@@ -616,10 +714,10 @@ test('names (review NR3-05): the contract version cannot be read: nothing is sig
     assert.equal(chain.sent.length, n0);
     assert.equal((await ui('nameHeld')).v15, false, 'the Names screen then offers no cancel');
     // read again: the same reservation registers
-    version = '1.5.0';
+    version = '1.6.0';
     const ok = await ui('nameAct', { action: 'register', name: 'noverz7', powNonce: '1', from: me, network: 'testnet' });
     assert.equal(ok.ok, true, ok.error);
-  } finally { version = '1.5.0'; held.delete(a); if (h0) held.set(a, h0); if (x0) extra.set(a, x0); }
+  } finally { version = '1.6.0'; held.delete(a); if (h0) held.set(a, h0); if (x0) extra.set(a, x0); }
 });
 
 test('names (review NR3-06): at most RELAY_TRIES requests to the relay for a registration that stays too new', async () => {

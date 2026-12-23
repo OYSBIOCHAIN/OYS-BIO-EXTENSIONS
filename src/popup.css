@@ -75,7 +75,9 @@ a { color: var(--brand); }
 /* header: the OYS BIO CHAIN logo (horizontal, on-dark; never under 140 px wide), network and lock */
 .top { display: flex; align-items: center; gap: 6px; padding: 14px 16px 10px; min-height: 56px; }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
-.brand .lockup { width: 168px; height: auto; display: block; }
+.brand .lockup { width: 168px; min-width: 140px; height: auto; display: block; }
+/* the network name gets its room first: the logo gives up to 28 px (never under 140 px) */
+.top:has(.net-pill) .brand { min-width: 140px; }
 .brand .product { font-size: 12.5px; font-weight: 500; line-height: 14px; color: var(--muted); padding-left: 10px; border-left: 1px solid var(--line-strong); }
 .pill {
   appearance: none; background: rgba(6, 34, 31, .72); color: var(--ink); border: 1px solid rgba(232, 246, 236, .14);
@@ -83,7 +85,7 @@ a { color: var(--brand); }
 }
 .pill:hover { background-color: rgba(18, 66, 59, .9); border-color: rgba(232, 246, 236, .26); }
 /* the network in the header: its icon (lime dot = the live network), its name, a chevron; opens the picker */
-.net-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 4px 9px 4px 5px; max-width: 126px; min-width: 0; }
+.net-pill { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 4px 8px 4px 5px; max-width: 122px; min-width: 0; flex: none; }
 .top .pill.icon { flex: none; }
 .net-pill .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .net-pill > svg.ic { flex: none; width: 13px; height: 13px; opacity: .7; }
@@ -126,6 +128,7 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .balance small { font-size: 16px; font-weight: 500; color: var(--t2); margin-left: 8px; letter-spacing: -.01em; }
 .balance:has([data-size="m"]) { font-size: 38px; }
 .balance:has([data-size="s"]) { font-size: 31px; }
+.balance:has([data-size="xs"]) { font-size: 26px; flex-wrap: wrap; }
 .wallet-card .fiat { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; margin-top: 3px; font-size: 13.5px; font-weight: 500; color: var(--t2); font-variant-numeric: tabular-nums; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); }
 .wallet-card .muted-band { color: var(--muted); font-weight: 400; }
 .wallet-card .fiat .chg { font-size: 12.5px; }
@@ -386,6 +389,7 @@ img.av.coin { object-fit: cover; box-shadow: none; }
 .s-line input#am { flex: none; width: auto; max-width: 250px; min-width: 36px; field-sizing: content; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; text-align: center; font-size: 46px; font-weight: 500; letter-spacing: -.045em; line-height: 1.15; font-variant-numeric: tabular-nums; caret-color: var(--brand); }
 .s-line input#am[data-size="m"] { font-size: 36px; }
 .s-line input#am[data-size="s"] { font-size: 25px; letter-spacing: -.03em; }
+.s-line input#am[data-size="xs"] { font-size: 20px; letter-spacing: -.03em; }
 .s-line .unit { flex: none; font-size: 16px; font-weight: 500; color: var(--muted); }
 .s-fiat { min-height: 19px; margin: 0 0 2px; text-align: center; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .s-amount .am-hint { text-align: center; }
@@ -720,15 +724,28 @@ html.in-panel #stage video { width: 100%; }
 .balance .bal-coin { width: .62em; height: .62em; margin-right: 10px; align-self: center; flex: none; }
 button.balance.tot { background: none; border: 0; padding: 0; color: inherit; font-family: inherit; cursor: pointer; text-align: left; }
 button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outline-offset: 3px; border-radius: 8px; }
-.wallet-card .split { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; margin-top: 2px; max-width: 100%; overflow: hidden; font-size: 12px; font-weight: 500; color: var(--t2); white-space: nowrap; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); font-variant-numeric: tabular-nums; }
+.wallet-card .split { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; margin-top: 2px; max-width: 100%; font-size: 12px; font-weight: 500; color: var(--t2); white-space: normal; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); font-variant-numeric: tabular-nums; }
+.wallet-card .split > span { white-space: nowrap; }
 .mini-coin { position: relative; display: inline-flex; flex: none; width: 14px; height: 14px; }
 .mini-coin img { width: 14px; height: 14px; }
 .mini-coin.locked svg.ic { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; padding: 1px; border-radius: 50%; background: var(--bg, #06221f); fill: none; stroke: currentColor; stroke-width: 2.4; }
 .s-src { align-items: center; margin-top: 4px; }
 .s-src .chip[aria-pressed="true"] { background: var(--soft-2); color: var(--ink); border-color: rgba(232, 246, 236, .32); }
-.rev-split { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0; font-size: 12.5px; color: var(--t2); }
+.rev-split { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: 0; padding: 0 16px 12px; font-size: 12.5px; color: var(--t2); }
+.rev-split > span { display: inline-flex; align-items: center; gap: 5px; }
 .chips.s-src { display: flex; grid-template-columns: none; gap: 6px; }
 .chips.s-src .chip { padding: 4px 10px; }
+.pq-list { margin: 6px 0 0 16px; padding: 0; font-size: 12.5px; }
+.pq-list li { margin: 5px 0; }
+/* 0.10.15: hybrid signatures, one line on the home card (only once the network's fork is active). Teal like the
+   other quiet marks; lime only on the action (Enable, Move). The card grows by that line (height auto), the list below gives the room. */
+.pq-line { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 20px; margin-top: 1px; font-size: 11.5px; color: var(--t2); white-space: nowrap; overflow: hidden; text-shadow: 0 1px 10px rgba(3, 21, 19, .9); }
+.pq-line b { flex: none; font-weight: 600; color: var(--brand); }
+.pq-ic { flex: none; display: inline-flex; color: var(--brand); }
+.pq-ic svg.ic { width: 13px; height: 13px; }
+.pq-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+button.btn.pq-on, button.btn.pq-move { flex: none; min-height: 32px; padding: 4px 12px; font-size: 12px; line-height: 16px; }
+button.btn.pq-move { margin-top: 4px; }
 
 /* OysBio Names (0.10.12): an optional wallet name; the address always stays next to it */
 .oname { font-weight: 650; letter-spacing: .01em; color: var(--brand); }
@@ -762,3 +779,169 @@ button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outl
 #nm-ask .row, #nt-warn b { margin-top: 8px; }
 #nm-ask .row { display: flex; gap: 8px; }
 #nt-warn { word-break: break-all; }
+/* 0.10.15: the actions of a held name wrap and stay visible (the row's ellipsis rule hid Release) */
+.nm-row .grow > .nm-acts { display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; overflow: visible; }
+.nm-row .grow > .small { white-space: normal; }
+/* the account name shortens on its own; "Active" always stays in view */
+.acc-main .grow > span:first-child { display: flex; align-items: center; min-width: 0; }
+.acc-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc .tag { flex: none; }
+/* the proof of work: a thin teal bar under its words, and the reminder to keep the window open */
+.nm-work { display: flex; flex-direction: column; gap: 6px; }
+.nm-work progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 999px; background: rgba(232, 246, 236, .12); overflow: hidden; }
+.nm-work progress::-webkit-progress-bar { background: rgba(232, 246, 236, .12); border-radius: 999px; }
+.nm-work progress::-webkit-progress-value { background: var(--brand); border-radius: 999px; transition: width .3s ease; }
+/* the vault part of the Home split opens the quantum vault */
+.split-q { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin: -9px 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; text-decoration: underline dotted rgba(232, 246, 236, .35); text-underline-offset: 3px; }
+.split-q:hover { color: var(--ink); }
+/* 0.10.15: Welcome and Unlock carry "| Wallet" inline, as every other screen does */
+.hero .brand { margin: 0; }
+/* the Total and the account/vault line stay readable over the rings */
+.balance small { color: var(--ink); text-shadow: 0 1px 2px rgba(3, 21, 19, .95), 0 1px 14px rgba(3, 21, 19, .95); }
+.wallet-card .split, .wallet-card .fiat { color: var(--ink); text-shadow: 0 1px 2px rgba(3, 21, 19, .95), 0 1px 14px rgba(3, 21, 19, .95); }
+/* a main button that cannot be pressed yet (Take this name, Review…) clearly looks it: an outline, no ivory */
+button.btn:not(.ghost):disabled, button.btn:not(.ghost):disabled:hover { opacity: 1; background: transparent; color: var(--muted); border: 1px dashed rgba(232, 246, 236, .26); box-shadow: none; cursor: not-allowed; }
+/* small links and icon buttons: at least 32 px tall to tap, without moving the layout */
+.addr { height: 32px; margin-block: -3px; }
+.list-foot > button.link, .group-head > button.link, button.link[data-act="disconnect"], button.link[data-act="nm-sigs"], button.link[data-view="reset"] { padding-block: 8px; margin-block: -8px; }
+a[href*="wallet-privacy"] { padding-block: 9px; }
+.g-edit { width: 32px; height: 32px; margin-block: -3px; }
+.qaddr { padding-block: 9px; margin-block: -9px; }
+/* no text under 11 px */
+.count, .av, .adot, .badge, .acc .tag, .nm-tag, .br-route .tag { font-size: 11px; }
+/* Settings: one screen of tiles; long groups open their own screen */
+.nav-set.tiles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px; padding: 2px 14px; }
+.nav-set.tiles .nav-row { gap: 9px; padding: 7px 0; min-height: 44px; }
+.nav-set.tiles .nav-row:nth-child(2) { border-top: 0; }
+.nav-set.tiles .nav-row .fi { width: 30px; height: 30px; }
+.nav-set.tiles .nav-row .fi svg.ic { width: 15px; height: 15px; }
+.nav-set.tiles:has(#pq-settings) .nav-row { min-height: 38px; padding: 3px 0; }
+.nav-set.tiles .nav-row b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set p.small + p.small { margin-top: 6px; }
+/* Review fits one screen: coin beside the amount, first-time warning above the fee list */
+.pad:has(.rev) .head { min-height: 44px; }
+.rev-sum { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; column-gap: 10px; padding: 10px 16px 9px; }
+.rev-sum .av, .rev-sum .nic { width: 30px; height: 30px; margin: 0; }
+.rev-sum b { font-size: 32px; }
+.rev-sum span.val { grid-column: 1 / -1; margin-top: 1px; }
+.rev-sum:has(+ .rev-split) { padding-bottom: 6px; }
+.rev-split { gap: 1px; padding-bottom: 9px; }
+.rev-way { padding: 10px 16px 11px; }
+.rev-way .stop + .stop { margin-top: 8px; }
+.rev-way .rail::after { top: 31px; }
+.rev-way .rail i { height: 14px; }
+.rev-way .stop .mono.full { margin-top: 2px; line-height: 1.4; }
+.rev-first { display: flex; gap: 7px; align-items: flex-start; margin: 0; padding: 7px 16px; border-top: 1px solid var(--line); background: var(--warn-bg); color: var(--warn); font-size: 12.5px; line-height: 1.4; }
+.rev-first svg.ic { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.rev .kv { padding: 9px 16px 10px; gap: 4px 12px; }
+/* Names fits one screen: one-line help (More opens the rest), the four actions of a name on one row */
+.nm-help { margin: -2px 2px 0; line-height: 1.45; }
+.nm-help summary { list-style: none; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.nm-help summary::-webkit-details-marker { display: none; }
+.nm-help summary u { color: var(--brand); text-decoration: none; }
+.nm-help[open] summary { margin-bottom: 4px; }
+.nm-row { padding: 7px 0; }
+.nm-row .grow { gap: 3px; }
+.nm-row .grow > .nm-acts { gap: 5px; }
+.nm-row .nm-acts .btn { padding: 6px 8px; font-size: 11.5px; }
+#nm-primary-hint { padding: 9px 12px; font-size: 12.5px; line-height: 1.4; }
+#nm-primary-hint .row { margin-top: 7px; }
+#nm-primary-hint .btn { min-height: 34px; padding-block: 7px; }
+/* Accounts fits one screen: tighter rows and groups; the name card keeps "Runs until … (n days)" on one line */
+#app[data-screen="accounts"] .pad { gap: 8px; }
+.group { padding: 8px 14px 3px; }
+.group-head { padding-bottom: 5px; }
+.acc { padding: 1px 0; }
+.acc-main { padding: 5px 6px 5px 0; }
+.nm-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 0; padding: 10px 14px; }
+.nm-card .grow { display: contents; }
+.nm-card .grow > span:first-child { grid-column: 1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-card .grow > b { grid-column: 1; grid-row: 2; }
+.nm-card .grow > span:last-child { grid-column: 1 / -1; grid-row: 3; white-space: nowrap; }
+.nm-card > .nm-acts { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.nm-add { padding-block: 9px; }
+/* Send fits one screen: the asset row names the network, tighter boxes, quick picks only while To is empty,
+   an error already shown under To is not repeated */
+.pad:has(.sendbox) .head { min-height: 40px; padding-bottom: 0; }
+.s-asset { padding: 8px 14px; }
+.s-amount { padding: 9px 16px 10px; }
+.s-line input#am { font-size: 42px; }
+.chips { margin-top: 6px; }
+.s-to { padding: 9px 14px 11px; }
+.s-to input#to { padding: 10px 12px; }
+.s-to:has(#to:not(:placeholder-shown)) .s-pick { display: none; }
+/* Quantum vault fits one screen: tighter facts, card, waiting transfer and actions */
+#app[data-screen="quantum"] .pad { gap: 8px; }
+#app[data-screen="quantum"] .facts li { padding: 6px 0; }
+#app[data-screen="quantum"] .kv.flat { padding: 10px 14px; }
+#app[data-screen="quantum"] .pad > p.small { font-size: 12px; line-height: 1.4; margin: 0 2px; }
+.qcard { gap: 6px; padding: 12px 16px 10px; }
+.qkeyrow { padding-top: 8px; }
+.qwait { display: block; padding: 9px 12px; }
+.qwait .btn { display: block; margin-top: 7px; padding: 6px 15px; }
+#app[data-screen="quantum"] .actions.three { padding: 0; }
+#app[data-screen="quantum"] .action { gap: 5px; }
+#app[data-screen="quantum"] .action .fi { width: 42px; height: 42px; }
+/* Receive with a name and Welcome fit one screen; "Wallet" stays readable over the rings */
+.qr-card:has(.r-oname) { padding: 14px 16px 12px; }
+.qr-card:has(.r-oname) .qr { width: 164px; height: 164px; margin-bottom: 10px; }
+#app[data-screen="welcome"] .hero { height: 190px; margin-bottom: 6px; }
+.hero .brand .product { color: var(--ink); text-shadow: 0 1px 8px rgba(3, 26, 23, .9); }
+/* Home follow-ups: the card grows instead of squeezing the account button; the total is a 32 px target;
+   the OYS line "In the account · +X in vault" wraps instead of being cut */
+.wallet-card { height: auto; min-height: 158px; }
+.wallet-card > * { flex-shrink: 0; }
+button.balance.tot { min-height: 32px; }
+.item.as-btn[data-asset=""] .grow > span + span { white-space: normal; line-height: 1.3; }
+/* round 2 of the no-scroll pass */
+.nav-set.tiles .nav-row { min-height: 42px; padding-block: 6px; }
+#app[data-screen="accounts"] .pad { gap: 6px; }
+#app[data-screen="accounts"] .acc { padding: 0; }
+#app[data-screen="accounts"] .acc-main { padding: 4px 6px 4px 0; gap: 10px; }
+#app[data-screen="accounts"] .acc .av { width: 32px; height: 32px; }
+#app[data-screen="accounts"] .acc-copy, #app[data-screen="accounts"] .acc-edit { height: 32px; }
+#app[data-screen="accounts"] .group { padding-top: 6px; }
+#app[data-screen="accounts"] .group-head { padding-bottom: 3px; }
+#app[data-screen="accounts"] .nm-card { padding-block: 8px; }
+.rev-sum b { font-size: 30px; }
+.rev-split { padding-bottom: 7px; }
+.rev-way { padding: 9px 16px 10px; }
+#app[data-screen="quantum"] .facts { padding: 0 16px; }
+#app[data-screen="quantum"] .facts li { padding: 5px 0; }
+#app[data-screen="quantum"] .kv.flat { padding: 8px 14px; row-gap: 5px; }
+.nm-row .nm-acts .btn { min-height: 32px; }
+.chip { min-height: 32px; }
+.chips.s-src .chip { min-height: 32px; }
+#nm-primary-hint { padding: 8px 11px; font-size: 12px; }
+#nm-primary-hint .row { margin-top: 6px; }
+#nm-primary-hint .btn { min-height: 32px; padding-block: 6px; }
+/* the name card: the name and its run time; the list below says whose it is (Active) */
+.nm-card .grow > b { grid-row: 1; }
+.nm-card .grow > span:last-child { grid-row: 2; }
+.nm-card > .nm-acts { grid-row: 1 / span 2; }
+/* no primary name: the hint above already gives the price, so the help line under the list steps aside */
+.pad:has(#nm-primary-hint) .nm-help { display: none; }
+/* the hybrid enrolment fits one screen: the intro, the four main points, More for every point in full */
+.pq-enrol { padding: 10px 14px; font-size: 12px; line-height: 1.4; }
+.pq-enrol > p { margin: 0; }
+.pq-enrol .pq-before { margin-top: 6px; }
+.pq-key { margin-top: 2px; }
+.pq-key li { margin: 1px 0; }
+.pq-more { margin-top: 4px; line-height: 1.45; }
+.pq-more summary { display: flex; align-items: center; gap: 6px; min-height: 32px; list-style: none; cursor: pointer; }
+.pq-more summary::-webkit-details-marker { display: none; }
+.pq-more summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pq-more summary u { flex: none; color: var(--brand); text-decoration: none; }
+.pq-more p { margin: 6px 0 0; }
+.pq-checks { margin-top: 6px; }
+.pq-checks .ntoggle { min-height: 34px; margin: 4px 0 0; padding: 3px 10px; font-size: 12px; line-height: 1.35; border-radius: 12px; }
+/* Read all open: the intro and the short points step aside, the full text scrolls inside its own box */
+.pq-enrol:has(.pq-more[open]) .pq-intro, .pq-enrol:has(.pq-more[open]) .pq-key { display: none; }
+.pq-enrol:has(.pq-more[open]) .pq-before { margin-top: 0; }
+.pq-all { max-height: 132px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.pq-more .pq-close, .pq-more[open] .pq-open { display: none; }
+.pq-more[open] .pq-close { display: inline; }
+/* the hybrid line on Home: the detail moves to its own line when the label and the detail do not fit side by side */
+#pq-slot { align-self: stretch; min-width: 0; }
+.pq-line:has(> b) { flex-wrap: wrap; row-gap: 0; }
+.pq-line:has(> b) .pq-d { flex: none; }

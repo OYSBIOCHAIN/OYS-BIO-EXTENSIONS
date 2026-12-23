@@ -3,6 +3,7 @@
 // between. Since 0.10.0 they open in the wallet's own window (?in=popup), with Back to the wallet, Private | Chat and the network at the top;
 // a long piece of work can go on in Chrome's side panel (?in=panel), which stays open while other tabs are used. Without ?in, a tab (0.9).
 import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { getAddress } from 'viem';
 import Shielded from './app/pages/Shielded.vue';
 import Chat from './app/pages/Chat.vue';
 import { NET, VIEW, MODE, pageHref } from './net.js';
@@ -16,7 +17,7 @@ pinContract(NET.chat);
 
 const password = ref(''), ready = ref(false), sideNote = ref('');
 const other = NET.key === 'mainnet' ? { net: 'testnet', name: 'Testnet' } : { net: 'mainnet', name: 'OysBio Chain' };
-const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
+const short = (a) => { if (!a) return ''; let c = a; try { c = getAddress(a); } catch {} return `${c.slice(0, 6)}…${c.slice(-4)}`; }; // checksummed, as in the popup
 const inWallet = MODE !== 'tab';
 const canSide = MODE === 'popup' && !!(globalThis.chrome && chrome.sidePanel && chrome.sidePanel.open);
 async function open() { const p = password.value; password.value = ''; await unlock(p); }

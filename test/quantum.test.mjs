@@ -489,9 +489,10 @@ test('QV-4, QV-5, QV-7: the screens claim no verified contract, name the vault n
   assert.doesNotMatch(screen, /contract is verified|(?<!un)verified on the explorer|is verified/i);
   assert.match(screen, /It has been audited internally; an external audit will be commissioned once funding is available\. Your vault may show as unverified on the explorer/);
   assert.doesNotMatch(ui, /not audited|has not been audited|no independent security audit/i, 'the audit wording of the fix-all of 24 Dec 2026');
-  assert.match(screen, /Switch to OysBio Mainnet/);
+  assert.match(screen, /Switch to \$\{esc\(netNm\('mainnet'\)\)\}/);
+  assert.match(screen, /\(Mainnet\), where the vault is a trial/);
   assert.match(screen, /uses real OYS/);
-  assert.match(screen, /'OysBio Testnet' : 'OysBio Mainnet'\} only/);
+  assert.match(screen, /\$\{q\.networkName\} only/);
   assert.match(screen, /coins sent to it on another network are lost/);
   // the ordinary Send refuses the user's own vault on a network where it does not exist
   const bg = fs.readFileSync(path.join(HERE, '..', 'src', 'background.js'), 'utf8');

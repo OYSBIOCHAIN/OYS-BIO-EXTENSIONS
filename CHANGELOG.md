@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.10.13 — 2026-12-24
+## 0.10.15 — 2026-12-25
+
+- Wallet names on Mainnet and Testnet with OysBio Names 1.6.0 (Mainnet 0xa459cb73a9b8d8d8201b989647585eea740c9245, Testnet 0x6983f4c0054bb241ff9fa9460a9633c3bbad5bfd): the first name is free and gasless, a further name costs 1,000 OYS once (Testnet 1,000 tOYS) and never expires.
+- A free name renews free only for the account that registered it; a received free name is kept by paying the fee once to make it permanent (makePermanent), or it runs out at its expiry.
+- Mainnet names taken before are on the 1.6.0 registry with the same holder, expiry and primary name.
+- Includes everything listed under 0.10.13 (never released): Send to a name, signed reservations with the relay's proof of work, cancel unused name signatures, fewer relay requests, the names relay in the privacy policy.
+- Hybrid accounts ("Protected by two keys", hybrid signatures ECDSA + ML-DSA-44, transaction type 0x50) built in and hidden until the fork of each network: Testnet block 920,000, Mainnet block 840,000.
+- Display: the popup screens fit without scrolling (Settings in tiles; recovery phrase, password, connected sites and About on their own screens); Send keeps the typed amount and recipient; Release stays visible on a name; the Active tag stays in view; large balances and long network names fit; Review shows the account and vault parts on their own lines; the proof of work of a name shows a bar and can be stopped; the OYS row says "In the account · +X in vault"; the vault sends to a wallet name; the Private page shows the checksummed address; better contrast, 32 px tap targets, no text under 11 px.
+- With hybrid signatures on: the wallet's own Private and Chat pages keep working, app.oys.bio still gets the private pool unlock, names are taken, renewed and released from the account itself, a Quantum vault balance can be moved into the account, and the service keys of OysBio (Safe owners, co-signers, attestors, bridge validators, deployers) are never enrolled.
+
+## 0.10.13 — not released (included in 0.10.15)
 
 - Wallet names on Mainnet (OysBio Names 1.5.0): the first name is free and gasless, renewals are free, a further name costs 1,000 OYS once and never expires; Send accepts a name on Mainnet and shows the address read from the contract with "name verified on chain".
 - Mainnet reservations are signed by the account and carry the relay's proof of work (the bits the relay states, at most 24; nothing is sent when it asks for more).

@@ -40,6 +40,7 @@ export const server = http.createServer((q, r) => {
       const gp = typeof chain.gasPrice === 'function' ? chain.gasPrice() : chain.gasPrice;
       const A = { eth_chainId: '0x110a5', eth_blockNumber: '0x10', eth_getTransactionCount: '0x' + (chain.nonce ? chain.nonce() : 1).toString(16), eth_estimateGas: '0x5208', eth_gasPrice: '0x' + gp.toString(16), eth_maxPriorityFeePerGas: '0x1', eth_getBalance: '0x' + (10n ** 24n).toString(16), eth_getCode: chain.code };
       let result = A[m.method];
+      if (chain.answer) { const a = await chain.answer(m); if (a !== undefined) return a && a.error ? { jsonrpc: '2.0', id: m.id, error: a.error } : { jsonrpc: '2.0', id: m.id, result: a }; }
       if (m.method === 'eth_getBlockByNumber') result = { number: '0x10', hash: '0x' + '1'.repeat(64), parentHash: '0x' + '0'.repeat(64), baseFeePerGas: '0x' + gp.toString(16), gasLimit: '0x1c9c380', gasUsed: '0x0', timestamp: '0x1', transactions: [], difficulty: '0x1', extraData: '0x', logsBloom: '0x', miner: '0x' + '0'.repeat(40), mixHash: '0x' + '0'.repeat(64), nonce: '0x0', receiptsRoot: '0x' + '0'.repeat(64), sha3Uncles: '0x' + '0'.repeat(64), size: '0x1', stateRoot: '0x' + '0'.repeat(64), transactionsRoot: '0x' + '0'.repeat(64), uncles: [] };
       if (m.method === 'eth_call') { result = chain.call(m.params[0]); if (result && result.error) return { jsonrpc: '2.0', id: m.id, error: result.error }; }
       if (chain.answer) { const x = await chain.answer(m); if (x !== undefined) return { jsonrpc: '2.0', id: m.id, result: x }; }
@@ -55,6 +56,6 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 export const RPC = `http://127.0.0.1:${server.address().port}`;
 const W = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'); const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'oys-wallet-unit-'));
 const common = { bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'error', define: { __OYS_SOON__: 'false' }, banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } };
-export async function load(entry, out, plugins = []) { await build({ ...common, entryPoints: [path.join(W, 'src', entry)], outfile: path.join(TMP, out), plugins }); return import(pathToFileURL(path.join(TMP, out))); }
+export async function load(entry, out, plugins = [], define = {}) { await build({ ...common, define: { ...common.define, ...define }, entryPoints: [path.join(W, 'src', entry)], outfile: path.join(TMP, out), plugins }); return import(pathToFileURL(path.join(TMP, out))); }
 export const ui = (action, args = {}) => new Promise((res) => ev.message[0]({ type: 'oys-ui', action, args }, { id: 'ext', url: 'chrome-extension://ext/popup.html' }, res));
 export const page = (id, method, params, o = {}) => new Promise((res) => ev.message[0]({ type: 'oys-rpc', id, method, params }, { id: 'ext', url: (o.origin || 'https://shop.example') + '/', origin: o.origin || 'https://shop.example', tab: { id: o.tab || 7 }, documentId: o.doc || 'doc1' }, res));

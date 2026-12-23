@@ -1,6 +1,6 @@
 # OysBio Wallet Privacy Policy
 
-Version of 24 December 2026 (wallet 0.10.13). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
+Version of 24 December 2026 (wallet 0.10.15). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
 published in the Chrome Web Store.
 
 ## In short

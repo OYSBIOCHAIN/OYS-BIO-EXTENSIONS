@@ -1,9 +1,12 @@
-// OysBio Names in the wallet (0.10.13; contract 1.5.0 on Mainnet, 1.4.0 on Testnet): where the registry is on each network,
+// OysBio Names in the wallet (0.10.15; contract 1.6.0 on Mainnet and Testnet): where the registry is on each network,
 // and the small pure pieces the popup and the background share. A name is an NFT (ERC-721): the first name of an account is
-// free and gasless, lasts a period and renews free (one free renewal per account per period, any free name it holds); each
+// free and gasless, lasts a period and renews free for the account that registered it (one free renewal per account per
+// period; contract 1.6.0: a free name received from another account does not renew, its holder keeps it by paying the fee
+// once with makePermanent, or it runs out); each
 // further name is bought once for the contract's fee (1,000 OYS) from the account itself and never expires (no yearly fee,
 // never renewed); every name can be transferred. A name is optional: with no contract on a network the wallet shows nothing
 // of it, and a wallet without a name works exactly as before.
+import { keccak256, stringToHex } from 'viem';
 import { parseNameInput, shortAddress, isValidName, nameTokenId, NAME_PERMANENT, isPermanentExpiry } from './names.js';
 
 // info: GET /api/names of the explorer (the wallet reads only the relay's rule for a reservation from it, commitWork);
@@ -11,13 +14,30 @@ import { parseNameInput, shortAddress, isValidName, nameTokenId, NAME_PERMANENT,
 // SR-13): the Mainnet relay takes a reservation only when the account signed it and with its proof of work; the Testnet
 // relay asks for no work.
 export const NAMES = {
-  testnet: { contract: '0x8a5a55f55ebe65770bafb0364ab3c02dc6ade62f', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', info: 'https://explorer-testnet.oys.bio/api/names', difficulty: 18, commitBits: 0 },
-  mainnet: { contract: '0xc9f19f884d2c8f37139d2165dff888e6a164c026', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', info: 'https://explorer.oys.bio/api/names', difficulty: 18, commitBits: 18 },
+  // Names 1.6.0 (24 Dec 2026, source-verified): Testnet from block 897,645 (1.4.0 retired), Mainnet from block 791,704 (the
+  // names of the retired 1.5.0 copied with their holders). Update only these two addresses when the registry moves again.
+  testnet: { contract: '0x6983f4c0054bb241ff9fa9460a9633c3bbad5bfd', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', info: 'https://explorer-testnet.oys.bio/api/names', difficulty: 18, commitBits: 0 },
+  mainnet: { contract: '0xa459cb73a9b8d8d8201b989647585eea740c9245', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', info: 'https://explorer.oys.bio/api/names', difficulty: 18, commitBits: 18 },
 };
 
 // whether a names contract VERSION ("1.5.0") is 1.5 or later: cancel unused signatures (useNonce), the Register signature binds
 // the reservation secret, the price follows the primary name, a received name never becomes primary. '' (not read) is not.
 export const namesV15 = (v) => /^(1\.([5-9]|\d\d)|[2-9]|\d\d)\./.test(String(v || ''));
+// 1.6.0 or later (OYS-1172, OYS-1180): only the registrant of a free name renews it free (else NotRegistrant); its holder can
+// make it permanent with makePermanent, paying exactly the fee once; a name burnt in a block cannot be registered again in
+// that block (RemintSameBlock: a call in the block right after a release may still see it; the next block passes)
+export const namesV16 = (v) => /^(1\.([6-9]|\d\d)|[2-9]|\d\d)\./.test(String(v || ''));
+// the selector of RemintSameBlock() and whether an error (or its causes) carries it
+export const REMINT_SAME_BLOCK = keccak256(stringToHex('RemintSameBlock()')).slice(0, 10);
+export function isRemintSameBlock(e) {
+  for (let x = e, i = 0; x && i < 10; x = x.cause, i++) {
+    const d = typeof x.data === 'string' ? x.data : x.data && typeof x.data.data === 'string' ? x.data.data : '';
+    if (d.toLowerCase().startsWith(REMINT_SAME_BLOCK) || /RemintSameBlock/.test(String(x.message || '')) || String(x.message || '').toLowerCase().includes(REMINT_SAME_BLOCK)) return true;
+  }
+  return false;
+}
+// the words for a free name this account received (1.6.0): it does not renew free; it can be kept for the fee, once
+export const notRegistrantText = (name, fee, symbol) => `${name} came to this account from another one, so it does not renew free: only the account that registered it renews it free. Keep it forever for ${fee} ${symbol} once (Keep forever), or it runs out on its date. Nothing was signed.`;
 // The most requests the wallet sends the relay for one registration (review NR3-06): the relay takes 20 an hour per address,
 // and the wallet waits for the reservation's blocks before the first one, so a refusal as "still too new" is rare.
 export const RELAY_TRIES = 3;
@@ -59,11 +79,13 @@ export const NAMES_READ_ABI = [
   { type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'isPermanent', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'bool' }] },
+  // contract 1.6.0: the address that registered a free name (its token id as bytes32); only it renews the name free
+  { type: 'function', name: 'registrant', stateMutability: 'view', inputs: [{ name: '', type: 'bytes32' }], outputs: [{ name: '', type: 'address' }] },
   { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'VERSION', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'string' }] },
 ];
 
-// the calls an account sends itself (a further name, the primary name, a transfer). A renewal is always free of the fee and
+// the calls an account sends itself (a further name, the primary name, a transfer, 1.6.0 Keep forever). A renewal is always free of the fee and
 // goes by the relay; only a name the account received by a transfer in its current period is renewed by the account itself
 // (the relay answers 409 for it, SR-04): still no fee, the account pays only the network fee (renew is not payable)
 export const NAMES_WRITE_ABI = [
@@ -74,6 +96,8 @@ export const NAMES_WRITE_ABI = [
   { type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable', inputs: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [] },
   // contract 1.5.0 (review IR-4): voids every name signature of the account that is not used yet
   { type: 'function', name: 'useNonce', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  // contract 1.6.0 (OYS-1180): the holder of a free name that has not run out pays exactly the fee once; it never expires then
+  { type: 'function', name: 'makePermanent', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
 ];
 
 // the name inside an ERC-721 token id of the names contract (its characters, left-aligned in 32 bytes), or '' if none

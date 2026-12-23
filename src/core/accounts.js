@@ -42,6 +42,14 @@ export function signerOf(vault, i) {
   return a.type === 'hd' ? mnemonicToAccount(phraseOf(vault, a.phrase), { addressIndex: a.index }) : privateKeyToAccount(a.key);
 }
 
+// The phrase and BIP-44 index of an account of a recovery phrase, for the keys the wallet makes from the phrase itself
+// (hybrid signatures, core/pq-account.js); null for an account imported with a private key.
+export function hdSourceOf(vault, i) {
+  const a = vault && vault.accounts[i];
+  if (!a || a.type !== 'hd') return null;
+  return { mnemonic: phraseOf(vault, a.phrase), index: a.index };
+}
+
 export const walletsOf = (vault) => [...(vault.mnemonic ? [{ id: 0, name: vault.mainName || 'Wallet 1' }] : []), ...(vault.phrases || []).map((p) => ({ id: p.id, name: p.name }))];
 
 export const publicAccounts = (vault) => vault.accounts.map((a, i) => ({ name: a.name, type: a.type, wallet: a.type === 'hd' ? a.phrase || 0 : null, address: signerOf(vault, i).address }));
