@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.11 — 2026-12-23
+
+- Private page: the prover checks every circuit file against SHA-256 values fixed in its own build (the same as circuits.json), as on app.oys.bio; a changed file is refused and nothing is proven.
+- Quantum vault opens from Settings; the home screen has one balance (the total of the account and the vault), with no separate vault tab.
+
 ## 0.10.10 — 2026-12-23
 
 - Privacy pools (Testnet): the key request of the privacy pool page (typed data PrivateBalance) is signed only for https://app.oys.bio, only with the exact fields and the pinned entrypoint, as the wallet's own object. Other sites and other forms of it, also as a text to sign, are refused.
@@ -8,8 +13,6 @@
 - Content security policy in the wallet window (connect only to the wallet itself) and the Private page (connect only to the two OysBio explorers), stricter than the manifest, which keeps https: for the RPC a user adds.
 - Built-in contract addresses reconciled with chain/<network>/contracts.json and checked on chain (Multi-Send on both networks, holder and validator staking and the bridge swap on the Testnet).
 - Quantum vault: version 0.2.0 (gas check after the call data is copied) is prepared with its own keys, and used only on a network where a reference vault is deployed and pinned. Deployed nowhere yet, so new vaults keep 0.1.1.
-- Private page: the prover checks every circuit file against SHA-256 values fixed in its own build (the same as circuits.json), as on app.oys.bio; a changed file is refused and nothing is proven.
-- Quantum vault opens from Settings; the home screen has one balance (the total of the account and the vault), with no separate vault tab.
 - Texts: "audited internally; an external audit will be commissioned once funding is available".
 
 ## 0.10.9 — 2026-12-23

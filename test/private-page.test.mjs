@@ -82,7 +82,7 @@ test('WP1: the side-panel button asks before it closes the window while a list i
   assert.match(v, /function toSide\(\) \{\s*if \(!mayLeave\(\)\) return;/);
 });
 
-// OYS-932 (0.10.10): the prover worker checks every circuit file against SHA-256 values fixed in its own build (shielded-pins.js),
+// OYS-932 (0.10.11): the prover worker checks every circuit file against SHA-256 values fixed in its own build (shielded-pins.js),
 // and those values are the wallet's own circuits.json, so a changed file is refused even when a list beside it was changed too.
 test('the worker pins the circuit files, and the pins are the ones of circuits.json', async () => {
   assert.ok(FILES.includes('lib/shielded-pins.js'));

@@ -214,7 +214,7 @@ test('QR7: site transactions, bridges and sends use the one cached own-vault lis
   assert.match(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'dex.js'), 'utf8'), /args: \[minOut, path, me, deadline\]/);
 });
 
-// 0.10.10 (owner, 23 Dec): one place for the vault. The home screen shows one balance (the total) and no separate
+// 0.10.11 (owner, 23 Dec): one place for the vault. The home screen shows one balance (the total) and no separate
 // Quantum vault tab; the vault opens from Settings, so anyone with OYS in a vault can still withdraw.
 test('home footer has no quantum vault entry; Settings still opens the vault', () => {
   const p = read('popup.js');
