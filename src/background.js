@@ -24,8 +24,8 @@ import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
 import { keysFrom } from './private/app/lib/chat-crypto.js';
-import { normalizeName, isValidName, parseNameInput, namesTypedData, nameCommitment, newSecret, COMMIT_BLOCKS } from './core/names.js';
-import { namesOf, namesTyped, NAMES_READ_ABI, NAME_STATUS } from './core/names-net.js';
+import { normalizeName, isValidName, parseNameInput, namesTypedData, nameCommitment, newSecret, nameTokenId, COMMIT_BLOCKS } from './core/names.js';
+import { namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, NAME_STATUS, nameCallNote } from './core/names-net.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -1244,8 +1244,11 @@ const uiActions = {
     const c = namesOf(n);
     if (!c) throw new Error('Wallet names are not on this network.');
     if (!['register', 'renew', 'release'].includes(action)) throw new Error('Unknown name action.');
-    const nm = action === 'release' ? undefined : normalizeName(name);
-    if (nm !== undefined && !isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    // since 1.3.0 an account may hold several names: a release names the one it frees
+    const nm = normalizeName(name);
+    if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    // the free relay takes only a first name: an account that holds one buys a further name itself (nameTx)
+    if (action === 'register' && (await nameRead(n, c, 'registrationFee', [address])) > 0n) throw new Error('This account already holds a name. A further name is bought from the account itself.');
     const worked = action !== 'release';
     if (worked && !/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
     const key = `${n.key}:${address.toLowerCase()}:${nm}`;
@@ -1263,7 +1266,80 @@ const uiActions = {
     if (rc.status !== 'success') throw new Error('The name transaction failed on the chain. Nothing changed.');
     namesCache.key = '';
     const [held, expiry] = await nameRead(n, c, 'heldBy', [address]);
-    return { hash: j.txHash, name: held, expiry: Number(expiry) };
+    return { hash: j.txHash, name: held, expiry: Number(expiry), done: action === 'release' ? 0 : Number(await nameRead(n, c, 'expiryOf', [nm]).catch(() => 0n)) };
+  },
+  // every name the selected account holds (contract 1.3.0), with what a further name and each renewal cost
+  async nameHeld() {
+    const { address, l } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const n = netOf(l), c = namesOf(n);
+    if (!c) return { on: false };
+    const [[names, expiries, total], [primary], regFee, fee, freeFrom] = await Promise.all([
+      nameRead(n, c, 'namesOf', [address, 0n, 50n]), nameRead(n, c, 'heldBy', [address]), nameRead(n, c, 'registrationFee', [address]), nameRead(n, c, 'fee'), nameRead(n, c, 'freeRenewalFrom', [address]),
+    ]);
+    const t = Math.floor(Date.now() / 1000);
+    const list = names.map((name, i) => ({ name, expiry: Number(expiries[i]), grace: Number(expiries[i]) <= t, primary: name === primary }));
+    const fees = await Promise.all(list.map((x) => nameRead(n, c, 'renewalFee', [x.name, address]).catch(() => fee)));
+    list.forEach((x, i) => { x.renewal = formatEther(fees[i]); });
+    return { on: true, network: n.key, address, names: list, total: Number(total), primary: primary || '', registrationFee: formatEther(regFee), fee: formatEther(fee), freeRenewalFrom: Number(freeFrom), symbol: n.symbol };
+  },
+  // what the account sends itself (contract 1.3.0): commit + register of a further name (with the fee), a paid renewal, the
+  // primary name, a transfer. Without sign: the quote (network fee and the coins that go with it). With sign: sent, but only
+  // with the network fee and the price the screen showed (price: the coins, maxFee: the network fee), and for a transfer only
+  // to the address typed twice. Waits for the receipt.
+  async nameTx({ action, name, to, again, powNonce, price, maxFee, from, network, sign: yes } = {}) {
+    const { account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(from, address);
+    const n = reviewedNet(l, { network }, true);
+    const c = namesOf(n);
+    if (!c) throw new Error('Wallet names are not on this network.');
+    const nm = normalizeName(name);
+    if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    const key = `${n.key}:${address.toLowerCase()}:${nm}`;
+    let fn, args, value = 0n, secret;
+    if (action === 'commit') {
+      secret = newSecret();
+      fn = 'commit'; args = [nameCommitment(nm, address, secret, n.id, c.contract)];
+    } else if (action === 'register') {
+      const committed = nameCommits.get(key);
+      if (!committed || !committed.own || Date.now() - committed.at > 86_000_000) throw new Error('This name was not reserved first (or the wallet was closed meanwhile). Start again.');
+      if (!/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+      value = await nameRead(n, c, 'registrationFee', [address]);
+      if (value === 0n) throw new Error('The first name of an account is free: take it with the free way. Nothing was sent.');
+      fn = 'register'; args = [nm, BigInt(powNonce), committed.secret];
+    } else if (action === 'renew') {
+      if (!/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+      value = await nameRead(n, c, 'renewalFee', [nm, address]);
+      fn = 'renew'; args = [nm, BigInt(powNonce)];
+    } else if (action === 'primary') {
+      fn = 'setPrimary'; args = [nm];
+    } else if (action === 'transfer') {
+      const t = String(to || '').trim();
+      if (!isAddress(t, { strict: false })) throw new Error('Enter the full address to send the name to (0x and 40 characters).');
+      if (String(again || '').trim().toLowerCase() !== t.toLowerCase()) throw new Error('The two addresses differ. Nothing was sent.');
+      if (t.toLowerCase() === address.toLowerCase()) throw new Error('That is this account. Nothing was sent.');
+      if (t.toLowerCase() === c.contract.toLowerCase()) throw new Error('That is the names contract itself: the name would be lost. Nothing was sent.');
+      fn = 'safeTransferFrom'; args = [address, getAddress(t), nameTokenId(nm)];
+    } else throw new Error('Unknown name action.');
+    const tx = { to: getAddress(c.contract), data: encodeFunctionData({ abi: NAMES_WRITE_ABI, functionName: fn, args }), value };
+    if (!yes) {
+      // a commitment with a throwaway secret costs the same gas as the real one
+      return { ...(await feeQuote(n, tx, address)), action, name: nm, price: formatEther(value), symbol: n.symbol };
+    }
+    // never more coins than the screen showed (the fee is fixed in the contract; a renewal's price follows the primary name)
+    if (String(price ?? '') !== formatEther(value)) throw new Error(`The price is now ${formatEther(value)} ${n.symbol}. Nothing was sent. Look at it again.`);
+    const hash = await sendFrom(account, n, tx, needShownFee(maxFee));
+    const rc = await reader(n).waitForTransactionReceipt({ hash, timeout: 90_000 });
+    if (rc.status !== 'success') throw new Error('The name transaction failed on the chain. Nothing changed but the network fee.');
+    namesCache.key = '';
+    if (action === 'commit') {
+      nameCommits.set(key, { secret, at: Date.now(), own: true });
+      const ready = rc.blockNumber + BigInt(COMMIT_BLOCKS);
+      for (let i = 0; i < 90 && (await reader(n).getBlockNumber()) < ready; i++) await new Promise((s2) => setTimeout(s2, 1000));
+    }
+    if (action === 'register') nameCommits.delete(key);
+    return { hash, name: nm, expiry: Number(await nameRead(n, c, 'expiryOf', [nm]).catch(() => 0n)) };
   },
   // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap
   // the private bridge: read only (the private balance and its proofs live in the OysBio app)
@@ -1845,6 +1921,8 @@ const uiActions = {
     try {
       const tx = dappTx(p.payload.tx, address, n);
       describe = await describeCall(n, tx).catch(() => null);
+      const nmNote = nameCallNote(describeLocal(tx), namesOf(n), tx);
+      if (nmNote) describe = { ...(describe || {}), nameNote: nmNote };
       return { describe, quote: await feeQuote(n, tx, address) };
     } catch (e) {
       return { describe, quoteError: e.shortMessage || e.message, priceAt: await priceAt(n).catch(() => null) };

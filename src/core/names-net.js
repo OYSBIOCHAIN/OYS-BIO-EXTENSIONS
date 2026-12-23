@@ -1,10 +1,11 @@
-// OysBio Names in the wallet (0.10.12): where the registry is on each network, and the small pure pieces the
-// popup and the background share. A name is optional: with no contract on a network (Mainnet until its address is
+// OysBio Names in the wallet (0.10.12, contract 1.3.0): where the registry is on each network, and the small pure pieces the
+// popup and the background share. Since 1.3.0 a name is an NFT (ERC-721): the first name of an account is free and gasless,
+// each further name costs the contract's fee (1,000 OYS) paid from the account itself, and a name can be transferred. A name is optional: with no contract on a network (Mainnet until its address is
 // filled in here) the wallet shows nothing of it, and a wallet without a name works exactly as before.
-import { parseNameInput, shortAddress } from './names.js';
+import { parseNameInput, shortAddress, isValidName, nameTokenId } from './names.js';
 
 export const NAMES = {
-  testnet: { contract: '0x33298aa2d92a3e5bae9a49b5e8bf774dbb1fbe2a', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
+  testnet: { contract: '0x41a812f565e941b722b1c059f714e57b76038313', relay: 'https://explorer-testnet.oys.bio/api/names/relay', commit: 'https://explorer-testnet.oys.bio/api/names/commit', difficulty: 18 },
   mainnet: { contract: '', relay: 'https://explorer.oys.bio/api/names/relay', commit: 'https://explorer.oys.bio/api/names/commit', difficulty: 0 },
 };
 
@@ -21,7 +22,50 @@ export const NAMES_READ_ABI = [
   { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'difficulty', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint8' }] },
   { type: 'function', name: 'expiryOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'namesOf', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }, { name: 'start', type: 'uint256' }, { name: 'max', type: 'uint256' }], outputs: [{ name: 'names', type: 'string[]' }, { name: 'expiries', type: 'uint64[]' }, { name: 'total', type: 'uint256' }] },
+  { type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'renewalFee', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
 ];
+
+// the calls an account sends itself (a further name, a paid renewal, the primary name, a transfer)
+export const NAMES_WRITE_ABI = [
+  { type: 'function', name: 'commit', stateMutability: 'nonpayable', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [] },
+  { type: 'function', name: 'register', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renew', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'setPrimary', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
+  { type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable', inputs: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [] },
+];
+
+// the name inside an ERC-721 token id of the names contract (its characters, left-aligned in 32 bytes), or '' if none
+export function nameOfTokenId(id) {
+  let h;
+  try { h = BigInt(id).toString(16).padStart(64, '0'); } catch { return ''; }
+  if (h.length !== 64) return '';
+  let s = '';
+  for (let i = 0; i < 64; i += 2) {
+    const b = parseInt(h.slice(i, i + 2), 16);
+    if (!b) { if (/[^0]/.test(h.slice(i))) return ''; break; }
+    s += String.fromCharCode(b);
+  }
+  return isValidName(s) && nameTokenId(s) === BigInt(id) ? s : '';
+}
+
+// The warning for a transfer of a name, the same in the wallet's own Transfer screen and on any site's request.
+export const transferWarning = (name, to) => `After this, payments sent to ${name} go to ${to}.`;
+
+// A site's transaction that moves or lets somebody move a name of the built-in contract (NAMES-05, 1.3.0): the name and the
+// strong warning, or null. d is what core/requests.js read from the data (describeLocal); c the registry of the network.
+export function nameCallNote(d, c, tx) {
+  if (!d || !c || !tx || !tx.to || String(tx.to).toLowerCase() !== c.contract.toLowerCase()) return null;
+  const id = d.action === 'nft' ? d.ids && d.ids[0] : d.action === 'transfer' || d.action === 'approve' ? d.amount : null;
+  if (d.action === 'approveAll') return d.approved ? { name: '', text: `This lets ${d.operator} move every wallet name this account holds. Whoever moves a name decides where payments sent to it go.` } : null;
+  const name = id == null ? '' : nameOfTokenId(id);
+  if (!name) return null;
+  if (d.action === 'approve') return { name, text: `This lets ${d.spender} take the wallet name ${name} at any time. Whoever takes it decides where payments sent to ${name} go.` };
+  return { name, text: transferWarning(name, d.to) };
+}
 
 export const NAME_STATUS = ['invalid', 'reserved', 'available', 'active', 'grace', 'lookalike'];
 
@@ -33,7 +77,7 @@ export function statusWords(s, name) {
     case 'grace': return { tone: 'bad', text: `${name} is taken (its holder can still renew it)` };
     case 'lookalike': return { tone: 'bad', text: `Too close to ${s.conflict || 'a name in use'}, which is taken` };
     case 'reserved': return { tone: 'bad', text: `${name} is reserved` };
-    default: return { tone: 'bad', text: '5 to 10 letters or digits, one hyphen inside at most' };
+    default: return { tone: 'bad', text: '5 to 10 letters (a-z) or digits (0-9), nothing else' };
   }
 }
 
@@ -51,7 +95,7 @@ export function expiryWords(expiry, now = Date.now()) {
   if (!ms) return '';
   const days = Math.floor((ms - now) / 86400000);
   const date = new Date(ms).toISOString().slice(0, 10);
-  return days >= 0 ? `Free until ${date} (${days} day${days === 1 ? '' : 's'})` : `Ran out on ${date}: renew within ${30 + days} days or it is freed`;
+  return days >= 0 ? `Runs until ${date} (${days} day${days === 1 ? '' : 's'})` : `Ran out on ${date}: renew within ${30 + days} days or it is freed`;
 }
 
 // A site asking the wallet to sign an OysBio Names message (eth_signTypedData_v4). A Release signature lets whoever holds

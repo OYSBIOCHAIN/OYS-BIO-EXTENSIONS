@@ -1,14 +1,17 @@
 // OysBio Names: the client rules of contracts/src/OysBioNames.sol (docs/oysbio-names.md). One file, copied unchanged to
 // explorer/web/src/lib/names.js and wallet/src/core/names.js (contracts/test/names.test.mjs checks that the copies are equal).
-//   - a name (optional for every wallet; a wallet works the same without one): 5 to 10 characters of a-z and 0-9, at most
-//     one hyphen that is neither first nor last. The name alone is the alias, for example "arnod07";
+//   - a name (optional for every wallet; a wallet works the same without one): 5 to 10 characters of a-z and 0-9 only (no
+//     hyphen or other sign since contract 1.3.0). The name alone is the alias, for example "arnod07";
 //     A name may not start with "0x", so it can never be mistaken for the start of an address;
-//   - its skeleton (look-alike form): 0->o, 1->l, i->l, 5->s, 8->b, w->vv, hyphen dropped, then the pairs rn->m, vv->w, cl->d
+//   - its skeleton (look-alike form): 0->o, 1->l, i->l, 5->s, 8->b, w->vv, then the pairs rn->m, vv->w, cl->d
 //     (left to right, after the single letters, so c1 and ci also become d); the contract refuses a name whose
 //     skeleton is held by another name, and any name whose skeleton starts with a reserved word or contains the brand.
 //   - registering: a proof of work of nameDifficulty(name) bits (more for short names), a commitment (commit) and its reveal
 //     at least COMMIT_BLOCKS blocks later, so nobody who sees the registration waiting can take the name first; renewing
 //     needs a new proof of work (round = the current expiry), no commitment (contract 1.2.0).
+//   - contract 1.3.0: every name is an ERC-721 token (token id = nameTokenId(name)) that can be transferred or sold; the
+//     first name of an address is free, each further name costs the contract's `fee` (1,000 OYS), sent with register;
+//     the primary name renews free once a period (freeRenewalFrom), other renewals cost `fee`.
 //   Apps always show the address a name resolves to (short form) next to the name before anything is sent.
 // only @noble/hashes (keccak), so the same file runs in the contracts tests, the explorer pages and the wallet
 import { keccak_256 } from '@noble/hashes/sha3.js';
@@ -29,7 +32,7 @@ const PAIRS = { rn: 'm', vv: 'w', cl: 'd' };
 // the look-alike form of any string of allowed characters (validity is checked by the callers). Every w is read as vv
 // first, so "vw", "wv" and "vvv" fold to one skeleton (contract 1.2.0, internal security review 24 Dec 2026, NAMES-01)
 const skel = (raw) => {
-  const m = [...raw].filter((c) => c !== '-').flatMap((c) => (c === 'w' ? ['v', 'v'] : [SKEL[c] || c]));
+  const m = [...raw].flatMap((c) => (c === 'w' ? ['v', 'v'] : [SKEL[c] || c]));
   let out = '';
   for (let i = 0; i < m.length; i++) {
     const p = i + 1 < m.length ? PAIRS[m[i] + m[i + 1]] : undefined;
@@ -45,14 +48,23 @@ export const STATUS = ['invalid', 'reserved', 'available', 'active', 'grace', 'l
 export const NAMES_ABI = [
   { type: 'function', name: 'commit', stateMutability: 'nonpayable', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'commits', stateMutability: 'view', inputs: [{ name: '', type: 'bytes32' }], outputs: [{ name: 'blockNumber', type: 'uint64' }, { name: 'time', type: 'uint64' }] },
-  { type: 'function', name: 'register', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'register', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'registerFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'powNonce', type: 'uint256' }, { name: 'secret', type: 'bytes32' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
-  { type: 'function', name: 'renew', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renew', stateMutability: 'payable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'renewFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'powNonce', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'difficultyOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'uint8' }] },
-  { type: 'function', name: 'release', stateMutability: 'nonpayable', inputs: [], outputs: [] },
-  { type: 'function', name: 'releaseFor', stateMutability: 'nonpayable', inputs: [{ name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [] },
+  { type: 'function', name: 'release', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
+  { type: 'function', name: 'releaseFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [] },
   { type: 'function', name: 'heldBy', stateMutability: 'view', inputs: [{ name: 'addr', type: 'address' }], outputs: [{ name: 'name', type: 'string' }, { name: 'expiry', type: 'uint64' }] },
+  { type: 'function', name: 'setPrimary', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [] },
+  { type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable', inputs: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [] },
+  { type: 'function', name: 'ownerOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ name: '', type: 'address' }] },
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'namesOf', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }, { name: 'start', type: 'uint256' }, { name: 'max', type: 'uint256' }], outputs: [{ name: 'names', type: 'string[]' }, { name: 'expiries', type: 'uint64[]' }, { name: 'total', type: 'uint256' }] },
+  { type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'registrationFee', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'renewalFee', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'freeRenewalFrom', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }], outputs: [{ name: '', type: 'uint64' }] },
   { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
   { type: 'function', name: 'difficulty', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint8' }] },
   { type: 'function', name: 'addressOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'address' }] },
@@ -73,7 +85,7 @@ export function normalizeName(s) {
 
 /** True when `name` (already lower case) is a valid name. */
 export function isValidName(name) {
-  return typeof name === 'string' && /^(?=.{5,10}$)(?!0x)[a-z0-9]+(-[a-z0-9]+)?$/.test(name);
+  return typeof name === 'string' && /^(?=.{5,10}$)(?!0x)[a-z0-9]+$/.test(name);
 }
 
 /** The look-alike form of a valid name, or '' for an invalid one. */
@@ -147,6 +159,12 @@ export function nameCommitment(name, owner, secret, chainId, contract) {
   return hexOf(keccak_256(bytesOf(enc)));
 }
 
+/** The ERC-721 token id of a valid name (contract 1.3.0): the name's characters as a left-aligned 32-byte number. */
+export function nameTokenId(name) {
+  if (!isValidName(name)) throw new Error('nameTokenId: not a valid name');
+  return BigInt(hexOf(new TextEncoder().encode(name)).padEnd(66, '0'));
+}
+
 /** A new random 32-byte secret for a commitment (0x hex). */
 export function newSecret() {
   const b = new Uint8Array(32);
@@ -201,7 +219,7 @@ export function namesTypedData(kind, { chainId, contract, name, owner, powNonce,
   const domain = { name: 'OysBio Names', version: '1', chainId: Number(chainId), verifyingContract: contract };
   if (kind === 'register') return { domain, primaryType: 'Register', types: { Register: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
   if (kind === 'renew') return { domain, primaryType: 'Renew', types: { Renew: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
-  if (kind === 'release') return { domain, primaryType: 'Release', types: { Release: [{ name: 'owner', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { owner, nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  if (kind === 'release') return { domain, primaryType: 'Release', types: { Release: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, nonce: BigInt(nonce), deadline: BigInt(deadline) } };
   throw new Error('namesTypedData: unknown kind ' + kind);
 }
 
@@ -209,12 +227,12 @@ export function namesTypedData(kind, { chainId, contract, name, owner, powNonce,
 
 /**
  * Candidate alternatives for a taken name, in order (each valid, none with the same skeleton as the wish or as each other):
- * name + digit, name-x style, name + letter, shortened forms. The caller checks each with statusOf and shows the first
+ * name + digit, name + short word, name + letter, shortened forms. The caller checks each with statusOf and shows the first
  * three that are Available.
  */
 export function suggestionCandidates(wish) {
-  const base = normalizeName(wish).replace(/[^a-z0-9-]/g, '');
-  const plain = base.replace(/-/g, '');
+  const base = normalizeName(wish).replace(/[^a-z0-9]/g, '');
+  const plain = base;
   const out = [];
   // no alternatives for a reserved wish: "wallet7" would still pose as something official
   if (isValidName(base) && isReservedName(base)) return out;
@@ -229,9 +247,9 @@ export function suggestionCandidates(wish) {
   const stem = plain.slice(0, 8);
   for (const d of ['07', '7', '2', '3', '4', '6', '9']) add(stem + d);
   const stem7 = plain.slice(0, 7);
-  for (const t of ['x', 'go', 'id', 'hq', 'me']) add(stem7 + '-' + t);
+  for (const t of ['x', 'go', 'id', 'hq', 'me']) add((stem7 + t).slice(0, 10));
   for (const c of ['x', 'z', 'y', 'q', 'k']) add(stem.slice(0, 9) + c);
-  for (const t of ['my', 'go', 'hey']) add(t + '-' + plain.slice(0, 10 - t.length - 1));
+  for (const t of ['my', 'go', 'hey']) add(t + plain.slice(0, 10 - t.length));
   if (plain.length < 5) for (const pad of ['xy', 'app', 'one', 'pro']) add((plain + pad).slice(0, 10));
   return out;
 }

@@ -2,12 +2,15 @@
 
 ## 0.10.12 — 2026-12-23
 
-- Wallet names (Testnet): an optional, free name for an account, 5 to 10 letters or digits (for example arnod07), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.
+- Wallet names (Testnet): an optional name for an account, 5 to 10 letters (a-z) or digits (0-9) and nothing else (for example arnod07), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.
 - The name is shown in the header, the account list and Receive (large name, the full address under it, a copy button for each, the QR code of the address).
 - Send accepts a name: the wallet reads its address from the contract, always shows the address next to the name with "name verified on chain", and warns the first time you send to a name.
-- Free to take, renew (every 365 days) and release: the account signs, the OysBio relay pays the fee. Names that look alike (0/o, 1/l/i, 5/s, 8/b, rn/m, vv/w, cl/d) cannot both be taken, and a name never starts with 0x, so it cannot be mistaken for an address.
-- Taking a name is two short steps: a hidden reservation, then the name itself a few seconds later, so nobody who sees the request can take the name first. Shorter names need more work from the device (5 characters: a few minutes; 8 to 10: a few seconds), for registering and for renewing. New Testnet registry 0x33298aa2.
+- The first name is free to take and its renewal (every 365 days) is free: the account signs, the OysBio relay pays the fee. Names that look alike (0/o, 1/l/i, 5/s, 8/b, rn/m, vv/w, cl/d) cannot both be taken, and a name never starts with 0x, so it cannot be mistaken for an address.
+- Taking a name is two short steps: a hidden reservation, then the name itself a few seconds later, so nobody who sees the request can take the name first. Shorter names need more work from the device (5 characters: a few minutes; 8 to 10: a few seconds), for registering and for renewing.
 - Only app.oys.bio and the OysBio explorers can ask the wallet to sign a names message, only for the built-in registry and for at most a day; the request window shows the site that asks.
+- Names are NFTs (OysBio Names 1.3.0, new Testnet registry 0x41a812f5). Accounts, Manage names lists every name the account holds, with Make primary, Renew, Transfer and Release.
+- Buy another name: an account that already holds a name can buy more for 1,000 tOYS each, paid from the account; the price is shown before signing, and the wallet refuses to sign if it changed. The primary name renews free; any other name renews for 1,000 tOYS a year.
+- Transfer asks for the new address twice and shows "After this, payments sent to <name> go to <new address>." The same warning shows when a site asks the wallet to move or approve a name.
 - Mainnet shows nothing of names until its registry is live.
 
 ## 0.10.11 — 2026-12-23

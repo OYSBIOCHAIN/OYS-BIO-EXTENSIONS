@@ -5,10 +5,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress } from 'viem';
+import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress, parseTransaction, parseEther } from 'viem';
 import { load, ui, L, chain, RPC, server } from './fake-chrome.mjs';
-import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, recipientKind, statusWords, expiryWords } from '../src/core/names-net.js';
-import { namesTypedData, nameCommitment } from '../src/core/names.js';
+import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, nameOfTokenId, nameCallNote, transferWarning } from '../src/core/names-net.js';
+import { namesTypedData, nameCommitment, nameTokenId } from '../src/core/names.js';
+import { describeLocal } from '../src/core/requests.js';
+import { encodeFunctionData, parseAbi } from 'viem';
+const ERC721_EXTRA = parseAbi(['function transferFrom(address from, address to, uint256 tokenId)', 'function approve(address to, uint256 tokenId)', 'function setApprovalForAll(address operator, bool approved)']);
 
 after(() => { server.close(); setTimeout(() => process.exit(), 50).unref(); });
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +31,13 @@ chain.call = (c) => {
   if (functionName === 'nonces') return out(0n);
   if (functionName === 'heldBy') return out(held.get(args[0].toLowerCase()) || ['', 0n]);
   if (functionName === 'addressOf') { const e = [...held.entries()].find(([, v]) => v[0] === args[0]); return out(e ? getAddress(e[0]) : '0x0000000000000000000000000000000000000000'); }
+  const FEE = parseEther('1000');
+  if (functionName === 'fee') return out(FEE);
+  if (functionName === 'registrationFee') return out(held.has(args[0].toLowerCase()) ? FEE : 0n);
+  if (functionName === 'renewalFee') return out((held.get(args[1].toLowerCase()) || [])[0] === args[0] ? 0n : FEE);
+  if (functionName === 'freeRenewalFrom') return out(0n);
+  if (functionName === 'expiryOf') return out(1830000000n);
+  if (functionName === 'namesOf') { const h = held.get(args[0].toLowerCase()); return out(h ? [[h[0]], [h[1]], 1n] : [[], [], 0n]); }
   if (functionName === 'statusOf') { const taken = [...held.values()].some((v) => v[0] === args[0]); return out([taken ? 3 : 2, '0x0000000000000000000000000000000000000000', 0n, '']); }
   return '0x';
 };
@@ -35,7 +45,8 @@ const TX = '0x' + 'cd'.repeat(32), TXC = '0x' + 'ce'.repeat(32);
 // the commitment is mined in block 14; the fake chain is at block 16, so the registration may follow at once
 const receipt = (hash, blockNumber) => ({ transactionHash: hash, transactionIndex: '0x0', blockHash: '0x' + '1'.repeat(64), blockNumber, from: '0x' + '0'.repeat(40), to: CONTRACT, cumulativeGasUsed: '0x1', gasUsed: '0x1', effectiveGasPrice: '0x1', contractAddress: null, logs: [], logsBloom: '0x' + '0'.repeat(512), status: '0x1', type: '0x2' });
 chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' && m.params[0] === TX ? receipt(TX, '0x10')
-  : m.method === 'eth_getTransactionReceipt' && m.params[0] === TXC ? receipt(TXC, '0xe') : undefined);
+  : m.method === 'eth_getTransactionReceipt' && m.params[0] === TXC ? receipt(TXC, '0xe')
+  : m.method === 'eth_getTransactionReceipt' ? receipt(m.params[0], '0xe') : undefined);
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, o) => {
   if (String(url) === NAMES.testnet.commit) {
@@ -56,7 +67,7 @@ const me = (await ui('state')).accounts[0].address;
 test('names: optional per network: Mainnet hidden while its address is empty, Testnet on, custom networks never', () => {
   assert.equal(namesOf(MAINNET), NAMES.mainnet.contract ? NAMES.mainnet : null);
   if (!NAMES.mainnet.contract) assert.equal(namesOf(MAINNET), null);
-  assert.equal(namesOf(TESTNET).contract, '0x33298aa2d92a3e5bae9a49b5e8bf774dbb1fbe2a');
+  assert.equal(namesOf(TESTNET).contract, '0x41a812f565e941b722b1c059f714e57b76038313');
   assert.equal(NAMES.testnet.difficulty, 18);
   assert.equal(namesOf({ key: 'testnet', oysbio: false, id: 69798 }), null, 'a custom network named testnet gets no registry');
   assert.equal(namesOf({ key: 'mine', oysbio: true }), null);
@@ -72,7 +83,7 @@ test('names: what was typed in To: an address stays an address, a name is a name
   assert.match(statusWords({ status: 'lookalike', conflict: 'arnod07' }, 'arn0d07').text, /Too close to arnod07/);
   assert.equal(statusWords({ status: 'active' }, 'arnod07').tone, 'bad');
   const now = Date.parse('2026-12-23T00:00:00Z');
-  assert.match(expiryWords(now / 1000 + 10 * 86400, now), /Free until 2027-01-02 \(10 days\)/);
+  assert.match(expiryWords(now / 1000 + 10 * 86400, now), /Runs until 2027-01-02 \(10 days\)/);
   assert.match(expiryWords(now / 1000 - 5 * 86400, now), /renew within 25 days/);
   assert.equal(expiryWords(0), '');
 });
@@ -88,7 +99,7 @@ test('names: optional in the popup: Skip on the name step, no name step where th
   assert.match(p, /data-act="name-skip"/);
   assert.match(p, /\? 'Skip' : 'Cancel'/);
   assert.match(p, /r && r\.on \? go\('pickName', \{ first: true, pick: \{ q: '' \} \}\) : go\('home'\)/, 'backup-done goes home where names are off');
-  assert.match(p, /if \(act === 'name-skip'\) return go\(view\.first \? 'home' : 'accounts'\)/);
+  assert.match(p, /if \(act === 'name-skip'\) return view\.paid \? openNames\(\) : go\(view\.first \? 'home' : 'accounts'\)/);
   assert.match(p, /const nmOn = \(\) => !!\(nmState && nmState\.on/, 'nothing of names shows unless the registry answered on');
   assert.match(p, /!\/\^0x\/i\.test\(v\.to\.trim\(\)\)/, 'input starting with 0x is always an address, never a name');
   assert.match(p, /name verified on chain/);
@@ -140,7 +151,10 @@ test('names (background): reserve first (commitment), then register: signed with
   assert.equal(lastRelay.powNonce, '12345');
   assert.equal(nameCommitment('arnod07', me, lastRelay.secret, 69798, NAMES.testnet.contract), lastCommit.commitment, 'the registration reveals the reserved name');
   // the secret is used once: a second registration needs a new reservation
+  assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /already holds a name/, 'the relay takes a first name only');
+  const h0 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
   assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /not reserved first/);
+  held.set(me.toLowerCase(), h0);
   const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.equal(await recoverTypedDataAddress({ ...typed, signature: lastRelay.sig }), me, 'the signature is the account\'s own');
   const res = await ui('nameResolve', { name: 'arnod07' });
@@ -185,4 +199,91 @@ test('names (sites): only the OysBio sites may ask for a names signature, for th
   // the background asks before showing and again before signing
   const bg = src('background.js');
   assert.equal((bg.match(/namesTyped\(/g) || []).length, 2);
+});
+
+// ---- contract 1.3.0: names are NFTs; a further name is paid from the account; transfers warn ----
+const sentCall = () => { const t = parseTransaction(chain.sent[chain.sent.length - 1]); return { t, d: decodeFunctionData({ abi: NAMES_WRITE_ABI, data: t.data }) }; };
+
+test('names 1.3.0 (background): the free relay takes no second name; the account holds its names; release names the name', async () => {
+  assert.ok(held.has(me.toLowerCase()), 'the earlier test registered arnod07');
+  lastRelay = null;
+  await ui('nameCommit', { name: 'second7', from: me, network: 'testnet' });
+  assert.match((await ui('nameAct', { action: 'register', name: 'second7', powNonce: '1', from: me, network: 'testnet' })).error, /already holds a name/);
+  assert.equal(lastRelay, null, 'nothing went to the relay');
+  const h = await ui('nameHeld');
+  assert.equal(h.on, true);
+  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.renewal]), [['arnod07', true, '0']]);
+  assert.equal(h.registrationFee, '1000');
+  assert.equal(h.fee, '1000');
+  assert.match((await ui('nameAct', { action: 'release', from: me, network: 'testnet' })).error, /Not a wallet name/, 'a release names the name');
+});
+
+test('names 1.3.0 (background): a further name: own commitment, then register with exactly the price shown', async () => {
+  const q = await ui('nameTx', { action: 'commit', name: 'second7', from: me, network: 'testnet' });
+  assert.equal(q.ok, true, q.error);
+  assert.equal(q.price, '0');
+  const n0 = chain.sent.length;
+  assert.match((await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1000', maxFee: q.maxFee, from: me, network: 'testnet', sign: true })).error, /not reserved first/);
+  const c = await ui('nameTx', { action: 'commit', name: 'second7', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
+  assert.equal(c.ok, true, c.error);
+  assert.equal(sentCall().d.functionName, 'commit');
+  assert.equal(chain.sent.length, n0 + 1);
+  const qr = await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', from: me, network: 'testnet' });
+  assert.equal(qr.price, '1000');
+  // a lower price than the contract asks: nothing is sent
+  assert.match((await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1', maxFee: qr.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 1000/);
+  assert.match((await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1000', from: me, network: 'testnet', sign: true })).error, /network fee first/);
+  assert.equal(chain.sent.length, n0 + 1);
+  const r = await ui('nameTx', { action: 'register', name: 'second7', powNonce: '5', price: '1000', maxFee: qr.maxFee, from: me, network: 'testnet', sign: true });
+  assert.equal(r.ok, true, r.error);
+  const { t, d } = sentCall();
+  assert.equal(d.functionName, 'register');
+  assert.equal(d.args[0], 'second7');
+  assert.equal(t.value, parseEther('1000'), 'exactly the fee');
+  assert.equal(nameCommitment('second7', me, d.args[2], 69798, NAMES.testnet.contract), decodeFunctionData({ abi: NAMES_WRITE_ABI, data: parseTransaction(chain.sent[n0]).data }).args[0]);
+  // a renewal of a name that is not the primary one costs the fee; the primary one, nothing
+  assert.equal((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).price, '1000');
+  assert.equal((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
+});
+
+test('names 1.3.0 (background): a transfer goes only to the address typed twice, never to the account itself', async () => {
+  const to = '0x' + '5a'.repeat(20);
+  const base = { action: 'transfer', name: 'arnod07', from: me, network: 'testnet' };
+  assert.match((await ui('nameTx', { ...base, to, again: '0x' + '5b'.repeat(20) })).error, /two addresses differ/);
+  assert.match((await ui('nameTx', { ...base, to: me, again: me })).error, /this account/);
+  assert.match((await ui('nameTx', { ...base, to: NAMES.testnet.contract, again: NAMES.testnet.contract })).error, /names contract itself/);
+  assert.match((await ui('nameTx', { ...base, to: '0x12', again: '0x12' })).error, /full address/);
+  const q = await ui('nameTx', { ...base, to, again: to.toUpperCase().replace('0X', '0x') });
+  assert.equal(q.ok, true, q.error);
+  const r = await ui('nameTx', { ...base, to, again: to, price: '0', maxFee: q.maxFee, sign: true });
+  assert.equal(r.ok, true, r.error);
+  const { t, d } = sentCall();
+  assert.equal(d.functionName, 'safeTransferFrom');
+  assert.deepEqual([d.args[0], d.args[1], d.args[2]], [me, getAddress(to), nameTokenId('arnod07')]);
+  assert.equal(t.value ?? 0n, 0n);
+});
+
+test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warning; token ids read back to names', () => {
+  const c = namesOf(TESTNET), to = '0x' + '77'.repeat(20);
+  assert.equal(nameOfTokenId(nameTokenId('arnod07')), 'arnod07');
+  assert.equal(nameOfTokenId(1n), '');
+  assert.equal(nameOfTokenId(nameTokenId('abcde') + 1n), '');
+  const tx = (functionName, args) => ({ to: c.contract, data: encodeFunctionData({ abi: [...NAMES_WRITE_ABI, ...ERC721_EXTRA], functionName, args }) });
+  const n1 = nameCallNote(describeLocal(tx('safeTransferFrom', [me, to, nameTokenId('arnod07')])), c, tx('safeTransferFrom', [me, to, nameTokenId('arnod07')]));
+  assert.equal(n1.text, transferWarning('arnod07', getAddress(to)));
+  assert.equal(n1.text, `After this, payments sent to arnod07 go to ${getAddress(to)}.`);
+  const t2 = tx('transferFrom', [me, to, nameTokenId('arnod07')]);
+  assert.match(nameCallNote(describeLocal(t2), c, t2).text, /After this, payments sent to arnod07 go to/);
+  const t3 = tx('approve', [to, nameTokenId('arnod07')]);
+  assert.match(nameCallNote(describeLocal(t3), c, t3).text, /take the wallet name arnod07/);
+  const t4 = tx('setApprovalForAll', [to, true]);
+  assert.match(nameCallNote(describeLocal(t4), c, t4).text, /move every wallet name/);
+  // another contract: not ours
+  assert.equal(nameCallNote(describeLocal({ ...t2, to: '0x' + '88'.repeat(20) }), c, { ...t2, to: '0x' + '88'.repeat(20) }), null);
+  const bg = src('background.js'), p = src('popup.js');
+  assert.match(bg, /const nmNote = nameCallNote\(describeLocal\(tx\), namesOf\(n\), tx\);/);
+  assert.match(p, /if \(d\.nameNote\) return/);
+  assert.match(p, /transferWarning\(t\.name, t\.to\)/, 'the wallet\'s own Transfer screen shows the same warning');
+  assert.match(p, /id="nt-again"/, 'the new address is typed twice');
+  assert.match(p, /Buy for \$\{esc\(coinsOf\(view\.paid\.price, view\.paid\.symbol\)\)\}/, 'the price is on the button before anything is signed');
 });

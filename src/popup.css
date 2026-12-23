@@ -753,3 +753,12 @@ button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outl
 .nm-hero { margin: 0; font-size: 34px; line-height: 1.1; color: var(--ink); text-align: center; word-break: break-all; }
 .nm-done .kicker { margin: 6px 0 0; color: var(--lime); }
 .nm-done .btn { width: 100%; }
+/* 1.3.0: the names an account holds */
+.nm-row .grow { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.nm-row .nm-acts { flex-direction: row; flex-wrap: wrap; }
+.nm-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 16px; vertical-align: middle; }
+.nm-tag.ok { background: rgba(42, 125, 116, .18); color: var(--brand); }
+.nm-tag.warn { background: rgba(233, 180, 90, .2); color: #c98a1c; }
+#nm-ask .row, #nt-warn b { margin-top: 8px; }
+#nm-ask .row { display: flex; gap: 8px; }
+#nt-warn { word-break: break-all; }

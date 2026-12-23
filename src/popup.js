@@ -5,7 +5,7 @@ import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
 import { normalizeName, isValidName, suggestionCandidates, minePow, nameDifficulty } from './core/names.js';
-import { statusWords, recipientKind, expiryWords } from './core/names-net.js';
+import { statusWords, recipientKind, expiryWords, transferWarning } from './core/names-net.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -599,12 +599,26 @@ async function loadInbox() {
 function nameCardHtml() {
   if (!nmOn() || !st.accounts || !st.accounts[st.selected]) return '';
   const a = st.accounts[st.selected], nm = nameOf(a.address);
-  if (!nm) return `<button class="card nav-row nm-add" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Add a wallet name</b><span class="small muted">Optional and free, e.g. arnod07. Easier to remember than 0x…</span></span>${ic('next')}</button>`;
+  if (!nm) return `<button class="card nav-row nm-add" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Add a wallet name</b><span class="small muted">Optional, and the first one is free, e.g. arnod07. Easier to remember than 0x…</span></span>${ic('next')}</button>`;
   return `<section class="card nm-card"><span class="grow"><span class="small muted">Wallet name of ${esc(a.name)}</span><b class="oname nm-big">${esc(nm.name)}</b><span class="small muted">${esc(expiryWords(nm.expiry))}</span></span>
-    <span class="nm-acts"><button class="btn ghost" data-act="name-renew" type="button"${busy ? ' disabled' : ''}>Renew free</button><button class="btn ghost${view.releaseAsk ? ' danger' : ''}" data-act="name-release" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk ? 'Release now' : 'Release'}</button></span></section>`;
+    <span class="nm-acts"><button class="btn ghost" data-act="names" type="button"${busy ? ' disabled' : ''}>Manage names</button></span></section>`;
+}
+// 1.3.0: every name the account holds, each with its own renewal price; set primary, transfer, release, buy another
+const coinsOf = (x, sym) => `${Number(x).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${sym}`;
+function heldRowHtml(h, nm) {
+  const free = nm.renewal === '0' || Number(nm.renewal) === 0;
+  return `<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? ' <span class="nm-tag ok">Primary</span>' : ''}${nm.grace ? ' <span class="nm-tag warn">Renew now</span>' : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · renewal ${free ? 'free' : esc(coinsOf(nm.renewal, h.symbol))}</span>
+    <span class="nm-acts"><button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew${free ? ' free' : ''}</button>${nm.primary || nm.grace ? '' : `<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${nm.grace ? '' : `<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
+}
+// what the account will pay, shown before anything is signed (a paid renewal, a new primary name)
+function nameAskHtml(h) {
+  const q = view.ask;
+  if (!q) return '';
+  const what = q.action === 'renew' ? `Renew <b>${esc(q.name)}</b> for <b>${esc(coinsOf(q.price, h.symbol))}</b>` : `Make <b>${esc(q.name)}</b> the primary name of this account`;
+  return `<div class="note warn" id="nm-ask">${what}, plus a network fee of at most ${esc(coinsOf(q.maxFee, h.symbol))}.${q.enough === false ? ' <b>Not enough coins in this account.</b>' : ''}<div class="row"><button class="btn ghost" data-act="nm-cancel" type="button">Cancel</button><button class="btn" data-act="nm-ok" type="button"${busy || q.enough === false ? ' disabled' : ''}>Confirm</button></div></div>`;
 }
 function nameLineHtml(p) {
-  if (!p.q) return '<p class="s-who" id="nm-line">5 to 10 letters or digits, one hyphen inside at most.</p>';
+  if (!p.q) return '<p class="s-who" id="nm-line">5 to 10 letters (a-z) or digits (0-9), nothing else.</p>';
   if (!p.status) return `<p class="s-who" id="nm-line">${isValidName(normalizeName(p.q)) ? 'Checking…' : esc(statusWords({ status: 'invalid' }, p.q).text)}</p>`;
   const w = statusWords(p.status, p.status.name);
   return `<p class="s-who ${w.tone}" id="nm-line">${ic(w.tone === 'good' ? 'check' : 'alert')}${esc(w.text)}</p>`;
@@ -647,6 +661,95 @@ function nameCheck() {
       if (l) l.outerHTML = `<p class="s-who bad" id="nm-line">${ic('alert')}${esc(e.message)}</p>`;
     }
   }, 300);
+}
+
+// a further name (1.3.0): the account itself reserves it and registers it with the fee shown on the button; never the relay
+async function buyName(p, name, ns) {
+  const network = st.network.key, from = shown(), price = view.paid.price;
+  busy = true;
+  const bits = nameDifficulty(name, ns.difficulty);
+  const paintWork = (t) => { p.work = t; const w = document.getElementById('nm-work'); if (w) w.textContent = t; };
+  p.work = 'Making the proof of work…';
+  await render();
+  try {
+    const expect = 2 ** bits;
+    const { powNonce } = await minePow({ name, owner: from, chainId: ns.chainId, contract: ns.contract, difficulty: bits, onProgress: (tries) => paintWork(`Making the proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) });
+    paintWork('Reserving the name… (step 1 of 2, a small network fee)');
+    const qc = await call('nameTx', { action: 'commit', name, from, network });
+    await call('nameTx', { action: 'commit', name, price: '0', maxFee: qc.maxFee, from, network, sign: true });
+    paintWork(`Registering the name for ${coinsOf(price, view.paid.symbol)}… (step 2 of 2)`);
+    const qr = await call('nameTx', { action: 'register', name, powNonce: powNonce.toString(), from, network });
+    if (qr.price !== price) throw new Error(`The price is now ${qr.price} ${view.paid.symbol}. Nothing was paid.`);
+    const r = await call('nameTx', { action: 'register', name, powNonce: powNonce.toString(), price, maxFee: qr.maxFee, from, network, sign: true });
+    busy = false;
+    await loadNames(true);
+    return go('nameDone', { done: name, expiry: r.expiry, first: false });
+  } catch (e) { p.work = ''; busy = false; throw e; }
+}
+async function openNames() {
+  const held = await call('nameHeld');
+  return go('names', { held, ask: null, releaseAsk: '' });
+}
+// a renewal needs its own proof of work, bound to the current expiry (as much as registering this name)
+async function renewWork(nm) {
+  const bits = nameDifficulty(nm.name, nmState.difficulty), expect = 2 ** bits;
+  const paint = (t) => { note = { kind: 'ok', text: t }; const w = document.querySelector('.note'); if (w) w.textContent = t; };
+  paint('Making the proof of work… keep this window open.');
+  await render();
+  const r = await minePow({ name: nm.name, owner: shown(), chainId: nmState.chainId, contract: nmState.contract, difficulty: bits, round: BigInt(nm.expiry), onProgress: (tries) => paint(`Making the proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) });
+  return r.powNonce.toString();
+}
+async function nameManage(act, name) {
+  const h = view.held, network = st.network.key, from = shown();
+  if (act === 'nm-ok') {
+    const q = view.ask;
+    if (!q) return;
+    busy = true; note = { kind: 'ok', text: 'Sending…' };
+    await render();
+    let r;
+    try { r = await call('nameTx', { action: q.action, name: q.name, powNonce: q.powNonce, price: q.price, maxFee: q.maxFee, from, network, sign: true }); } finally { busy = false; view.ask = null; }
+    await loadNames(true);
+    await openNames();
+    note = { kind: 'ok', text: q.action === 'renew' ? `${q.name} renewed. ${expiryWords(r.expiry)}.` : `${q.name} is now the primary name of this account.` };
+    return render();
+  }
+  const nm = h && h.names.find((x) => x.name === name);
+  if (!nm) return;
+  if (act === 'nm-release') {
+    if (view.releaseAsk !== nm.name) { view.releaseAsk = nm.name; note = { kind: 'warn', text: `Release ${nm.name}? Anyone can take it afterwards. Tap "Release now" to confirm.` }; return render(); }
+    busy = true; note = null;
+    await render();
+    try { await call('nameAct', { action: 'release', name: nm.name, from, network }); } finally { busy = false; view.releaseAsk = ''; }
+    await loadNames(true);
+    await openNames();
+    note = { kind: 'ok', text: `${nm.name} released. The account works the same.` };
+    return render();
+  }
+  busy = true; note = null;
+  await render();
+  try {
+    if (act === 'nm-renew') {
+      const powNonce = await renewWork(nm);
+      if (Number(nm.renewal) === 0) {
+        // the primary name, in its free window: signed here, sent by the free relay
+        note = { kind: 'ok', text: 'Signing and renewing…' };
+        await render();
+        const r = await call('nameAct', { action: 'renew', name: nm.name, powNonce, from, network });
+        busy = false;
+        await loadNames(true);
+        await openNames();
+        note = { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.done || r.expiry)}.` };
+        return render();
+      }
+      const q = await call('nameTx', { action: 'renew', name: nm.name, powNonce, from, network });
+      view.ask = { ...q, powNonce };
+    } else {
+      const q = await call('nameTx', { action: 'primary', name: nm.name, from, network });
+      view.ask = q;
+    }
+    note = null;
+  } finally { busy = false; }
+  return render();
 }
 
 const screens = {
@@ -785,22 +888,51 @@ const screens = {
     </div>`;
   },
 
+  names: () => {
+    const a = st.accounts[st.selected], h = view.held;
+    // reached by Back from a names screen: read the names again
+    if (!h) { call('nameHeld').then((held) => { if (view.name === 'names' && !view.held) { view.held = held; render().catch(() => {}); } }).catch(() => {}); return `${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card"><p class="muted">Reading…</p></div></div>`; }
+    if (!h.on) return `${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card">Wallet names are not on this network.</div></div>`;
+    return `${top(true)}<div class="pad">
+    ${head('Wallet names', `${esc(a.name)} <span class="mono">${esc(short(a.address))}</span>`, 'accounts')}
+    ${nameAskHtml(h)}
+    ${noteHtml()}
+    ${h.names.length ? `<section class="card list">${h.names.map((nm) => heldRowHtml(h, nm)).join('')}</section>` : '<div class="card"><p class="muted">This account holds no name.</p></div>'}
+    <p class="small muted">The primary name is the one shown for this account; it renews free once a year. Each other name renews for ${esc(coinsOf(h.fee, h.symbol))} a year. Names are NFTs: a transferred name takes its payments with it.</p>
+    <div class="spacer"></div>
+    <button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? `Buy another name · ${esc(coinsOf(h.registrationFee, h.symbol))}` : 'Add a free name'}</button>
+  </div>`;
+  },
+  nameTransfer: () => {
+    const t = view.tf, h = view.held;
+    return `${top(true)}<form class="pad" data-form="name-transfer">
+    ${head(`Transfer ${esc(t.name)}`, 'The name and what is sent to it go to the new address.', 'names')}
+    <div class="card field-group">
+      <div><label for="nt-to">To address</label><input id="nt-to" name="to" class="mono" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(t.to || '')}"${t.quote ? ' readonly' : ''}></div>
+      <div><label for="nt-again">The same address again</label><input id="nt-again" name="again" class="mono" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(t.again || '')}"${t.quote ? ' readonly' : ''}></div>
+    </div>
+    ${t.quote ? `<div class="note bad" id="nt-warn" data-name-warn><b>${esc(transferWarning(t.name, t.to))}</b> Only the holder of that address can send it back. Network fee at most ${esc(coinsOf(t.quote.maxFee, h.symbol))}.</div>` : ''}
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="names" type="button">Cancel</button><button class="btn${t.quote ? ' danger' : ''}" type="submit"${busy ? ' disabled' : ''}>${t.quote ? `Transfer ${esc(t.name)}` : 'Review'}</button></div>
+  </form>`;
+  },
   // the optional name step: right after a new wallet's words (Skip leaves the wallet as it is), or later from Accounts
   pickName: () => {
     const a = st.accounts[st.selected];
     const p = view.pick || (view.pick = { q: '' });
     return `${top(!view.first)}<form class="pad" data-form="name-pick">
-    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
+    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : view.paid ? head('Buy another name', `${esc(coinsOf(view.paid.price, view.paid.symbol))} a year, paid from this account.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
     <div class="card field-group nm-pick">
       <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnod07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
-      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. Free for 365 days, free to renew, one name per account. Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
+      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? `This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))}</b> (to the fee vault) plus network fees, and renews for the same each year unless it becomes the primary name.` : 'The first name is free for 365 days and renews free; further names are paid.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
     </div>
     ${p.work ? `<div class="note ok" id="nm-work" role="status">${esc(p.work)}</div>` : ''}
     ${noteHtml()}
     <div class="spacer"></div>
-    <div class="row"><button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button><button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>Take this name</button></div>
+    <div class="row"><button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button><button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>${view.paid ? `Buy for ${esc(coinsOf(view.paid.price, view.paid.symbol))}` : 'Take this name'}</button></div>
   </form>`;
   },
   nameDone: () => {
@@ -811,7 +943,7 @@ const screens = {
     <h1 class="oname nm-hero">${esc(view.done)}</h1>
     <p class="mono center">${esc(short(a.address))}</p>
     <p class="muted center">Friends can send to <b>${esc(view.done)}</b> instead of the long address. The wallet always shows the address next to the name.</p>
-    <p class="small muted center">${esc(expiryWords(view.expiry))}. Renew it free from Accounts.</p>
+    <p class="small muted center">${esc(expiryWords(view.expiry))}. Renew it from Accounts, Manage names.</p>
     <div class="spacer"></div>
     <button class="btn" data-act="go" data-view="${view.first ? 'home' : 'accounts'}" type="button">${view.first ? 'Open my wallet' : 'Done'}</button>
   </div>`;
@@ -1786,6 +1918,8 @@ async function brBalance() {
 }
 function describeHtml(d) {
   if (!d) return '';
+  // a wallet name moved by a site (NAMES-05, contract 1.3.0): the strong warning comes first
+  if (d.nameNote) return `<div class="note bad" data-name-warn><b>Wallet name${d.nameNote.name ? ` ${esc(d.nameNote.name)}` : 's'}.</b> ${esc(d.nameNote.text)}</div>${describeHtml({ ...d, nameNote: null })}`;
   const a = (x) => `<span class="mono wa">${esc(x)}</span>`;
   const token = d.token ? `<b>${esc(d.token.symbol)}</b> (token ${a(d.tokenAddress)})` : `token ${a(d.tokenAddress)}`;
   const much = (v) => (d.token ? `<b>${esc(units(v, d.token.decimals))}</b> ${esc(d.token.symbol)}` : `<b>${esc(v)}</b> (smallest units)`);
@@ -1903,7 +2037,7 @@ async function render() {
   else netSheet = null;
   if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
   if (st.unlocked && ['home', 'inbox', 'alerts'].includes(name)) loadInbox();
-  if (st.unlocked && ['home', 'receive', 'accounts', 'send', 'pickName'].includes(name)) loadNames(false);
+  if (st.unlocked && ['home', 'receive', 'accounts', 'send', 'pickName', 'names'].includes(name)) loadNames(false);
   if (name === 'swap' && !view.dex && !view.dexLoading) {
     view.dexLoading = true;
     call('swapInfo').then((d) => {
@@ -2129,37 +2263,22 @@ app.addEventListener('click', async (e) => {
       return r && r.on ? go('pickName', { first: true, pick: { q: '' } }) : go('home');
     }
     if (act === 'name-add') return go('pickName', { pick: { q: '' } });
-    if (act === 'name-skip') return go(view.first ? 'home' : 'accounts');
+    if (act === 'name-skip') return view.paid ? openNames() : go(view.first ? 'home' : 'accounts');
+    if (act === 'names') return openNames();
+    if (act === 'name-buy') {
+      const h = view.held;
+      if (!h || !h.on) return;
+      return go('pickName', { pick: { q: '' }, held: h, paid: Number(h.registrationFee) > 0 ? { price: h.registrationFee, symbol: h.symbol } : null });
+    }
+    if (act === 'nm-cancel') { view.ask = null; note = null; return render(); }
+    if (act === 'nm-transfer') return go('nameTransfer', { held: view.held, tf: { name: b.dataset.name } });
+    if (act === 'nm-primary' || act === 'nm-renew' || act === 'nm-release' || act === 'nm-ok') return await nameManage(act, b.dataset.name);
     if (act === 'name-alt') {
       if (!view.pick) return;
       const i = document.getElementById('nmq');
       view.pick.q = b.dataset.name;
       if (i) i.value = b.dataset.name;
       return nameCheck();
-    }
-    if (act === 'name-renew' || act === 'name-release') {
-      const nm = nameOf(shown());
-      if (!nm) return;
-      if (act === 'name-release' && !view.releaseAsk) { view.releaseAsk = true; note = { kind: 'warn', text: `Release ${nm.name}? Anyone can take it afterwards. Tap "Release now" to confirm.` }; return render(); }
-      busy = true; note = null;
-      await render();
-      let r;
-      try {
-        let powNonce;
-        // a renewal needs its own proof of work, bound to the current expiry (as much as registering this name)
-        if (act === 'name-renew') {
-          const bits = nameDifficulty(nm.name, nmState.difficulty), expect = 2 ** bits;
-          const paint = (t) => { note = { kind: 'ok', text: t }; const w = document.querySelector('.note'); if (w) w.textContent = t; };
-          paint('Making the free proof of work… keep this window open.');
-          await render();
-          powNonce = (await minePow({ name: nm.name, owner: shown(), chainId: nmState.chainId, contract: nmState.contract, difficulty: bits, round: BigInt(nm.expiry), onProgress: (tries) => paint(`Making the free proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) })).powNonce.toString();
-          paint('Signing and renewing…');
-        }
-        r = await call('nameAct', { action: act === 'name-renew' ? 'renew' : 'release', name: nm.name, powNonce, from: shown(), network: st.network.key });
-      } finally { busy = false; view.releaseAsk = false; }
-      await loadNames(true);
-      note = act === 'name-renew' ? { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.expiry)}.` } : { kind: 'ok', text: `${nm.name} released. This account has no name now; the wallet works the same.` };
-      return render();
     }
     if (act === 'hide-phrase') return go('settings');
     if (act === 'send-asset') return go('send', { asset: b.dataset.asset });
@@ -2771,6 +2890,7 @@ app.addEventListener('submit', async (e) => {
         if (!ns || !ns.on) throw new Error('Wallet names are not on this network.');
         const [now] = (await call('nameStatus', { names: [name] })).list;
         if (now.status !== 'available') { p.status = now; throw new Error(statusWords(now, name).text); }
+        if (view.paid) return await buyName(p, name, ns);
         busy = true;
         // more work for shorter names (5 characters: 64 times an 8-character one), fixed in the contract (NAMES-03)
         const bits = nameDifficulty(name, ns.difficulty);
@@ -2789,6 +2909,27 @@ app.addEventListener('submit', async (e) => {
           await loadNames(true);
           return go('nameDone', { done: r.name || name, expiry: r.expiry, first });
         } catch (e) { p.work = ''; busy = false; throw e; }
+      }
+      case 'name-transfer': {
+        const t = view.tf, network = st.network.key, from = shown();
+        if (!t.quote) {
+          const to = String(v.to || '').trim(), again = String(v.again || '').trim();
+          if (!/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error('Enter the full address to send the name to (0x and 40 characters).');
+          if (!same(to, again)) { Object.assign(t, { to, again }); throw new Error('The two addresses differ. Type the same address twice.'); }
+          if (same(to, from)) throw new Error('That is this account.');
+          busy = true;
+          try { t.quote = await call('nameTx', { action: 'transfer', name: t.name, to, again, from, network }); } finally { busy = false; }
+          Object.assign(t, { to, again });
+          note = null;
+          return render();
+        }
+        busy = true; note = { kind: 'ok', text: 'Sending…' };
+        await render();
+        try { await call('nameTx', { action: 'transfer', name: t.name, to: t.to, again: t.again, price: '0', maxFee: t.quote.maxFee, from, network, sign: true }); } finally { busy = false; }
+        await loadNames(true);
+        await openNames();
+        note = { kind: 'ok', text: `${t.name} now belongs to ${short(t.to)}.` };
+        return render();
       }
       case 'send':
       case 'send-nft': {
@@ -2869,7 +3010,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     view = { ...view, quote: null, q: null, net: null, approvals: null, asset: '', from: '', toName: '', ...(view.name === 'swap' ? { to: '' } : {}) };
     // a wallet name belongs to the registry of a network: the name step starts again on the new one
-    if (['pickName', 'nameDone'].includes(view.name)) view = { name: view.first ? 'home' : 'accounts' };
+    if (['pickName', 'nameDone', 'names', 'nameTransfer'].includes(view.name)) view = { name: view.first ? 'home' : 'accounts' };
     // an NFT or a token being added belongs to the old network: back to the home screen, as when the user switches
     if (['nft', 'addToken'].includes(view.name)) view = { name: 'home' };
     // the vault belongs to a network: its screen is read again for the new one
