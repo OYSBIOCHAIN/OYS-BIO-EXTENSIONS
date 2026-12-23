@@ -81,3 +81,15 @@ test('WP1: the side-panel button asks before it closes the window while a list i
   const v = read(PAGE, 'Page.vue');
   assert.match(v, /function toSide\(\) \{\s*if \(!mayLeave\(\)\) return;/);
 });
+
+// OYS-932 (0.10.10): the prover worker checks every circuit file against SHA-256 values fixed in its own build (shielded-pins.js),
+// and those values are the wallet's own circuits.json, so a changed file is refused even when a list beside it was changed too.
+test('the worker pins the circuit files, and the pins are the ones of circuits.json', async () => {
+  assert.ok(FILES.includes('lib/shielded-pins.js'));
+  const { SHIELDED_PINS, PINNED_SHA256 } = await import(new URL('../src/private/app/lib/shielded-pins.js', import.meta.url));
+  assert.deepEqual(JSON.parse(JSON.stringify(SHIELDED_PINS)), JSON.parse(read(PAGE, 'circuits.json')).circuits);
+  for (const c of Object.values(SHIELDED_PINS)) for (const f of [c.wasm, c.zkey]) assert.ok(PINNED_SHA256.has(f.sha256), f.file);
+  const worker = code(read(PAGE, 'app', 'lib', 'shielded-worker.js'));
+  assert.match(worker, /import \{ PINNED_SHA256 \} from '\.\/shielded-pins\.js'/);
+  assert.match(worker, /digest !== f\.sha256 \|\| !PINNED_SHA256\.has\(digest\)/);
+});
