@@ -6,6 +6,8 @@
 - The name is shown in the header, the account list and Receive (large name, the full address under it, a copy button for each, the QR code of the address).
 - Send accepts a name: the wallet reads its address from the contract, always shows the address next to the name with "name verified on chain", and warns the first time you send to a name.
 - Free to take, renew (every 365 days) and release: the account signs, the OysBio relay pays the fee. Names that look alike (0/o, 1/l/i, 5/s, 8/b, rn/m, vv/w, cl/d) cannot both be taken, and a name never starts with 0x, so it cannot be mistaken for an address.
+- Taking a name is two short steps: a hidden reservation, then the name itself a few seconds later, so nobody who sees the request can take the name first. Shorter names need more work from the device (5 characters: a few minutes; 8 to 10: a few seconds), for registering and for renewing. New Testnet registry 0x33298aa2.
+- Only app.oys.bio and the OysBio explorers can ask the wallet to sign a names message, only for the built-in registry and for at most a day; the request window shows the site that asks.
 - Mainnet shows nothing of names until its registry is live.
 
 ## 0.10.11 — 2026-12-23

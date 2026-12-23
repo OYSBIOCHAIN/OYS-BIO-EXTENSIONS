@@ -24,8 +24,8 @@ import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
 import { keysFrom } from './private/app/lib/chat-crypto.js';
-import { normalizeName, isValidName, parseNameInput, namesTypedData } from './core/names.js';
-import { namesOf, NAMES_READ_ABI, NAME_STATUS } from './core/names-net.js';
+import { normalizeName, isValidName, parseNameInput, namesTypedData, nameCommitment, newSecret, COMMIT_BLOCKS } from './core/names.js';
+import { namesOf, namesTyped, NAMES_READ_ABI, NAME_STATUS } from './core/names-net.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -901,6 +901,8 @@ function pvDeposit(n, value) {
 // name the wallet shows is what the chain says. The free relay only carries the signed request; the contract checks it.
 const nameRead = (n, c, functionName, args = []) => reader(n).readContract({ address: c.contract, abi: NAMES_READ_ABI, functionName, args });
 const namesCache = { key: '', at: 0, value: null };
+// the secrets of name reservations waiting for their registration (in memory only: a commitment is useless without its secret)
+const nameCommits = new Map();
 const namesNow = async () => { const l = await local(); const n = netOf(l); return { l, n, c: namesOf(n) }; };
 const sameAccount = (from, address) => { if (from != null && String(from).toLowerCase() !== String(address || '').toLowerCase()) throw new Error('The account changed in another window. Nothing was sent. Look at it again.'); };
 const mediaCache = new Map();
@@ -1206,6 +1208,32 @@ const uiActions = {
     if (!address || /^0x0{40}$/i.test(address)) throw new Error(`No wallet holds the name ${nm} on ${n.name}. Check the spelling, or use the 0x address.`);
     return { name: nm, address: getAddress(address), network: n.key };
   },
+  // step one of registering a name (contract 1.2.0, NAMES-02): a commitment that hides the name, sent by the relay; the
+  // secret stays here in the background. Returns once the registration may follow (two blocks after the commitment).
+  async nameCommit({ name, from, network } = {}) {
+    const { account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(from, address);
+    const n = netOf(l);
+    if (network && network !== n.key) throw new Error('The network changed. Nothing was sent.');
+    const c = namesOf(n);
+    if (!c) throw new Error('Wallet names are not on this network.');
+    const nm = normalizeName(name);
+    if (!isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    const secret = newSecret();
+    const commitment = nameCommitment(nm, address, secret, n.id, c.contract);
+    const r = await fetch(c.commit, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: address, commitment }), signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.txHash) throw new Error(j.error || `The name service answered ${r.status}. Nothing changed.`);
+    const rc = await reader(n).waitForTransactionReceipt({ hash: j.txHash, timeout: 90_000 });
+    if (rc.status !== 'success') throw new Error('The reservation failed on the chain. Nothing changed.');
+    nameCommits.set(`${n.key}:${address.toLowerCase()}:${nm}`, { secret, at: Date.now() });
+    // the registration must land at least two blocks after the commitment: wait until the chain is there (a node of the
+    // relay one block behind still sees it ready)
+    const ready = rc.blockNumber + BigInt(COMMIT_BLOCKS);
+    for (let i = 0; i < 90 && (await reader(n).getBlockNumber()) < ready; i++) await new Promise((s) => setTimeout(s, 1000));
+    return { ok: true, name: nm };
+  },
   // register, renew or release the selected account's name, free: the account signs (EIP-712), the relay sends it
   async nameAct({ action, name, powNonce, from, network } = {}) {
     const { account, address, l } = await current();
@@ -1218,14 +1246,19 @@ const uiActions = {
     if (!['register', 'renew', 'release'].includes(action)) throw new Error('Unknown name action.');
     const nm = action === 'release' ? undefined : normalizeName(name);
     if (nm !== undefined && !isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
-    if (action === 'register' && !/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+    const worked = action !== 'release';
+    if (worked && !/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+    const key = `${n.key}:${address.toLowerCase()}:${nm}`;
+    const committed = action === 'register' ? nameCommits.get(key) : null;
+    if (action === 'register' && (!committed || Date.now() - committed.at > 86_000_000)) throw new Error('This name was not reserved first (or the wallet was closed meanwhile). Start again.');
     const nonce = await nameRead(n, c, 'nonces', [address]);
     const deadline = Math.floor(Date.now() / 1000) + 3600;
-    const typed = namesTypedData(action, { chainId: n.id, contract: c.contract, name: nm, owner: address, powNonce: action === 'register' ? BigInt(powNonce) : 0n, nonce, deadline });
+    const typed = namesTypedData(action, { chainId: n.id, contract: c.contract, name: nm, owner: address, powNonce: worked ? BigInt(powNonce) : 0n, nonce, deadline });
     const sig = await account.signTypedData(typed);
-    const r = await fetch(c.relay, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, owner: address, name: nm, deadline, powNonce: action === 'register' ? String(powNonce) : undefined, sig }), signal: AbortSignal.timeout(60000) });
+    const r = await fetch(c.relay, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, owner: address, name: nm, deadline, powNonce: worked ? String(powNonce) : undefined, secret: committed ? committed.secret : undefined, sig }), signal: AbortSignal.timeout(60000) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.txHash) throw new Error(j.error || `The name service answered ${r.status}. Nothing changed.`);
+    if (committed) nameCommits.delete(key);
     const rc = await reader(n).waitForTransactionReceipt({ hash: j.txHash, timeout: 90_000 });
     if (rc.status !== 'success') throw new Error('The name transaction failed on the chain. Nothing changed.');
     namesCache.key = '';
@@ -1883,6 +1916,8 @@ const uiActions = {
         } else if (p.kind === 'typed') {
           const v = privateTyped(p.payload.typed, p.origin);
           if (v && v.refuse) throw new Error(v.refuse);
+          const nmt = namesTyped(p.payload.typed, p.origin);
+          if (nmt && nmt.refuse) throw new Error(nmt.refuse);
           if (v && !v.anyone && v.from !== address.toLowerCase()) throw new Error('This order is for another account. Nothing was signed.');
           if (v && v.kind === 'key' && (await priv.key(account, v.number)).publicKey !== v.key) throw new Error('This is not the history key of this account: whoever made it could read your private history. Nothing was signed.');
           if (v) {
@@ -2208,6 +2243,9 @@ async function handleRpc(msg, sender) {
       // orders of the private book are shown in words, or refused (core/private-guard.js)
       const v = privateTyped(typed, origin);
       if (v && v.refuse) return rpcError(v.refuse.startsWith('Only ') ? 4100 : -32602, v.refuse);
+      // OysBio Names: only the OysBio sites, only the built-in contract, at most a day ahead (core/names-net.js, NAMES-05)
+      const nmt = namesTyped(typed, origin);
+      if (nmt && nmt.refuse) return rpcError(nmt.refuse.startsWith('Only ') ? 4100 : -32602, nmt.refuse);
       if (v && !v.anyone && address && v.from !== address.toLowerCase()) return E.unauthorized();
       const shown = v ? { kind: v.kind, recipients: v.recipients && v.recipients.map(([a, x]) => [getAddress(a), x]), count: v.count, total: v.total, fee: v.fee, action: v.action, chainId: Number(typed.domain.chainId) } : null; // the network of the order itself: a site can switch the wallet to another one while it asks
       return ask('typed', origin, tabId, msg.id, { typed, shown: read.shown, name: read.name, left: read.left, hidden: read.hidden, who: v && !v.anyone ? v.from : signer, ...(shown ? { priv: shown } : {}) }, sender.documentId);

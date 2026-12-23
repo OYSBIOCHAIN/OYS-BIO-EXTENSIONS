@@ -4,7 +4,7 @@ import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiat
 import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
-import { normalizeName, isValidName, suggestionCandidates, minePow } from './core/names.js';
+import { normalizeName, isValidName, suggestionCandidates, minePow, nameDifficulty } from './core/names.js';
 import { statusWords, recipientKind, expiryWords } from './core/names-net.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
@@ -795,7 +795,7 @@ const screens = {
       <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnod07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
-      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. Free for 365 days, free to renew, one name per account. The wallet works the same without one.</p>
+      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. Free for 365 days, free to renew, one name per account. Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
     </div>
     ${p.work ? `<div class="note ok" id="nm-work" role="status">${esc(p.work)}</div>` : ''}
     ${noteHtml()}
@@ -2144,7 +2144,19 @@ app.addEventListener('click', async (e) => {
       busy = true; note = null;
       await render();
       let r;
-      try { r = await call('nameAct', { action: act === 'name-renew' ? 'renew' : 'release', name: nm.name, from: shown(), network: st.network.key }); } finally { busy = false; view.releaseAsk = false; }
+      try {
+        let powNonce;
+        // a renewal needs its own proof of work, bound to the current expiry (as much as registering this name)
+        if (act === 'name-renew') {
+          const bits = nameDifficulty(nm.name, nmState.difficulty), expect = 2 ** bits;
+          const paint = (t) => { note = { kind: 'ok', text: t }; const w = document.querySelector('.note'); if (w) w.textContent = t; };
+          paint('Making the free proof of work… keep this window open.');
+          await render();
+          powNonce = (await minePow({ name: nm.name, owner: shown(), chainId: nmState.chainId, contract: nmState.contract, difficulty: bits, round: BigInt(nm.expiry), onProgress: (tries) => paint(`Making the free proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) })).powNonce.toString();
+          paint('Signing and renewing…');
+        }
+        r = await call('nameAct', { action: act === 'name-renew' ? 'renew' : 'release', name: nm.name, powNonce, from: shown(), network: st.network.key });
+      } finally { busy = false; view.releaseAsk = false; }
       await loadNames(true);
       note = act === 'name-renew' ? { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.expiry)}.` } : { kind: 'ok', text: `${nm.name} released. This account has no name now; the wallet works the same.` };
       return render();
@@ -2760,13 +2772,18 @@ app.addEventListener('submit', async (e) => {
         const [now] = (await call('nameStatus', { names: [name] })).list;
         if (now.status !== 'available') { p.status = now; throw new Error(statusWords(now, name).text); }
         busy = true;
-        p.work = 'Making the free proof of work… this takes a few seconds.';
+        // more work for shorter names (5 characters: 64 times an 8-character one), fixed in the contract (NAMES-03)
+        const bits = nameDifficulty(name, ns.difficulty);
+        p.work = bits > Number(ns.difficulty) + 2 ? 'Making the free proof of work… short names take a few minutes. Keep this window open.' : 'Making the free proof of work… this takes a few seconds.';
         await render();
         const paintWork = (t) => { p.work = t; const w = document.getElementById('nm-work'); if (w) w.textContent = t; };
         try {
-          const expect = 2 ** Number(ns.difficulty);
-          const { powNonce } = await minePow({ name, owner: from, chainId: ns.chainId, contract: ns.contract, difficulty: ns.difficulty, onProgress: (tries) => paintWork(`Making the free proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) });
-          paintWork('Signing and registering your name…');
+          const expect = 2 ** bits;
+          const { powNonce } = await minePow({ name, owner: from, chainId: ns.chainId, contract: ns.contract, difficulty: bits, onProgress: (tries) => paintWork(`Making the free proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) });
+          // step 1 of 2: a hidden reservation, so nobody who sees the registration coming can take the name first (NAMES-02)
+          paintWork('Reserving your name… (step 1 of 2, a few seconds)');
+          await call('nameCommit', { name, from, network });
+          paintWork('Signing and registering your name… (step 2 of 2)');
           const r = await call('nameAct', { action: 'register', name, powNonce: powNonce.toString(), from, network });
           busy = false;
           await loadNames(true);
