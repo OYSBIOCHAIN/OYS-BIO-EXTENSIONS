@@ -681,7 +681,7 @@ const screens = {
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
-      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.oysbio ? `<button class="link" data-act="go" data-view="quantum" type="button">${ic('hash')}Quantum vault</button>` : ''}${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
+      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
     </div>`;
   },
 

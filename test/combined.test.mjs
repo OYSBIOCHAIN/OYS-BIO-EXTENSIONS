@@ -213,3 +213,19 @@ test('QR7: site transactions, bridges and sends use the one cached own-vault lis
   // the wallet's own swap pays only the account itself
   assert.match(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'dex.js'), 'utf8'), /args: \[minOut, path, me, deadline\]/);
 });
+
+// 0.10.10 (owner, 23 Dec): one place for the vault. The home screen shows one balance (the total) and no separate
+// Quantum vault tab; the vault opens from Settings, so anyone with OYS in a vault can still withdraw.
+test('home footer has no quantum vault entry; Settings still opens the vault', () => {
+  const p = read('popup.js');
+  const homeAt = p.indexOf('  home: () => {');
+  const home = p.slice(homeAt, p.indexOf('  receive: () => {', homeAt));
+  const foot = home.slice(home.indexOf('<nav class="foot">'), home.indexOf('</nav>', home.indexOf('<nav class="foot">')));
+  assert.ok(foot.length > 0, 'the home footer is found');
+  assert.match(foot, /data-view="accounts"/);
+  assert.match(foot, /data-view="settings"/);
+  assert.doesNotMatch(foot, /quantum/i, 'no vault tab in the home footer');
+  assert.doesNotMatch(home, /data-view="quantum"/, 'no other way into the vault from the home screen');
+  assert.match(p, /<button class="nav-row" data-act="go" data-view="quantum" type="button">[^\n]*<b>Quantum vault<\/b>/, 'the Settings row');
+  assert.match(p, /\n  quantum: \(\) => \{/, 'the vault screen itself stays');
+});
