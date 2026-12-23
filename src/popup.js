@@ -4,6 +4,8 @@ import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiat
 import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
+import { normalizeName, isValidName, suggestionCandidates, minePow } from './core/names.js';
+import { statusWords, recipientKind, expiryWords } from './core/names-net.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -153,6 +155,38 @@ let pfKey = '';
 // keyed like pf, so a figure of another network or account is never shown.
 let tot = null;
 let splitOpen = false;
+// OysBio Names (0.10.12): the names of this wallet's accounts on the network in use, read from the contract by the background.
+// Optional: where the network has no registry (Mainnet until its address is set) nmState.on is false and nothing of names shows.
+let nmState = null, nmKey = '';
+const nmOn = () => !!(nmState && nmState.on && st && nmState.network === st.network.key);
+const nameOf = (address) => (nmOn() && address && nmState.names[String(address).toLowerCase()]) || null;
+function loadNames(force) {
+  if (!st || !st.unlocked) return Promise.resolve(null);
+  const key = `${st.network.key}:${st.accounts.map((a) => a.address).join(',')}`;
+  if (!force && nmKey === key && nmState) return Promise.resolve(nmState);
+  nmKey = key;
+  return call('namesState', force ? { fresh: true } : {}).then((r) => {
+    if (nmKey !== key) return nmState;
+    const had = JSON.stringify(nmState && nmState.names);
+    nmState = r;
+    if (r.on && had !== JSON.stringify(r.names) && ['home', 'receive', 'accounts', 'send'].includes(screenNow) && !busy && !document.activeElement?.matches?.('input,textarea')) render().catch(() => {});
+    return r;
+  }).catch(() => nmState);
+}
+// a name typed on Send, looked up on the chain (kept a minute: a name can change hands)
+const nameHits = new Map();
+let askTimer = null;
+function askName(name) {
+  clearTimeout(askTimer);
+  const key = `${st.network.key}:${name}`;
+  askTimer = setTimeout(() => {
+    call('nameResolve', { name }).then((r) => ({ address: r.address }), (e) => ({ error: e.message })).then((hit) => {
+      nameHits.set(key, { ...hit, at: Date.now() });
+      const to = document.getElementById('to'), el = document.getElementById('to-who');
+      if (to && el && recipientKind(to.value).name === name) el.innerHTML = whoHtml(to.value);
+    });
+  }, 300);
+}
 const withVault = () => (tot && st.network.oysbio && tot.key === pfKey && tot.network === st.network.key && tot.hasVault && tot.total != null ? tot : null);
 // the coin balance the home card shows: the total with the vault, else the account
 const coinShown = () => { const t = withVault(); return t ? t.total : pf ? pf.balance : null; };
@@ -460,12 +494,24 @@ const sentBefore = (to) => (st.activity || []).find((t) => t.to && !t.data && sa
 function whoHtml(to) {
   const v = String(to || '').trim();
   if (!v) return '';
-  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return v.length < 42 && /^(0(x[0-9a-fA-F]*)?)?$/.test(v) ? '' : `<p class="s-who bad">${ic('alert')}Not an address: 0x and 40 characters.</p>`;
+  const rk = /^0x/i.test(v) ? { kind: 'none' } : recipientKind(v);
+  if (rk.kind === 'name' && nmOn()) return whoNameHtml(rk.name);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return nmOn() && !/^0x/i.test(v) ? (v.length < 5 ? '' : `<p class="s-who bad">${ic('alert')}Not an address (0x…) or a wallet name (5 to 10 letters or digits).</p>`) : v.length < 42 && /^(0(x[0-9a-fA-F]*)?)?$/.test(v) ? '' : `<p class="s-who bad">${ic('alert')}Not an address: 0x and 40 characters.</p>`;
   if (same(v, st.accounts[st.selected].address)) return `<p class="s-who bad">${ic('alert')}This is the account you are sending from.</p>`;
   const own = st.accounts.find((x) => same(x.address, v));
   if (own) return `<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>`;
   const last = sentBefore(v);
   return last ? `<p class="s-who good">${ic('check')}Paid from this wallet, ${esc(ago(last.at))}</p>` : '<p class="s-who">First payment to this address from this wallet.</p>';
+}
+// a name on Send: the address the chain gives for it, always shown, with "name verified on chain"; known names carry a check mark
+function whoNameHtml(name) {
+  const hit = nameHits.get(`${st.network.key}:${name}`);
+  if (!hit || Date.now() - hit.at > 60_000) { askName(name); return `<p class="s-who">Looking up ${esc(name)} on the chain…</p>`; }
+  if (hit.error) return `<p class="s-who bad">${ic('alert')}${esc(hit.error)}</p>`;
+  if (same(hit.address, st.accounts[st.selected].address)) return `<p class="s-who bad">${ic('alert')}${esc(name)} is the account you are sending from.</p>`;
+  const own = st.accounts.find((x) => same(x.address, hit.address));
+  const last = sentBefore(hit.address);
+  return `<p class="s-who good nm-ok">${ic('check')}<b>${esc(name)}</b><span class="mono">${esc(short(hit.address))}</span><span>name verified on chain</span></p>${own ? `<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>` : last ? `<p class="s-who good">${ic('check')}Known: paid from this wallet, ${esc(ago(last.at))}</p>` : `<p class="s-who warn">First time sending to ${esc(name)}. Check the address above.</p>`}`;
 }
 // the other accounts of this wallet, and the addresses it paid last
 function picksHtml() {
@@ -474,7 +520,7 @@ function picksHtml() {
   const seen = [];
   for (const t of st.activity || []) if (t.to && !t.data && !same(t.to, me) && !st.accounts.some((a) => same(a.address, t.to)) && !seen.some((x) => same(x, t.to)) && seen.length < 3) seen.push(t.to);
   if (!own.length && !seen.length) return '';
-  return `<div class="s-pick" role="group" aria-label="Addresses you know">${own.map((a) => `<button data-act="send-to" data-to="${esc(a.address)}" type="button" title="${esc(a.address)}">${rings(a.address, 'tiny')}${esc(a.name)}</button>`).join('')}${seen.map((a) => `<button data-act="send-to" data-to="${esc(a)}" type="button" title="${esc(a)}">${rings(a, 'tiny')}<span class="mono">${esc(short(a))}</span></button>`).join('')}</div>`;
+  return `<div class="s-pick" role="group" aria-label="Addresses you know">${own.map((a) => `<button data-act="send-to" data-to="${esc(a.address)}" type="button" title="${esc(a.address)}">${rings(a.address, 'tiny')}${esc(nameOf(a.address) ? nameOf(a.address).name : a.name)}</button>`).join('')}${seen.map((a) => `<button data-act="send-to" data-to="${esc(a)}" type="button" title="${esc(a)}">${rings(a, 'tiny')}<span class="mono">${esc(short(a))}</span></button>`).join('')}</div>`;
 }
 // what is typed on Send, kept when the screen is drawn again
 function sendKeep(extra = {}) {
@@ -547,6 +593,60 @@ async function loadInbox() {
     if (list) list.innerHTML = inboxListHtml();
     if (['alerts', 'inbox'].includes(view.name) && !list) render().catch(() => {});
   } catch { /* the list stays as it was */ }
+}
+
+// ---- OysBio Names (0.10.12): an optional, free wallet name. The account screen offers it, renews and releases it. ----
+function nameCardHtml() {
+  if (!nmOn() || !st.accounts || !st.accounts[st.selected]) return '';
+  const a = st.accounts[st.selected], nm = nameOf(a.address);
+  if (!nm) return `<button class="card nav-row nm-add" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Add a wallet name</b><span class="small muted">Optional and free, e.g. arnod07. Easier to remember than 0x…</span></span>${ic('next')}</button>`;
+  return `<section class="card nm-card"><span class="grow"><span class="small muted">Wallet name of ${esc(a.name)}</span><b class="oname nm-big">${esc(nm.name)}</b><span class="small muted">${esc(expiryWords(nm.expiry))}</span></span>
+    <span class="nm-acts"><button class="btn ghost" data-act="name-renew" type="button"${busy ? ' disabled' : ''}>Renew free</button><button class="btn ghost${view.releaseAsk ? ' danger' : ''}" data-act="name-release" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk ? 'Release now' : 'Release'}</button></span></section>`;
+}
+function nameLineHtml(p) {
+  if (!p.q) return '<p class="s-who" id="nm-line">5 to 10 letters or digits, one hyphen inside at most.</p>';
+  if (!p.status) return `<p class="s-who" id="nm-line">${isValidName(normalizeName(p.q)) ? 'Checking…' : esc(statusWords({ status: 'invalid' }, p.q).text)}</p>`;
+  const w = statusWords(p.status, p.status.name);
+  return `<p class="s-who ${w.tone}" id="nm-line">${ic(w.tone === 'good' ? 'check' : 'alert')}${esc(w.text)}</p>`;
+}
+const nameAltsHtml = (p) => (p.alts && p.alts.length ? `<div class="chips nm-alts" id="nm-alts" role="group" aria-label="Free names"><span class="small muted">Free:</span>${p.alts.map((n) => `<button class="chip" data-act="name-alt" data-name="${esc(n)}" type="button">${esc(n)}</button>`).join('')}</div>` : '<div id="nm-alts"></div>');
+const nameFree = (p) => !!(p && p.status && p.status.status === 'available' && p.status.name === normalizeName(p.q));
+let nmSeq = 0, nmTimer = null;
+function nameCheck() {
+  const p = view.pick;
+  if (!p) return;
+  clearTimeout(nmTimer);
+  p.status = null; p.alts = [];
+  const q = normalizeName(p.q);
+  const paint = () => {
+    if (view.pick !== p) return;
+    const l = document.getElementById('nm-line'), al = document.getElementById('nm-alts'), b = document.getElementById('nm-go');
+    if (l) l.outerHTML = nameLineHtml(p);
+    if (al) al.outerHTML = nameAltsHtml(p);
+    if (b) b.disabled = !nameFree(p) || !!p.work;
+  };
+  paint();
+  if (!isValidName(q)) return;
+  const seq = ++nmSeq;
+  nmTimer = setTimeout(async () => {
+    try {
+      const [one] = (await call('nameStatus', { names: [q] })).list;
+      if (seq !== nmSeq) return;
+      p.status = one;
+      paint();
+      if (one.status === 'available' || one.status === 'reserved' || one.status === 'invalid') return;
+      // taken or too close to a taken one: three free names built from the wish, checked in one call
+      const cands = suggestionCandidates(q).slice(0, 12);
+      const got = cands.length ? (await call('nameStatus', { names: cands })).list : [];
+      if (seq !== nmSeq) return;
+      p.alts = got.filter((x) => x.status === 'available').slice(0, 3).map((x) => x.name);
+      paint();
+    } catch (e) {
+      if (seq !== nmSeq) return;
+      const l = document.getElementById('nm-line');
+      if (l) l.outerHTML = `<p class="s-who bad" id="nm-line">${ic('alert')}${esc(e.message)}</p>`;
+    }
+  }, 300);
 }
 
 const screens = {
@@ -659,7 +759,7 @@ const screens = {
     const t = withVault();
     return `${top(true)}<div class="pad">
       <section class="wallet-card">
-        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
+        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts: ${esc(a.name)}">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b>` : esc(a.name)}${ic('down')}</button>
         ${t ? `<button class="balance tot" data-act="tot-split" type="button" aria-expanded="${splitOpen}" aria-controls="split-slot" title="Account and Quantum vault">` : '<div class="balance">'}${st.network.oysbio ? '<img class="bal-coin" src="icons/coin.svg" alt="">' : ''}<span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small id="bal-unit">${t && !t.unavailable ? `Total ${esc(st.network.symbol)}` : esc(st.network.symbol)}</small>${t ? '</button>' : '</div>'}
         <div id="split-slot">${splitHtml()}</div>
         <div id="fiat-slot">${fiatTotalHtml()}</div>
@@ -685,12 +785,47 @@ const screens = {
     </div>`;
   },
 
+  // the optional name step: right after a new wallet's words (Skip leaves the wallet as it is), or later from Accounts
+  pickName: () => {
+    const a = st.accounts[st.selected];
+    const p = view.pick || (view.pick = { q: '' });
+    return `${top(!view.first)}<form class="pad" data-form="name-pick">
+    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
+    <div class="card field-group nm-pick">
+      <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnod07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
+      ${nameLineHtml(p)}
+      ${nameAltsHtml(p)}
+      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. Free for 365 days, free to renew, one name per account. The wallet works the same without one.</p>
+    </div>
+    ${p.work ? `<div class="note ok" id="nm-work" role="status">${esc(p.work)}</div>` : ''}
+    ${noteHtml()}
+    <div class="spacer"></div>
+    <div class="row"><button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button><button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>Take this name</button></div>
+  </form>`;
+  },
+  nameDone: () => {
+    const a = st.accounts[st.selected];
+    return `${top(false)}<div class="pad nm-done">
+    <div class="nm-ring">${rings(a.address)}</div>
+    <p class="kicker center">This is your wallet name</p>
+    <h1 class="oname nm-hero">${esc(view.done)}</h1>
+    <p class="mono center">${esc(short(a.address))}</p>
+    <p class="muted center">Friends can send to <b>${esc(view.done)}</b> instead of the long address. The wallet always shows the address next to the name.</p>
+    <p class="small muted center">${esc(expiryWords(view.expiry))}. Renew it free from Accounts.</p>
+    <div class="spacer"></div>
+    <button class="btn" data-act="go" data-view="${view.first ? 'home' : 'accounts'}" type="button">${view.first ? 'Open my wallet' : 'Done'}</button>
+  </div>`;
+  },
+
   receive: () => {
     const a = st.accounts[st.selected];
+    const nm = nameOf(a.address);
     return `${top(true)}<div class="pad">
       ${head('Receive', `Your address on ${esc(st.network.name)}`)}
-      <div class="card center qr-card">${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
-      <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>
+      ${nm ? `<div class="card center qr-card">${qrSvg(a.address)}<p class="r-oname">${esc(nm.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      <div class="row"><button class="btn ghost" data-act="copy" data-text="${esc(nm.name)}" data-done="Name copied" type="button">Copy name</button><button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button></div>
+      <p class="small muted r-fine">In OysBio Wallet, senders can type <b>${esc(nm.name)}</b> on ${esc(st.network.name)}. The QR code holds the address.</p>` : `<div class="card center qr-card">${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>`}
       <p class="small muted r-fine">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</p>
       ${noteHtml()}
     </div>`;
@@ -716,11 +851,11 @@ const screens = {
           ${parts.length ? `<p class="rev-split" id="rev-split">${parts.join(' <span class="muted">+</span> ')}</p>` : ''}
           <div class="rev-way"><span class="rail"><i></i></span>
             <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
-            <div class="stop">To${own ? ` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
+            <div class="stop">To${view.toName ? ` <b>${esc(view.toName)}</b> <span class="nm-verified">${ic('check')}name verified on chain</span>` : ''}${own ? ` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
           <dl class="kv"><dt>Network</dt><dd>${esc(st.network.name)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(fee))} ${esc(st.network.symbol)}${parts.length > 1 ? ' <span class="muted">(2 transactions)</span>' : ''}</dd>${total == null ? `<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : `<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
         </section>
         ${q.split && Number(q.fromVault) > 0 ? `${q.customRpc ? `<div class="note warn">This network uses your own RPC. The check that key #${esc(String(q.key))} has not signed elsewhere trusts that RPC.</div>` : ''}${q.fresh ? '<div class="note warn">This browser has not signed for this vault before. If another device signed a vault transfer that never arrived, send that one from there first.</div>' : ''}${parts.length > 1 ? '<p class="small muted r-fine">The vault part is sent first. If it fails, the account part is not sent.</p>' : ''}` : ''}
-        ${q.enough ? (own || sentBefore(view.to) ? '' : '<p class="small muted r-fine">First payment to this address from this wallet. A payment cannot be taken back: compare the address once more.</p>') : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
+        ${q.enough ? (own || sentBefore(view.to) ? '' : view.toName ? `<div class="note warn">First time sending to ${esc(view.toName)}. A payment cannot be taken back: compare the address above once more.</div>` : '<p class="small muted r-fine">First payment to this address from this wallet. A payment cannot be taken back: compare the address once more.</p>') : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row"><button class="btn ghost" data-act="send-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send now'}</button></div>
@@ -743,7 +878,7 @@ const screens = {
         </div>
       </section>
       <section class="card s-to">
-        <label for="to">To</label><input id="to" name="to" autocomplete="off" spellcheck="false" placeholder="0x address" required value="${esc(view.to || '')}">
+        <label for="to">To</label><input id="to" name="to" autocomplete="off" spellcheck="false" placeholder="${nmOn() ? '0x address or wallet name' : '0x address'}" required value="${esc(view.to || '')}">
         <div id="to-who">${whoHtml(view.to)}</div>
         ${picksHtml()}
       </section>
@@ -946,13 +1081,14 @@ const screens = {
   // every wallet (recovery phrase) with its accounts, then the imported keys
   accounts: () => {
     // the row uses the account; its address can be copied without switching to it
-    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span>${esc(a.name)}${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-edit" data-act="rename" data-kind="account" data-index="${i}" type="button" aria-label="Rename ${esc(a.name)}" title="Rename">${ic('edit')}</button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
+    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span>${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b> <span class="muted">${esc(a.name)}</span>` : esc(a.name)}${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-edit" data-act="rename" data-kind="account" data-index="${i}" type="button" aria-label="Rename ${esc(a.name)}" title="Rename">${ic('edit')}</button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
     const group = (title, sub, rows, add = '', wid = null) => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b>${wid == null ? '' : `<button class="g-edit" data-act="rename" data-kind="wallet" data-index="${wid}" type="button" aria-label="Rename ${title}" title="Rename">${ic('edit')}</button>`}<span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
     const all = st.accounts.map((a, i) => [a, i]);
     const keys = all.filter(([a]) => a.type === 'key');
     const n = st.wallets.length;
     return `${top(true)}<div class="pad">
       ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported` : ''].filter(Boolean).join(', ') + '. Tap an account to use it, the pen to rename it.')}
+      ${nameCardHtml()}
       ${noteHtml()}
       ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`, w.id)).join('')}
       ${keys.length ? group('Imported', 'Private key or keystore file', keys.map(row).join('')) : ''}
@@ -1767,6 +1903,7 @@ async function render() {
   else netSheet = null;
   if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
   if (st.unlocked && ['home', 'inbox', 'alerts'].includes(name)) loadInbox();
+  if (st.unlocked && ['home', 'receive', 'accounts', 'send', 'pickName'].includes(name)) loadNames(false);
   if (name === 'swap' && !view.dex && !view.dexLoading) {
     view.dexLoading = true;
     call('swapInfo').then((d) => {
@@ -1975,7 +2112,7 @@ app.addEventListener('click', async (e) => {
       document.getElementById('to-who').innerHTML = whoHtml(to.value);
       return;
     }
-    if (act === 'send-edit') { view = { ...view, quote: null }; note = null; return render(); }
+    if (act === 'send-edit') { view = { ...view, quote: null, to: view.toName || view.to, toName: '' }; note = null; return render(); }
     if (act === 'tot-split') {
       splitOpen = !splitOpen;
       b.setAttribute('aria-expanded', String(splitOpen));
@@ -1986,7 +2123,32 @@ app.addEventListener('click', async (e) => {
     // where one OYS payment comes from (0.10.8): the wallet chooses (Auto), or the account or the vault alone
     if (act === 'src') { sendKeep({ src: b.dataset.src, quote: null }); note = null; return render(); }
     if (act === 'soon') { note = { kind: 'ok', text: b.dataset.what + ' is coming soon to OysBio Wallet.' }; return render(); }
-    if (act === 'backup-done') return go('home');
+    if (act === 'backup-done') {
+      // the optional name step, only where the network has a registry; Skip (or no registry) goes on to the wallet
+      const r = await loadNames(true).catch(() => null);
+      return r && r.on ? go('pickName', { first: true, pick: { q: '' } }) : go('home');
+    }
+    if (act === 'name-add') return go('pickName', { pick: { q: '' } });
+    if (act === 'name-skip') return go(view.first ? 'home' : 'accounts');
+    if (act === 'name-alt') {
+      if (!view.pick) return;
+      const i = document.getElementById('nmq');
+      view.pick.q = b.dataset.name;
+      if (i) i.value = b.dataset.name;
+      return nameCheck();
+    }
+    if (act === 'name-renew' || act === 'name-release') {
+      const nm = nameOf(shown());
+      if (!nm) return;
+      if (act === 'name-release' && !view.releaseAsk) { view.releaseAsk = true; note = { kind: 'warn', text: `Release ${nm.name}? Anyone can take it afterwards. Tap "Release now" to confirm.` }; return render(); }
+      busy = true; note = null;
+      await render();
+      let r;
+      try { r = await call('nameAct', { action: act === 'name-renew' ? 'renew' : 'release', name: nm.name, from: shown(), network: st.network.key }); } finally { busy = false; view.releaseAsk = false; }
+      await loadNames(true);
+      note = act === 'name-renew' ? { kind: 'ok', text: `${nm.name} renewed. ${expiryWords(r.expiry)}.` } : { kind: 'ok', text: `${nm.name} released. This account has no name now; the wallet works the same.` };
+      return render();
+    }
     if (act === 'hide-phrase') return go('settings');
     if (act === 'send-asset') return go('send', { asset: b.dataset.asset });
     if (act === 'pct') {
@@ -2248,6 +2410,7 @@ app.addEventListener('input', (e) => {
     if (el) el.innerHTML = privateSumHtml();
     return;
   }
+  if (view.name === 'pickName' && e.target && e.target.id === 'nmq' && view.pick) { view.pick.q = e.target.value; note = null; return nameCheck(); }
   if (view.name === 'send' && e.target) {
     if (e.target.id === 'am') {
       e.target.dataset.size = sizeOf(e.target.value);
@@ -2588,9 +2751,40 @@ app.addEventListener('submit', async (e) => {
         note = r.success ? { kind: 'ok', text: `Sent with key #${r.key}. Transaction ${short(r.hash)}` } : { kind: 'bad', text: `Key #${r.key} is used, but the transfer failed inside the vault: nothing moved. Transaction ${short(r.hash)}` };
         return render();
       }
+      case 'name-pick': {
+        const p = view.pick, name = normalizeName(p && p.q);
+        if (!nameFree(p)) throw new Error('Pick a free name first.');
+        const first = !!view.first, from = shown(), network = st.network.key;
+        const ns = await loadNames(true);
+        if (!ns || !ns.on) throw new Error('Wallet names are not on this network.');
+        const [now] = (await call('nameStatus', { names: [name] })).list;
+        if (now.status !== 'available') { p.status = now; throw new Error(statusWords(now, name).text); }
+        busy = true;
+        p.work = 'Making the free proof of work… this takes a few seconds.';
+        await render();
+        const paintWork = (t) => { p.work = t; const w = document.getElementById('nm-work'); if (w) w.textContent = t; };
+        try {
+          const expect = 2 ** Number(ns.difficulty);
+          const { powNonce } = await minePow({ name, owner: from, chainId: ns.chainId, contract: ns.contract, difficulty: ns.difficulty, onProgress: (tries) => paintWork(`Making the free proof of work… ${Math.min(99, Math.round((1 - Math.exp(-tries / expect)) * 100))}%`) });
+          paintWork('Signing and registering your name…');
+          const r = await call('nameAct', { action: 'register', name, powNonce: powNonce.toString(), from, network });
+          busy = false;
+          await loadNames(true);
+          return go('nameDone', { done: r.name || name, expiry: r.expiry, first });
+        } catch (e) { p.work = ''; busy = false; throw e; }
+      }
       case 'send':
       case 'send-nft': {
         const nft = f.dataset.form === 'send-nft';
+        // a wallet name on Send (0.10.12): the contract's address for it now; the review shows both and "name verified on chain"
+        let toName = '';
+        if (!nft && typeof v.to === 'string' && !/^0x/i.test(v.to.trim()) && recipientKind(v.to).kind === 'name') {
+          if (!nmOn()) throw new Error('Wallet names are not on this network. Use the 0x address.');
+          const r = await call('nameResolve', { name: recipientKind(v.to).name });
+          if (same(r.address, shown())) throw new Error(`${r.name} is the account you are sending from.`);
+          toName = r.name; v.to = r.address;
+        } else if (!nft && view.toName && same(v.to, view.to)) toName = view.toName;
+        view = { ...view, toName };
         const multi = nft && view.nft.kind === 'ERC-1155';
         const args = nft ? { to: v.to, nft: view.nft.token, tokenId: view.nft.tokenId, kind: view.nft.kind, amount: multi ? v.amount : undefined, network: st.network.key } : { to: v.to, amount: v.amount, token: v.asset || undefined, network: st.network.key };
         // OYS with a quantum vault on this network: one payment from the combined balance (0.10.8)
@@ -2656,7 +2850,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
       if (form.dataset.form === 'send' && typeof fd.get('to') === 'string') view = { ...view, to: fd.get('to') };
       if (typeof fd.get('amount') === 'string') view = { ...view, amount: fd.get('amount') };
     }
-    view = { ...view, quote: null, q: null, net: null, approvals: null, asset: '', from: '', ...(view.name === 'swap' ? { to: '' } : {}) };
+    view = { ...view, quote: null, q: null, net: null, approvals: null, asset: '', from: '', toName: '', ...(view.name === 'swap' ? { to: '' } : {}) };
+    // a wallet name belongs to the registry of a network: the name step starts again on the new one
+    if (['pickName', 'nameDone'].includes(view.name)) view = { name: view.first ? 'home' : 'accounts' };
     // an NFT or a token being added belongs to the old network: back to the home screen, as when the user switches
     if (['nft', 'addToken'].includes(view.name)) view = { name: 'home' };
     // the vault belongs to a network: its screen is read again for the new one

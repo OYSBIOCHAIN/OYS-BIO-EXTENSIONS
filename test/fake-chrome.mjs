@@ -42,6 +42,7 @@ export const server = http.createServer((q, r) => {
       let result = A[m.method];
       if (m.method === 'eth_getBlockByNumber') result = { number: '0x10', hash: '0x' + '1'.repeat(64), parentHash: '0x' + '0'.repeat(64), baseFeePerGas: '0x' + gp.toString(16), gasLimit: '0x1c9c380', gasUsed: '0x0', timestamp: '0x1', transactions: [], difficulty: '0x1', extraData: '0x', logsBloom: '0x', miner: '0x' + '0'.repeat(40), mixHash: '0x' + '0'.repeat(64), nonce: '0x0', receiptsRoot: '0x' + '0'.repeat(64), sha3Uncles: '0x' + '0'.repeat(64), size: '0x1', stateRoot: '0x' + '0'.repeat(64), transactionsRoot: '0x' + '0'.repeat(64), uncles: [] };
       if (m.method === 'eth_call') { result = chain.call(m.params[0]); if (result && result.error) return { jsonrpc: '2.0', id: m.id, error: result.error }; }
+      if (chain.answer) { const x = await chain.answer(m); if (x !== undefined) return { jsonrpc: '2.0', id: m.id, result: x }; }
       if (m.method === 'eth_feeHistory') return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'no' } };
       if (m.method === 'eth_sendRawTransaction') { if (chain.delay) await sleep(chain.delay); chain.sent.push(m.params[0]); if (chain.onMethod) await sleep(60); result = '0x' + String(chain.sent.length).padStart(64, 'a'); }
       return { jsonrpc: '2.0', id: m.id, result: result === undefined ? null : result };

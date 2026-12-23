@@ -1,0 +1,196 @@
+// OysBio Names: the client rules of contracts/src/OysBioNames.sol (docs/oysbio-names.md). One file, copied unchanged to
+// explorer/web/src/lib/names.js and wallet/src/lib/names.js (contracts/test/names.test.mjs checks that the copies are equal).
+//   - a name (optional for every wallet; a wallet works the same without one): 5 to 10 characters of a-z and 0-9, at most
+//     one hyphen that is neither first nor last. The name alone is the alias, for example "arnod07";
+//   - its skeleton (look-alike form): 0->o, 1->l, i->l, 5->s, 8->b, hyphen dropped; the contract refuses a name whose
+//     skeleton is held by another name, and any name whose skeleton starts with a reserved word or contains the brand.
+//   Apps always show the address a name resolves to (short form) next to the name before anything is sent.
+// only @noble/hashes (keccak), so the same file runs in the contracts tests, the explorer pages and the wallet
+import { keccak_256 } from '@noble/hashes/sha3.js';
+
+const hexOf = (bytes) => '0x' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const bytesOf = (hex) => { const h = hex.replace(/^0x/, ''); const out = new Uint8Array(h.length / 2); for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(2 * i, 2 * i + 2), 16); return out; };
+
+export const NAME_MIN = 5;
+export const NAME_MAX = 10;
+const SKEL = { 0: 'o', 1: 'l', i: 'l', 5: 's', 8: 'b' };
+/** Words no name may start with (in look-alike form, cut to 7 characters), and the brand no name may contain anywhere. */
+export const RESERVED = ['admin', 'wallet', 'faucet', 'bridge', 'support', 'official', 'treasury', 'explorer', 'validator'];
+export const RESERVED_PREFIXES = RESERVED.map((w) => w.replace(/i/g, 'l').replace(/-/g, '').slice(0, 7));
+export const BRAND_SKELETON = 'oysblo';
+export const STATUS = ['invalid', 'reserved', 'available', 'active', 'grace', 'lookalike'];
+export const NAMES_ABI = [
+  { type: 'function', name: 'register', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'powNonce', type: 'uint256' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'registerFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'powNonce', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renew', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'renewFor', stateMutability: 'nonpayable', inputs: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'release', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  { type: 'function', name: 'releaseFor', stateMutability: 'nonpayable', inputs: [{ name: 'owner', type: 'address' }, { name: 'deadline', type: 'uint256' }, { name: 'sig', type: 'bytes' }], outputs: [] },
+  { type: 'function', name: 'heldBy', stateMutability: 'view', inputs: [{ name: 'addr', type: 'address' }], outputs: [{ name: 'name', type: 'string' }, { name: 'expiry', type: 'uint64' }] },
+  { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] },
+  { type: 'function', name: 'difficulty', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint8' }] },
+  { type: 'function', name: 'addressOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'address' }] },
+  { type: 'function', name: 'nameOf', stateMutability: 'view', inputs: [{ name: 'addr', type: 'address' }], outputs: [{ name: '', type: 'string' }] },
+  { type: 'function', name: 'expiryOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'period', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint64' }] },
+  { type: 'function', name: 'grace', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint64' }] },
+  {
+    type: 'function', name: 'statusOf', stateMutability: 'view', inputs: [{ name: 'name', type: 'string' }],
+    outputs: [{ name: 'status', type: 'uint8' }, { name: 'owner', type: 'address' }, { name: 'expiry', type: 'uint64' }, { name: 'conflict', type: 'string' }],
+  },
+];
+
+/** Lower-cases and trims what a person typed (the contract itself only takes lower case). */
+export function normalizeName(s) {
+  return String(s == null ? '' : s).trim().toLowerCase();
+}
+
+/** True when `name` (already lower case) is a valid name. */
+export function isValidName(name) {
+  return typeof name === 'string' && /^(?=.{5,10}$)[a-z0-9]+(-[a-z0-9]+)?$/.test(name);
+}
+
+/** The look-alike form of a valid name, or '' for an invalid one. */
+export function skeleton(name) {
+  if (!isValidName(name)) return '';
+  let out = '';
+  for (const c of name) if (c !== '-') out += SKEL[c] || c;
+  return out;
+}
+
+
+/** True when the contract refuses the name as reserved: its skeleton starts with a reserved word or contains the brand. */
+export function isReservedName(name) {
+  const s = skeleton(name);
+  return !!s && (RESERVED_PREFIXES.some((p) => s.startsWith(p)) || s.includes(BRAND_SKELETON));
+}
+
+/** 0x1234…abcd: the short form of an address that apps always show next to a name. */
+export function shortAddress(address) {
+  const a = String(address || '');
+  return /^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+}
+
+/**
+ * Reads what a person typed as a name ("ArNod07 " -> "arnod07"). Returns the name, or null when it is not a name
+ * (an address, say, or text with characters a name cannot hold).
+ */
+export function parseNameInput(s) {
+  const t = normalizeName(s);
+  if (!t || /^0x[0-9a-f]{40}$/.test(t)) return null;
+  return isValidName(t) ? t : null;
+}
+
+/**
+ * Resolves typed text to an address with the contract: `call(fn, args)` reads the contract (viem readContract or similar).
+ * Returns { address, name } or throws a plain-language Error when the name is not registered or has expired.
+ * The app then shows the address (shortAddress) and "name verified on chain" before sending.
+ */
+export async function resolveName(text, call) {
+  const name = parseNameInput(text);
+  if (!name) throw new Error('Not a name');
+  const address = await call('addressOf', [name]);
+  if (!address || /^0x0{40}$/i.test(address)) throw new Error(`The name ${name} is not registered or has expired`);
+  return { address, name };
+}
+
+// ---------------------------------------------------------------- proof of work and signatures (gasless registration)
+
+/** keccak256(abi.encodePacked(name, owner, chainId, contract, powNonce)), as OysBioNames.powHash. */
+export function powHash(name, owner, chainId, contract, powNonce) {
+  const hex = (x, bytes) => BigInt(x).toString(16).padStart(bytes * 2, '0');
+  const pre = hexOf(new TextEncoder().encode(name)) + String(owner).toLowerCase().replace(/^0x/, '') + hex(chainId, 32)
+    + String(contract).toLowerCase().replace(/^0x/, '') + hex(powNonce, 32);
+  return hexOf(keccak_256(bytesOf(pre)));
+}
+
+/** True when the hash starts with `difficulty` zero bits. */
+export function powOk(hash, difficulty) {
+  return BigInt(hash) >> BigInt(256 - Number(difficulty)) === 0n;
+}
+
+/**
+ * Finds a proof-of-work nonce. Works in slices so a page or a worker stays responsive: `onProgress(tries)` is called
+ * between slices and may return false to stop (then it throws 'stopped'). Returns { powNonce, tries, ms }.
+ * The preimage is built once; only the last 32 bytes change.
+ */
+export async function minePow({ name, owner, chainId, contract, difficulty, start = 0n, slice = 20000, onProgress }) {
+  const enc = new TextEncoder().encode(name);
+  const fixed = new Uint8Array(enc.length + 20 + 32 + 20 + 32);
+  fixed.set(enc, 0);
+  const put = (hexStr, at) => { for (let i = 0; i < hexStr.length / 2; i++) fixed[at + i] = parseInt(hexStr.slice(2 * i, 2 * i + 2), 16); };
+  put(String(owner).toLowerCase().replace(/^0x/, ''), enc.length);
+  put(BigInt(chainId).toString(16).padStart(64, '0'), enc.length + 20);
+  put(String(contract).toLowerCase().replace(/^0x/, ''), enc.length + 52);
+  const at = enc.length + 72;
+  const d = Number(difficulty);
+  const t0 = Date.now();
+  let n = BigInt(start);
+  let tries = 0;
+  for (;;) {
+    for (let k = 0; k < slice; k++, n++, tries++) {
+      let x = n;
+      for (let i = 31; i >= 0; i--) { fixed[at + i] = Number(x & 255n); x >>= 8n; }
+      const h = keccak_256(fixed);
+      // the first d bits are zero
+      let ok = true;
+      for (let b = 0; b < d; b += 8) {
+        const need = Math.min(8, d - b);
+        if (h[b >> 3] >> (8 - need) !== 0) { ok = false; break; }
+      }
+      if (ok) return { powNonce: n, tries: tries + 1, ms: Date.now() - t0 };
+    }
+    if (onProgress && (await onProgress(tries)) === false) throw new Error('stopped');
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
+/** EIP-712 typed data for the owner's signature (viem signTypedData / eth_signTypedData_v4). */
+export function namesTypedData(kind, { chainId, contract, name, owner, powNonce, nonce, deadline }) {
+  const domain = { name: 'OysBio Names', version: '1', chainId: Number(chainId), verifyingContract: contract };
+  if (kind === 'register') return { domain, primaryType: 'Register', types: { Register: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'powNonce', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, powNonce: BigInt(powNonce), nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  if (kind === 'renew') return { domain, primaryType: 'Renew', types: { Renew: [{ name: 'name', type: 'string' }, { name: 'owner', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { name, owner, nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  if (kind === 'release') return { domain, primaryType: 'Release', types: { Release: [{ name: 'owner', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, message: { owner, nonce: BigInt(nonce), deadline: BigInt(deadline) } };
+  throw new Error('namesTypedData: unknown kind ' + kind);
+}
+
+// ---------------------------------------------------------------- suggestions
+
+/**
+ * Candidate alternatives for a taken name, in order (each valid, none with the same skeleton as the wish or as each other):
+ * name + digit, name-x style, name + letter, shortened forms. The caller checks each with statusOf and shows the first
+ * three that are Available.
+ */
+export function suggestionCandidates(wish) {
+  const base = normalizeName(wish).replace(/[^a-z0-9-]/g, '');
+  const plain = base.replace(/-/g, '');
+  const out = [];
+  // no alternatives for a reserved wish: "wallet7" would still pose as something official
+  if (isValidName(base) && isReservedName(base)) return out;
+  const seen = new Set([skeleton(base)]);
+  const add = (n) => {
+    if (!isValidName(n) || isReservedName(n)) return;
+    const s = skeleton(n);
+    if (!s || seen.has(s)) return;
+    seen.add(s);
+    out.push(n);
+  };
+  const stem = plain.slice(0, 8);
+  for (const d of ['07', '7', '2', '3', '4', '6', '9']) add(stem + d);
+  const stem7 = plain.slice(0, 7);
+  for (const t of ['x', 'go', 'id', 'hq', 'me']) add(stem7 + '-' + t);
+  for (const c of ['x', 'z', 'y', 'q', 'k']) add(stem.slice(0, 9) + c);
+  for (const t of ['my', 'go', 'hey']) add(t + '-' + plain.slice(0, 10 - t.length - 1));
+  if (plain.length < 5) for (const pad of ['xy', 'app', 'one', 'pro']) add((plain + pad).slice(0, 10));
+  return out;
+}
+
+/** The first `count` candidates that `isFree(name)` (async, e.g. statusOf == Available) accepts. */
+export async function suggestAlternatives(wish, isFree, count = 3) {
+  const found = [];
+  for (const n of suggestionCandidates(wish)) {
+    if (found.length >= count) break;
+    if (await isFree(n)) found.push(n);
+  }
+  return found;
+}

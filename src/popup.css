@@ -729,3 +729,27 @@ button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outl
 .rev-split { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0; font-size: 12.5px; color: var(--t2); }
 .chips.s-src { display: flex; grid-template-columns: none; gap: 6px; }
 .chips.s-src .chip { padding: 4px 10px; }
+
+/* OysBio Names (0.10.12): an optional wallet name; the address always stays next to it */
+.oname { font-weight: 650; letter-spacing: .01em; color: var(--brand); }
+.acct .oname { display: block; font-size: 13.5px; line-height: 1.2; }
+.s-who.warn { color: var(--warn); }
+.nm-ok b { color: var(--ink); font-weight: 650; }
+.nm-verified { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-size: 12px; font-weight: 550; }
+.nm-verified svg.ic { width: 12px; height: 12px; }
+.r-oname { margin: 2px 0 0; text-align: center; font-size: 26px; line-height: 1.15; font-weight: 700; color: var(--ink); letter-spacing: .01em; word-break: break-all; }
+.nm-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.nm-card .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nm-big { font-size: 18px; line-height: 1.2; }
+.nm-acts { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.nm-acts .btn { padding: 6px 12px; font-size: 12px; min-height: 0; }
+.nm-add .grow { display: flex; flex-direction: column; gap: 2px; }
+.nm-pick input#nmq { font-size: 17px; font-weight: 600; letter-spacing: .02em; text-transform: lowercase; }
+.nm-alts { grid-template-columns: auto repeat(3, 1fr); align-items: center; }
+.nm-alts .chip { padding: 6px 8px; }
+.nm-alts .chip:hover { border-color: rgba(185, 240, 85, .45); }
+.nm-done { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.nm-ring { margin-top: 10px; }
+.nm-hero { margin: 0; font-size: 34px; line-height: 1.1; color: var(--ink); text-align: center; word-break: break-all; }
+.nm-done .kicker { margin: 6px 0 0; color: var(--lime); }
+.nm-done .btn { width: 100%; }

@@ -24,6 +24,8 @@ import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
 import { keysFrom } from './private/app/lib/chat-crypto.js';
+import { normalizeName, isValidName, parseNameInput, namesTypedData } from './core/names.js';
+import { namesOf, NAMES_READ_ABI, NAME_STATUS } from './core/names-net.js';
 
 const L = chrome.storage.local;
 const S = chrome.storage.session;
@@ -895,6 +897,11 @@ function pvDeposit(n, value) {
 }
 
 // WP2: what a window sent as the account it showed must still be the account of the wallet, else nothing is signed
+// OysBio Names (0.10.12): read straight from the contract over the network's own RPC (never from the explorer), so a
+// name the wallet shows is what the chain says. The free relay only carries the signed request; the contract checks it.
+const nameRead = (n, c, functionName, args = []) => reader(n).readContract({ address: c.contract, abi: NAMES_READ_ABI, functionName, args });
+const namesCache = { key: '', at: 0, value: null };
+const namesNow = async () => { const l = await local(); const n = netOf(l); return { l, n, c: namesOf(n) }; };
 const sameAccount = (from, address) => { if (from != null && String(from).toLowerCase() !== String(address || '').toLowerCase()) throw new Error('The account changed in another window. Nothing was sent. Look at it again.'); };
 const mediaCache = new Map();
 const uiActions = {
@@ -1160,6 +1167,70 @@ const uiActions = {
     sameAccount(args && args.from, address);
     const n = reviewedNet(l, args, true);
     return { hash: await sendFrom(account, n, await buildSend(n, address, args), args.maxFee) };
+  },
+  // OysBio Names: the names of this wallet's accounts on the network in use ({ on: false } where there is no registry)
+  async namesState({ fresh } = {}) {
+    const { n, c } = await namesNow();
+    if (!c) return { on: false };
+    const s = await session();
+    const list = s.vault ? publicAccounts(s.vault).map((a) => a.address) : [];
+    const key = `${n.key}:${list.join(',')}`;
+    if (!fresh && namesCache.key === key && Date.now() - namesCache.at < 60_000) return namesCache.value;
+    let difficulty = c.difficulty, failed = 0;
+    const names = {};
+    await Promise.all([
+      nameRead(n, c, 'difficulty').then((d) => { difficulty = Number(d); }).catch(() => {}),
+      ...list.map((a) => nameRead(n, c, 'heldBy', [a]).then(([name, expiry]) => { if (name) names[a.toLowerCase()] = { name, expiry: Number(expiry) }; }).catch(() => { failed++; })),
+    ]);
+    const value = { on: true, network: n.key, chainId: n.id, contract: c.contract, difficulty, names, unread: failed > 0 };
+    if (!failed) Object.assign(namesCache, { key, at: Date.now(), value });
+    return value;
+  },
+  async nameStatus({ names } = {}) {
+    const { n, c } = await namesNow();
+    if (!c) throw new Error('Wallet names are not on this network.');
+    const list = (Array.isArray(names) ? names : []).slice(0, 12).map((x) => normalizeName(x));
+    return { list: await Promise.all(list.map(async (name) => {
+      if (!isValidName(name)) return { name, status: 'invalid' };
+      const [status, owner, expiry, conflict] = await nameRead(n, c, 'statusOf', [name]);
+      return { name, status: NAME_STATUS[Number(status)] || 'invalid', owner, expiry: Number(expiry), conflict };
+    })) };
+  },
+  // a name typed on Send: the address the contract gives for it now, or a plain error (nothing is guessed)
+  async nameResolve({ name } = {}) {
+    const { n, c } = await namesNow();
+    if (!c) throw new Error('Wallet names are not on this network. Use the 0x address.');
+    const nm = parseNameInput(name);
+    if (!nm) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    const address = await nameRead(n, c, 'addressOf', [nm]);
+    if (!address || /^0x0{40}$/i.test(address)) throw new Error(`No wallet holds the name ${nm} on ${n.name}. Check the spelling, or use the 0x address.`);
+    return { name: nm, address: getAddress(address), network: n.key };
+  },
+  // register, renew or release the selected account's name, free: the account signs (EIP-712), the relay sends it
+  async nameAct({ action, name, powNonce, from, network } = {}) {
+    const { account, address, l } = await current();
+    if (!account) throw new Error('Unlock the wallet first.');
+    sameAccount(from, address);
+    const n = netOf(l);
+    if (network && network !== n.key) throw new Error('The network changed. Nothing was signed.');
+    const c = namesOf(n);
+    if (!c) throw new Error('Wallet names are not on this network.');
+    if (!['register', 'renew', 'release'].includes(action)) throw new Error('Unknown name action.');
+    const nm = action === 'release' ? undefined : normalizeName(name);
+    if (nm !== undefined && !isValidName(nm)) throw new Error('Not a wallet name: 5 to 10 letters or digits.');
+    if (action === 'register' && !/^\d{1,78}$/.test(String(powNonce ?? ''))) throw new Error('The proof of work is missing. Try again.');
+    const nonce = await nameRead(n, c, 'nonces', [address]);
+    const deadline = Math.floor(Date.now() / 1000) + 3600;
+    const typed = namesTypedData(action, { chainId: n.id, contract: c.contract, name: nm, owner: address, powNonce: action === 'register' ? BigInt(powNonce) : 0n, nonce, deadline });
+    const sig = await account.signTypedData(typed);
+    const r = await fetch(c.relay, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, owner: address, name: nm, deadline, powNonce: action === 'register' ? String(powNonce) : undefined, sig }), signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.txHash) throw new Error(j.error || `The name service answered ${r.status}. Nothing changed.`);
+    const rc = await reader(n).waitForTransactionReceipt({ hash: j.txHash, timeout: 90_000 });
+    if (rc.status !== 'success') throw new Error('The name transaction failed on the chain. Nothing changed.');
+    namesCache.key = '';
+    const [held, expiry] = await nameRead(n, c, 'heldBy', [address]);
+    return { hash: j.txHash, name: held, expiry: Number(expiry) };
   },
   // OysBio DeFi: the token list (checked against the built-in contracts), a quote from the router, the swap
   // the private bridge: read only (the private balance and its proofs live in the OysBio app)
