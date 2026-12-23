@@ -51,8 +51,7 @@
 
 - Plainer store texts: the listing now states every OysBio fee (2% on bridges, 0.01 OYS per private transfer, 5% on private withdrawals, the DEX protocol fee), the servers the wallet contacts, and the limits of the trial features.
 - The Bridge screen states the OysBio fee before the routes are compared, not only in the review.
-- A privacy policy text for every browser (store/PRIVACY.md), the same as oys.bio/wallet-privacy.
-- Firefox: 140 or later (Firefox for Android 142 or later), the first versions that read data_collection_permissions.
+- A privacy policy text (store/PRIVACY.md), the same as oys.bio/wallet-privacy.
 
 ## 0.10.8 — 2026-12-23
 
@@ -62,7 +61,6 @@
 - Bridge and swap refuse to send to your own quantum vault on a chain where it does not exist.
 - tools/vault-lookup.mjs: a read-only check of a quantum vault against any RPC, for when the wallet refuses to sign.
 - Chat groups (private and public) inside the wallet, as on app.oys.bio.
-- Firefox: a Firefox package (Firefox 128 or later) and its source package are built with the Chrome one.
 
 ## 0.10.7 — 2026-12-22
 

@@ -21,11 +21,11 @@
 **OysBio Wallet** is the browser wallet for **OYS BIO CHAIN**. Hold OYS, tokens and NFTs in one or several wallets,
 sign in to OysBio apps, and keep coins and tokens on Ethereum, Base, Arbitrum, Optimism, BNB Chain, Robinhood Chain
 and any EVM network you add. Before you approve anything, the wallet tells you in plain words what it does.
-A Manifest V3 extension for Chrome, Edge and Brave.
+A Manifest V3 extension for Chrome.
 
 > [!WARNING]
-> **Early release.** It has passed our own tests but not yet an independent security review. Use it on the Testnet
-> and with small amounts for now.
+> **Early release.** It has been audited internally; an external audit will be commissioned once funding is available.
+> Use it on the Testnet and with small amounts for now.
 
 <p align="center">
   <img src=".github/assets/oysbio-wallet-screens.png" alt="OysBio Wallet screens: the tokens, a payment before it is sent, an approval explained in words and the accounts" width="100%">
@@ -34,14 +34,14 @@ A Manifest V3 extension for Chrome, Edge and Brave.
 ## Install
 
 1. Open [OysBio Wallet in the Chrome Web Store](https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc)
-   (offered by OYSBIO WALLET, item `ehlhmoebnkcbjifpooeaalihnacjoodc`) and click **Add to Chrome**. It works in
-   Chrome, Edge and Brave, and the browser keeps it up to date.
+   (offered by OYSBIO WALLET, item `ehlhmoebnkcbjifpooeaalihnacjoodc`) and click **Add to Chrome**. Chrome keeps it
+   up to date.
 2. Pin the wallet from the puzzle-piece menu and click its icon.
 3. Create a wallet (set a password, write the 12 words on paper), or choose **I already have a wallet** and use a
    recovery phrase, a private key or a keystore file (JSON).
 
 > [!CAUTION]
-> The wallet is offered only through the Chrome Web Store and Firefox Add-ons (addons.mozilla.org, listing `oysbio-wallet`, add-on id `wallet@oys.bio`). Treat any ZIP download of OysBio Wallet as fake.
+> The wallet is offered only through the Chrome Web Store. Treat any ZIP download of OysBio Wallet as fake.
 
 <details>
 <summary><b>Installed it from a ZIP before?</b></summary>
@@ -168,15 +168,15 @@ npm ci
 npm test              # unit tests: vault, accounts, keystore files, networks and custom RPCs, manifest, swap, bridge, private transactions
 npm run build         # the extension in dist/ (load it with "Load unpacked" to develop)
 npm run build:store   # the store build
-node pack.mjs stores  # release/: the Chrome Web Store package, the Firefox package and its source package
+node pack.mjs store   # release/: the Chrome Web Store package
 ```
 
 | Path | Content |
 | :-- | :-- |
 | [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons, font and the film of the rings |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
-| [`.github/`](.github) | CI, and the store releases: a pushed tag `v<version>` runs the tests, builds the packages and submits them for review to the Chrome Web Store and to Firefox Add-ons |
-| [`tools/`](tools), [`scripts/`](scripts), [`store/`](store) | The Firefox manifest and the packages, the Firefox Add-ons upload, the store texts and pictures, and `tools/vault-lookup.mjs`, a read-only check of a quantum vault against any RPC (see [`docs/quantum-vault.md`](docs/quantum-vault.md)) |
+| [`.github/`](.github) | CI, and the store releases: a pushed tag `v<version>` runs the tests, builds the package and submits it for review to the Chrome Web Store |
+| [`tools/`](tools), [`store/`](store) | The store package, the store texts and pictures, and `tools/vault-lookup.mjs`, a read-only check of a quantum vault against any RPC (see [`docs/quantum-vault.md`](docs/quantum-vault.md)) |
 | [`release-notes/`](release-notes) | The text of the GitHub release of each version; a change here on `main` makes the missing releases and updates the others |
 
 Changes per version are in [CHANGELOG.md](CHANGELOG.md).
