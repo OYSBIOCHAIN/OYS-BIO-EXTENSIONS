@@ -89,7 +89,7 @@ function warnedOnce(list) {
 const whoOf = (a) => nameOf(a) || oysOf(a);
 const TO_HELP = 'Enter a wallet address (0x…), an OysBio name (5 to 10 letters or digits) or the name of a saved contact.';
 // A recipient as typed: an address, the name of a saved contact (the user's own name for an address comes first), or an OysBio
-// name ("arnod07"), which only counts when the chain gives its address. -> the address in lower case, or a plain-language error.
+// name ("arnold07"), which only counts when the chain gives its address. -> the address in lower case, or a plain-language error.
 async function resolveTo(typed) {
   const t = String(typed || '').trim();
   if (isAddress(t)) return t.toLowerCase();

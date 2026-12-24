@@ -85,10 +85,11 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   OysBio explorer and checked against their SHA-256 before they are used.
 
 **OysBio Chat (OysBio Chain Mainnet and Testnet)**
-- **Chat** opens in the wallet's own window too: write to any address on OysBio Chain. A public message is plain text
-  that anyone can read on the chain. A private message is locked on your computer for the receiver and for you: only
-  those two wallets can open it. Before it is locked, the receiver's key is checked against the chat contract through
-  the wallet's own node. Every message stays on the chain.
+- **Chat** is a tab of the home (Tokens, NFTs, Chat, Activity): the newest messages, one row per writer, and a count of
+  the new ones. A row, or Open Chat, opens the chat in the wallet's own window: write to any address on OysBio Chain.
+  A public message is plain text that anyone can read on the chain. A private message is locked on your computer for
+  the receiver and for you: only those two wallets can open it. Before it is locked, the receiver's key is checked
+  against the chat contract through the wallet's own node. Every message stays on the chain.
 - Your chat key is published once, with one transaction. It is made from one signature of a fixed text, which the
   wallet signs for its own Chat page, app.oys.bio and the OysBio explorers only, word for word. The chat page may call
   two functions of the chat contract (publish the account's own key, send a message) and pay the private vault, and
@@ -98,8 +99,9 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 
 **Notifications**
 - Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
-  messages, and (every two minutes) private transfers. Chat and Private show a count, the home a short line, and the
-  wallet's icon a number. A message opens its conversation in the wallet.
+  messages, and (every two minutes) private transfers. The Chat tab counts new messages; Private counts private
+  transfers and the home shows a short line for them; the wallet's icon shows a number. A message opens its
+  conversation in the wallet.
 - Messages that the relay carried and private transfers are found only while the wallet is unlocked, with the
   account's own keys. While it is locked the wallet still sees what the chain addresses to the account by name: public
   messages, private messages sent from a wallet (counted, never opened) and coins that wait in the private vault. The
@@ -124,8 +126,9 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Swap OYS and tokens through OysBio DeFi, and wrap or unwrap OYS (WOYS). The wallet uses only the router, factory
   and WOYS addresses built into it, approves a token for exactly the amount of the swap, and does not send a swap
   that would move the price by more than 15%.
-- Bridge between chains inside the wallet: the routes of several routers compared by what arrives, the
-  cost and the time, or privately through a confidential swap. The wallet checks the router's
+- Bridge between chains inside the wallet, on the second half of the Swap screen (Swap | Bridge): the routes of
+  several routers compared by what arrives, the cost and the time, or, with the Private route switch, privately
+  through a confidential swap. The wallet checks the router's
   transaction against the contracts built into it before it signs. Each route includes an OysBio fee of 2% of the
   amount (shown on the Bridge screen and in the review), on top of the router's own fee and the network fee.
 

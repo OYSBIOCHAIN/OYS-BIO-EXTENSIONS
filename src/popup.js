@@ -208,7 +208,7 @@ let px = null; // market prices (GET /api/prices of the OysBio explorer), for th
 let pfAll = null;
 let pfAllKey = '';
 let screenNow = '';
-let pickSheet = null; // { then: 'send' | 'receive' | 'swap' | 'bridge' } while the all view asks which network
+let pickSheet = null; // { then: 'send' | 'receive' | 'swap' } while the all view asks which network ('bridge' still works: Bridge is the second half of Swap)
 const allNow = () => !!(st && st.unlocked && st.allView) && screenNow === 'home';
 
 // Money (0.7.0): the price of the coin and of a token on the network in use, from market-assets.json (the same list
@@ -370,6 +370,11 @@ const noteHtml = () => (note ? `<div class="note ${note.kind}" role="${note.kind
 const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ''); } };
 const backBtn = (label = 'Back') => `<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
 const head = (title, sub = '', back = 'home') => `<div class="head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
+// Swap and Bridge are one screen with a switch at the top. Each half stays its own view (data-view="swap" | "bridge"), so every way
+// into the bridge lands on its half; the half on view has no data-act, so tapping it again keeps what was typed.
+const tradeHead = (on, sub) => `<div class="head trade-head"><button class="pill back" data-act="go" data-view="home" type="button" aria-label="Back">${ic('back')}</button>
+      <h1 class="sr-only">${on === 'swap' ? 'Swap' : 'Bridge'}</h1><div class="seg" role="tablist" aria-label="Swap or Bridge">${[['swap', 'Swap'], ['bridge', 'Bridge']].map(([k, l]) => `<button class="seg-b" type="button" role="tab" aria-selected="${k === on}"${k === on ? '' : ` data-act="go" data-view="${k}"`}>${ic(k)}${l}</button>`).join('')}</div></div>
+      <p class="small muted trade-sub">${sub}</p>`;
 const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.id === (a.wallet || 0)) || { name: 'Wallet 1' }).name : 'Imported');
 const words = (m) => `<ol class="words">${m.split(' ').map((w) => `<li>${esc(w)}</li>`).join('')}</ol>`;
 const avatar = (text, extra = '') => `<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
@@ -423,7 +428,7 @@ function activityHtml() {
     return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
   }).join('');
 }
-const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'chat' && st.network.oysbio ? chatTabHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
 
 // ---- All networks (0.10.7): one list of every balance above zero, each row with its network's badge ----
 const allCombined = () => (pfAll ? combineAll(pfAll.parts, { market: MARKET, prices: px, fiat: st.fiat }) : null);
@@ -454,7 +459,7 @@ const allBalance = () => { const c = allCombined(); return c && px && c.priced ?
 function homeAll() {
   const a = st.accounts[st.selected];
   const bal = allBalance();
-  if (tab === 'nfts') tab = 'tokens';
+  if (tab === 'nfts' || tab === 'chat') tab = 'tokens';
   return `${top(true)}<div class="pad">
       <section class="wallet-card">
         <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
@@ -462,8 +467,8 @@ function homeAll() {
         <div id="fiat-slot">${allTotalHtml()}</div>
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button></div>
       </section>
-      <div class="actions">
-        ${[['send', 'Send'], ['receive', 'Receive'], ['swap', 'Swap'], ['bridge', 'Bridge']].map(([k, l]) => `<button class="action" data-act="all-go" data-then="${k}" type="button" aria-haspopup="dialog"><span class="fi">${ic(k)}</span>${l}</button>`).join('')}
+      <div class="actions three">
+        ${[['send', 'Send'], ['receive', 'Receive'], ['swap', 'Swap']].map(([k, l]) => `<button class="action" data-act="all-go" data-then="${k}" type="button" aria-haspopup="dialog"><span class="fi">${ic(k)}</span>${l}</button>`).join('')}
       </div>
       <div id="inbox-slot">${inboxBandHtml()}</div>
       ${noteHtml()}
@@ -555,15 +560,41 @@ function inside(view, net, to = '') {
 // what came in for the account (watch.js in the background): the list, and whether the wallet looks at all
 let inbox = null;
 const unreadOf = (kinds) => (inbox ? inbox.list.filter((i) => !i.read && kinds.includes(i.kind)).length : 0);
-const dotHtml = (screen) => { const n = unreadOf(screen === 'chat' ? ['public', 'private'] : ['transfer', 'waiting']); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
+const CHAT_KINDS = ['public', 'private'], MONEY_KINDS = ['transfer', 'waiting'];
+// the count of private transfers that came in, on the Private button of the home
+const dotHtml = () => { const n = unreadOf(MONEY_KINDS); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
 const NET_KEY = { 69797: 'mainnet', 69798: 'testnet' };
 const NET_WORD = { 69797: 'OysBio Chain', 69798: 'Testnet' };
+// the band under the buttons: private transfers only (messages have their count on the Chat tab)
 function inboxBandHtml() {
-  const n = unreadOf(['public', 'private', 'transfer', 'waiting']);
+  const n = unreadOf(MONEY_KINDS);
   if (!n) return '';
-  const chats = unreadOf(['public', 'private']), money = n - chats;
-  const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
-  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
+  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${n} private transfer${n > 1 ? 's' : ''}</span><span class="small">View</span>${ic('next')}</button>`;
+}
+// Chat (0.10.18): a tab of the home list on OysBio networks, after NFTs. It lists the messages that came in while Chat was closed (watch.js),
+// one row per writer, newest first; a row opens Chat at that conversation. Nothing is opened here: a private message shows no text.
+const chatUnread = () => unreadOf(CHAT_KINDS);
+const chatTabLabel = () => { const n = chatUnread(); return n ? `Chat, ${n} new` : 'Chat'; };
+const chatCountHtml = () => { const n = chatUnread(); return n ? ` <span class="count new">${n > 99 ? '99+' : n}</span>` : ''; };
+function chatTabHtml() {
+  const foot = '<div class="list-foot"><button class="link" data-act="chat-page" type="button" data-test="chat-open">Open Chat</button></div>';
+  if (!inbox) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!inbox.settings.watch) return `<p class="chat-none">Notifications are off in Settings.</p>${foot}`;
+  const by = new Map();
+  for (const i of inbox.list) {
+    if (!CHAT_KINDS.includes(i.kind)) continue;
+    const from = /^0x[0-9a-f]{40}$/.test(i.from || '') ? i.from : '', k = `${i.chainId}:${from || i.id}`, c = by.get(k);
+    if (c) c.unread += i.read ? 0 : 1;
+    else by.set(k, { i, from, unread: i.read ? 0 : 1 }); // the list is newest first: the first of a writer is the last word
+  }
+  if (!by.size) return `<p class="chat-none">No new messages</p>${foot}`;
+  return [...by.values()].slice(0, 6).map(({ i, from, unread }) => {
+    const here = NET_KEY[i.chainId] === st.network.key, nm = here && from ? nameOf(from) : null;
+    const own = from ? st.accounts.find((a) => a.address.toLowerCase() === from) : null;
+    const who = nm ? `<b class="oname">${esc(nm.name)}</b>` : own ? esc(own.name) : from ? esc(short(from)) : 'Unknown writer';
+    const what = i.kind === 'private' ? `${ic('lock')}Private message` : i.preview ? esc(`“${i.preview}”`) : 'Public message';
+    return `<button class="item as-btn chat-row${unread ? ' new' : ''}" data-act="inbox-open" data-to="chat" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}" type="button" data-test="chat-row">${from ? rings(from) : avatar('?')}<span class="grow"><span>${who}</span><span class="small muted">${here ? '' : `${esc(NET_WORD[i.chainId] || '')} · `}${what}</span></span><span class="chat-meta"><span class="small muted">${esc(ago(i.found))}</span>${unread ? `<span class="dot" aria-label="${unread} new"></span>` : ''}</span></button>`;
+  }).join('') + foot;
 }
 function itemWords(i) {
   const who = i.from ? ` from ${short(i.from)}` : '', sym = i.chainId === 69798 ? 'tOYS' : 'OYS';
@@ -589,10 +620,11 @@ async function loadInbox() {
     if (JSON.stringify(inbox) === was) return;
     const slot = document.getElementById('inbox-slot');
     if (slot) slot.innerHTML = inboxBandHtml();
-    for (const k of ['private', 'chat']) {
-      const a = document.querySelector(`.action[data-act="${k}-page"]`);
-      if (a) { a.querySelector('.adot')?.remove(); a.insertAdjacentHTML('beforeend', dotHtml(k)); }
-    }
+    const pv = document.querySelector('.action[data-act="private-page"]');
+    if (pv) { pv.querySelector('.adot')?.remove(); pv.insertAdjacentHTML('beforeend', dotHtml()); }
+    const ct = document.querySelector('[data-tab="chat"]');
+    if (ct) { ct.innerHTML = `Chat${chatCountHtml()}`; ct.setAttribute('aria-label', chatTabLabel()); }
+    if (ct && tab === 'chat' && view.name === 'home') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
     const list = document.getElementById('inbox-list');
     if (list) list.innerHTML = inboxListHtml();
     if (['alerts', 'inbox'].includes(view.name) && !list) render().catch(() => {});
@@ -951,6 +983,7 @@ const screens = {
     const raw = coinShown();
     const bal = raw != null ? units(raw, 18, 4) : '…';
     const t = withVault();
+    if (!st.network.oysbio && (tab === 'nfts' || tab === 'chat')) tab = 'tokens'; // NFTs and Chat are tabs of OysBio networks only
     return `${top(true)}<div class="pad">
       <section class="wallet-card">
         <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts: ${esc(a.name)}">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b>` : esc(a.name)}${ic('down')}</button>
@@ -960,19 +993,17 @@ const screens = {
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
         <div id="pq-slot">${pqLineHtml()}</div>
       </section>
-      <div class="actions${st.network.oysbio ? ' six' : ''}">
+      <div class="actions${st.network.oysbio ? '' : ' three'}">
         <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
-        <button class="action" data-act="go" data-view="swap" type="button"><span class="fi">${ic('swap')}</span>Swap</button>
-        <button class="action" data-act="go" data-view="bridge" type="button"><span class="fi">${ic('bridge')}</span>Bridge</button>${st.network.oysbio ? `
-        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private${dotHtml('private')}</button>
-        <button class="action" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span>Chat${dotHtml('chat')}</button>` : ''}
+        <button class="action" data-act="go" data-view="swap" type="button" title="Swap and Bridge"><span class="fi">${ic('swap')}</span>Swap</button>${st.network.oysbio ? `
+        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private${dotHtml()}</button>` : ''}
       </div>
       <div id="inbox-slot">${inboxBandHtml()}</div>
       ${noteHtml()}
       <section class="holdings">
       <div class="tabs" role="tablist">
-        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : ''}</button>`).join('')}
+        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs'], ['chat', 'Chat']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button"${k === 'chat' ? ` aria-label="${chatTabLabel()}"` : ''}>${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : k === 'chat' ? chatCountHtml() : ''}</button>`).join('')}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
@@ -1021,7 +1052,7 @@ const screens = {
     return `${top(!view.first)}<form class="pad" data-form="name-pick">
     ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : view.paid ? head('Buy another name', `${esc(coinsOf(view.paid.price, view.paid.symbol))} once, paid from this account. No yearly fee, never expires.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
     <div class="card field-group nm-pick">
-      <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnod07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
+      <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnold07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
       <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? `This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))} once</b> (to the fee vault) plus network fees. It never expires: no yearly fee, no renewal.` : 'The first name is free for 365 days and renews free; another name is bought once and never expires.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
@@ -1134,10 +1165,10 @@ const screens = {
     const routes = view.routes && view.routesFor === brKey() ? view.routes : null;
     const opt = (list, sel) => list.map((a) => `<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(a.chain)} · ${esc(a.symbol)}</option>`).join('');
     const jobs = view.bjobs || [];
+    const priv = mode === 'private';
     return `${top(true)}<form class="pad" data-form="bridge">
-      ${head('Bridge', 'Between chains, from this wallet')}
-      <div class="tabs br-tabs" role="tablist"><button type="button" role="tab" data-act="bmode" data-mode="standard" aria-selected="${mode === 'standard'}">Bridge</button><button type="button" role="tab" data-act="bmode" data-mode="private" aria-selected="${mode === 'private'}">Private</button></div>
-      ${!b ? '<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>' : !b.enabled ? `<div class="note warn">${esc(b.reason)}</div>` : `
+      ${tradeHead('bridge', 'Between chains, from this wallet')}
+      ${!b ?'<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>' : !b.enabled ? `<div class="note warn">${esc(b.reason)}</div>` : `
       <div class="card field-group">
         <div class="swap-row"><div><label for="bf">From</label><select id="bf" name="from" data-change="bridge">${opt(b.assets.filter((a) => a.chainId), view.from)}</select></div>
           <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
@@ -1145,9 +1176,9 @@ const screens = {
         <div><label for="bt">To</label><select id="bt" name="to" data-change="bridge">${opt(b.assets, view.to)}</select></div>
         ${toWallet ? `<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
           : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
+        <button class="br-private" type="button" role="switch" aria-checked="${priv}" data-act="bmode" data-mode="${priv ? 'standard' : 'private'}"><span class="grow"><b>${ic('veil')}Private route</b><span class="small muted">${priv ? 'Use a receiving address new to this wallet' : 'Payment and payout not matched on the chains'}</span></span><i aria-hidden="true"></i></button>
       </div>
-      ${mode === 'private' ? '<p class="small muted">Private: a confidential swap. Your payment and the payout are not matched on the chains; use a receiving address with no history with this wallet.</p>' : ''}
-      ${Number.isInteger(b.feeBps) && b.feeBps > 0 ? `<p class="small muted" id="br-fee">OysBio fee: ${esc((b.feeBps / 100).toFixed(b.feeBps % 100 ? 2 : 0))}% of the amount, included in each route's cost, plus the router's own fee and the network fee.</p>` : ''}
+      ${Number.isInteger(b.feeBps) && b.feeBps > 0 ? `<p class="small muted" id="br-fee">Each route's cost includes the ${esc((b.feeBps / 100).toFixed(b.feeBps % 100 ? 2 : 0))}% OysBio fee, the router's fee and the network fee.</p>` : ''}
       <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
       ${noteHtml()}
       <div id="br-jobs">${brJobsHtml(jobs)}</div>
@@ -1185,7 +1216,7 @@ const screens = {
     const url = p ? p.url : `${(st.network.dex && st.network.dex.app) || 'https://app.oys.bio'}/private`;
     const fee = p && p.feeBps != null ? `${(p.feeBps / 100).toFixed(p.feeBps % 100 ? 2 : 0)}%` : '—';
     return `${top(true)}<div class="pad">
-      ${head('Private bridge', esc(st.network.name))}
+      ${tradeHead('bridge', `Private bridge · ${esc(st.network.name)}`)}
       <div class="card nav-row static"><span class="fi">${ic('shield')}</span><span class="grow"><b>Send without a trail</b><span class="small muted">On the chain, payments do not lead back to this wallet.</span></span></div>
       ${p && p.mode === 'xchain' ? `<dl class="card kv" id="private-info">
         <dt>Status</dt><dd><span class="tag lime">Open</span></dd>
@@ -1256,7 +1287,7 @@ const screens = {
     const impactText = q ? (q.impact < 0.0001 ? '< 0.01%' : `${(q.impact * 100).toFixed(2)}%`) : '';
     const fee = q && q.kind === 'swap' ? (q.hops > 1 ? `${(0.3 * q.hops).toFixed(2)}% (${q.hops} pools)` : `0.30%${q.protocolFee === 'on' ? ' (0.05% to Treasury)' : ''}`) : 'none';
     return `${top(true)}<form class="pad" data-form="swap">
-      ${head('Swap', `${esc((d && d.name) || 'OysBio DeFi')} · ${esc(st.network.name)}`)}
+      ${tradeHead('swap', `${esc((d && d.name) || 'OysBio DeFi')} · ${esc(st.network.name)}`)}
       ${!d ? '<div class="skeleton"></div><div class="skeleton"></div>' : !d.enabled ? `<div class="note">${esc(d.reason)}</div>` : `
       <div class="card field-group">
         <div class="swap-row"><div><label for="sf">You pay</label><select id="sf" name="from" data-change="swap">${opts(view.from)}</select></div>

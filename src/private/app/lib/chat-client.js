@@ -71,7 +71,7 @@ export async function lockKeyOf(address) {
   return k;
 }
 
-// OysBio Names as recipients (24 Dec 2026): a chat, a public message or a group member may be typed as a name ("arnod07",
+// OysBio Names as recipients (24 Dec 2026): a chat, a public message or a group member may be typed as a name ("arnold07",
 // 5 to 10 characters, a-z and 0-9; docs/oysbio-names.md). The name is turned into its address only by addressOf() of the
 // network's Names contract: a name that is not registered, or has expired, gives no address, so nothing is sent to it.
 // OysBio Wallet pins the Names contract of each network (pinNames) and reads addressOf() through its own node, like the chat
@@ -84,7 +84,7 @@ let namesPinned = null;
 export function pinNames(address) {
   namesPinned = /^0x[0-9a-fA-F]{40}$/.test(String(address || '')) ? String(address).toLowerCase() : null;
 }
-/** What a person typed, read as an OysBio name ("ArNod07 " -> "arnod07"); null when it cannot be one. */
+/** What a person typed, read as an OysBio name ("ArNold07 " -> "arnold07"); null when it cannot be one. */
 export function chatName(s) {
   const t = String(s || '').trim().toLowerCase();
   return /^[a-z0-9]{5,10}$/.test(t) ? t : null;
