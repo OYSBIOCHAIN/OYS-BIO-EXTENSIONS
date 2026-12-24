@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.17 — 2026-12-24
+
+- Chat: before the wallet locks a message for someone, it checks all three parts of their published chat key: the X25519 part (it must give a shared secret), the ML-KEM-768 part (every 12-bit number of the key below 3329, the check of FIPS 203) and the Ed25519 part (not a small-order point). A key that fails is treated like no key: the chat shows "No chat key yet", a private message waits, locked for the sender alone, until the address publishes a usable key, and a group key is not sent to that member.
+- Chat: a signature from a small-order Ed25519 key is never shown as signed.
+- The same check as the Chat page of the OysBio explorers.
+- No new permission.
+
 ## 0.10.16 — 2026-12-24
 
 - Quantum vault: a vault transfer works when the explorer cannot be reached. The wallet then checks the vault's key through the network itself, shows the progress in Review and signs only after the whole check is done.
