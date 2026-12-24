@@ -252,7 +252,7 @@ Private transactions inside the wallet, and a new look. 0.8.0 was not published;
   sign.
 - Private from the public, the explorer and the validators. Not anonymous: an offline disclosure key can open a single
   transfer when the law requires it. Adding and withdrawing are ordinary, visible transactions. On OysBio Chain this is
-  an optional trial with a limit for all balances together. Not independently audited.
+  an optional trial with a limit for all balances together. Not externally audited yet.
 
 **Accounts and Send**
 
@@ -279,7 +279,7 @@ package, for the proofs, and films from the package.
 Private transactions, on the OysBio Testnet and, as an optional trial until June 2027, on OysBio Chain. They run in the OysBio App
 (https://app.oys.bio/shielded, Testnet: https://app.oys.bio/testnet/shielded), which makes a zero-knowledge proof in your browser for
 every transfer. Private from the public, the explorer and the validators. Not anonymous: an
-offline disclosure key can open a single transfer when the law requires it. Not independently audited.
+offline disclosure key can open a single transfer when the law requires it. Not externally audited yet.
 
 - The text that opens your private balance has its own screen: "Open your private balance on this site?". Its signature
   can spend that balance, so the wallet signs it for https://app.oys.bio only, and only word for word; from any other
@@ -315,7 +315,7 @@ Sites are connected per account (security review OYS-262).
 
 ## 0.7.4 — 2026-12-09
 
-Fixes to the quantum vault from an independent read of 0.7.3 (testnet only; the vault is not audited yet).
+Fixes to the quantum vault from a second internal read of 0.7.3 (testnet only; the vault is not audited yet).
 
 - The journal of each vault now also keeps the highest key the browser has ever used. It only grows, so a key never
   signs again once used, even if its record has been pruned or an RPC reports an older state of the vault. Before,
