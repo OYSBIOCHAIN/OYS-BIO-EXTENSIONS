@@ -1,6 +1,7 @@
 // OYS-825 (wallet 0.10.10): the extension pages carry their own Content-Security-Policy, stricter than the manifest's.
 // The manifest keeps `connect-src https:` because the background worker reads the RPC a user adds; the popup talks only to
-// the background, and the private page only to the API of the two OysBio explorers.
+// the background, and the private page only to the API of the two OysBio explorers and (0.10.16) to the public RPC of the two
+// OysBio networks, for the anchor contract of the private service (test/anchor.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,12 +27,12 @@ test('OYS-825: the popup may connect to nothing but the extension itself', () =>
   assert.deepEqual(p['form-action'], ["'none'"]);
 });
 
-test('OYS-825: the private page may connect only to the two OysBio explorers', () => {
+test('OYS-825: the private page may connect only to the two OysBio explorers and the two OysBio RPC nodes', () => {
   const p = policyOf(read('src', 'private', 'app.html'));
-  assert.deepEqual(p['connect-src'], ["'self'", 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio']);
+  assert.deepEqual(p['connect-src'], ["'self'", 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio', 'https://rpc.oys.bio', 'https://testnet-rpc.oys.bio']);
   assert.deepEqual(p['default-src'], ["'none'"]);
   assert.deepEqual(p['worker-src'], ["'self'"]);
-  // every explorer the page may read is one the wallet has a host permission for
+  // every explorer and node the page may read is one the wallet has a host permission for
   const hosts = JSON.parse(read('src', 'manifest.json')).host_permissions;
   for (const o of p['connect-src'].slice(1)) assert.ok(hosts.includes(`${o}/*`), o);
 });

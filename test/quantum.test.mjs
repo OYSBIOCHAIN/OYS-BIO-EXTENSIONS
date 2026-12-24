@@ -473,13 +473,297 @@ test('QV-1c: a first signature from an empty journal always needs the lookup, an
   assert.doesNotMatch(adopt, /catch/);
   const pub = bg.slice(bg.indexOf('async function quantumPublished('), bg.indexOf('async function quantumAdopt('));
   assert.match(pub, /return findPublished\(io,/);
-  assert.match(pub, /if \(!n\.explorer\) throw new Error/);
   assert.match(pub, /&page=\$\{p\}/);
+  // OYS-972 (0.10.16): a network without an explorer is read through the network, not refused
+  assert.doesNotMatch(pub, /if \(!n\.explorer\) throw/);
+  assert.match(pub, /if \(n\.explorer\) \{\n\s+\/\/ the vault's execute\(\) calls only/);
+  for (const k of ['executedIn', 'createdIn', 'mark', 'saveMark', 'block']) assert.match(pub, new RegExp(`\\n    ${k}: `), k);
+  assert.match(pub, /transport: http\(n\.rpc, \{ batch: \{ batchSize: LOOKUP_RPC_BATCH, wait: 0 \} \}\)/);
+  assert.match(pub, /address: CREATEX, abi: CREATEX_ABI, eventName: 'ContractCreation', args: \{ newContract: v\.address \}, fromBlock: BigInt\(from\), toBlock: BigInt\(to\)/);
+  assert.match(pub, /eventName: 'Executed', fromBlock: BigInt\(from\), toBlock: BigInt\(to\)/);
+  assert.match(pub, /if \(!got \|\| !Array\.isArray\(got\.transactions\)\) throw new Error/, 'a block without its transactions is never an empty block');
+  assert.match(bg, /const qsKey = \(chainId, vault\) => `qscan:\$\{chainId\}:\$\{String\(vault\)\.toLowerCase\(\)\}`;/);
+  // "Erase this wallet" keeps the journals only: the marks (a shortcut) go with the rest
+  assert.match(bg, /filter\(\(\[k\]\) => k === QJ_LEGACY \|\| k\.startsWith\(QJ_PREFIX\)\)/);
+  assert.ok(!'qscan:'.startsWith('qj:'));
   const quote = bg.slice(bg.indexOf('async quantumQuote('), bg.indexOf('async quantumQuote(') + 3000);
   assert.match(quote, /const fresh = j\.max < 0 && ctx\.nonce > 0;/);
   assert.match(quote, /vault: ctx\.v\.address, fresh, customRpc \}/);
   const ui = fs.readFileSync(path.join(HERE, '..', 'src', 'popup.js'), 'utf8');
   assert.match(ui, /qq\.fresh \? `<div class="note warn">This browser has not signed for this vault before/);
+  // Review goes on with a check that is not finished, by itself, a bounded number of times
+  assert.match(ui, new RegExp(`const Q_CONTINUE = '${Q.LOOKUP_CONTINUE}';`));
+  assert.match(ui, /if \(round >= Q_ROUNDS \|\| !m\.startsWith\(Q_CONTINUE\)\) throw e;/);
+  assert.match(ui, /const Q_ROUNDS = 40;/);
+});
+
+// OYS-972 (0.10.16): a made-up network read without the explorer. `chain` maps a block to its transactions,
+// `executedAt` are the vault's Executed events, `createdAt` the block where the vault was created. `executed` is what
+// the first event read gives (null: it fails, as the public RPC does for a range from block 0). The clock is fake:
+// each request takes `ms`, and sleeping moves the clock.
+function netWorld({ head = 1000, chain = {}, executed = null, executedAt = [], createdAt = -1, explorer = 'down', mark = null, ms = 0, failBlocks = null, failLogs = false } = {}) {
+  const st = { clock: 0, mark, head };
+  const reads = { blocks: [], logs: [], sleeps: [], saved: [] };
+  const io = {
+    pending: async () => [],
+    executed: async () => { if (!executed) throw new Error('range too large'); return executed; },
+    head: async () => BigInt(st.head),
+    tx: async () => null,
+    block: async (b) => {
+      st.clock += ms;
+      reads.blocks.push(b);
+      if (failBlocks && failBlocks(b)) throw new Error('busy');
+      return chain[b] || [];
+    },
+    executedIn: async (from, to) => {
+      st.clock += ms;
+      reads.logs.push(['executed', from, to]);
+      if (failLogs) throw new Error('busy');
+      return executedAt.filter((e) => Number(e.blockNumber) >= from && Number(e.blockNumber) <= to);
+    },
+    createdIn: async (from, to) => {
+      st.clock += ms;
+      reads.logs.push(['created', from, to]);
+      if (failLogs) throw new Error('busy');
+      return createdAt >= from && createdAt <= to ? [{ blockNumber: BigInt(createdAt) }] : [];
+    },
+    mark: async () => st.mark,
+    saveMark: async (m) => { reads.saved.push(m); st.mark = m; },
+    now: () => st.clock,
+    sleep: async (t) => { reads.sleeps.push(t); st.clock += t; },
+  };
+  if (explorer === 'down') io.calls = async () => { throw Object.assign(new Error('503'), { status: 503 }); };
+  return { io, reads, st };
+}
+const key3 = [{ nonce: 0n, blockNumber: 700n }, { nonce: 1n, blockNumber: 800n }, { nonce: 2n, blockNumber: 900n }];
+
+test('OYS-972: with the explorer down, the vault\'s window is read block by block from the network and a reverted signature is found', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 3;
+  const { input } = signedInput(v, index);
+  const other = '0x00000000000000000000000000000000000000cc';
+  const chain = { 840: [{ hash: '0xbeef', to: other, input }], 950: [{ hash: '0x01', to: other, input: '0x' }, { hash: '0xfeed', to: v.address, input }] };
+  const w = netWorld({ chain, executed: key3 });
+  const f = await Q.findPublished(w.io, lookOf(v, index));
+  assert.equal(f && f.hash, '0xfeed', 'the signature sent to the vault, not the copy sent elsewhere');
+  assert.equal(w.reads.blocks[0], 900 - Q.LOOKUP_MARGIN, 'from a margin before key #2 ran');
+  assert.equal(w.reads.logs.length, 0, 'the events gave the window: no log search');
+  assert.ok(Math.max(...w.reads.blocks) < 950 + Q.LOOKUP_RPC_BATCH, 'stops at the batch that holds it');
+  // a network without an explorer is read the same way (it used to refuse)
+  const none = netWorld({ chain, executed: key3, explorer: 'none' });
+  assert.equal((await Q.findPublished(none.io, lookOf(v, index))).hash, '0xfeed');
+  // the explorer's other refusals go the same way: unreachable, behind, a broken list, no "indexed"
+  const behind = netWorld({ chain, executed: key3 });
+  behind.io.calls = async () => ({ calls: [], indexed: 1000 - Q.LOOKUP_MAX_LAG - 1, next: null });
+  assert.equal((await Q.findPublished(behind.io, lookOf(v, index))).hash, '0xfeed');
+  const reset = netWorld({ chain, executed: key3 });
+  reset.io.calls = async () => ({ calls: [], indexed: -1, next: null });
+  assert.equal((await Q.findPublished(reset.io, lookOf(v, index))).hash, '0xfeed');
+  const loop = netWorld({ chain, executed: key3 });
+  loop.io.calls = async () => ({ calls: [], indexed: 1000, next: '7' });
+  assert.equal((await Q.findPublished(loop.io, lookOf(v, index))).hash, '0xfeed');
+});
+
+test('OYS-972: no signature in the window gives null after every block, and the blocks read are remembered for the next check', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 3;
+  const look = lookOf(v, index);
+  const w = netWorld({ executed: key3 });
+  assert.equal(await Q.findPublished(w.io, look), null);
+  const start = 900 - Q.LOOKUP_MARGIN;
+  assert.deepEqual(w.reads.blocks, Array.from({ length: 1000 - start + 1 }, (_, k) => start + k), 'every block of the window, once, in order');
+  assert.deepEqual(w.st.mark, { index, keyHash: look.keyHash, from: start, to: 1000 - Q.LOOKUP_MARGIN }, 'the newest blocks are read again next time');
+  // the next check of the same key reads only what it has not read, less the margin
+  w.st.head = 1010;
+  w.reads.blocks.length = 0;
+  assert.equal(await Q.findPublished(w.io, look), null);
+  assert.deepEqual(w.reads.blocks, Array.from({ length: 1010 - (1000 - Q.LOOKUP_MARGIN) }, (_, k) => 1000 - Q.LOOKUP_MARGIN + 1 + k));
+  // a signature in a block of the margin that was read before is still found (a reorganised block)
+  const { input } = signedInput(v, index);
+  const again = netWorld({ executed: key3, head: 1010, chain: { 990: [{ hash: '0xfeed', to: v.address, input }] }, mark: { index, keyHash: look.keyHash, from: start, to: 1000 - Q.LOOKUP_MARGIN } });
+  assert.equal((await Q.findPublished(again.io, look)).hash, '0xfeed');
+});
+
+test('OYS-972: without the events, the start of the window is searched in the logs, newest first (key #0: where the vault was created)', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const step = Q.LOOKUP_LOGS_STEP;
+  // key #2: the Executed event of key #1 at block 15,000
+  const w = netWorld({ head: 20000, executedAt: [{ nonce: 0n, blockNumber: 1200n }, { nonce: 1n, blockNumber: 15000n }] });
+  assert.equal(await Q.findPublished(w.io, lookOf(v, 2)), null);
+  assert.deepEqual(w.reads.logs, [['executed', 20000 - step + 1, 20000], ['executed', 20000 - 2 * step + 1, 20000 - step]]);
+  assert.equal(w.reads.blocks[0], 15000 - Q.LOOKUP_MARGIN);
+  assert.equal(w.reads.blocks.length, 20000 - (15000 - Q.LOOKUP_MARGIN) + 1);
+  // key #0: from the block where the vault was created
+  const c = netWorld({ head: 12000, createdAt: 7000 });
+  assert.equal(await Q.findPublished(c.io, lookOf(v, 0)), null);
+  assert.deepEqual(c.reads.logs, [['created', 12000 - step + 1, 12000], ['created', 12000 - 2 * step + 1, 12000 - step]]);
+  assert.equal(c.reads.blocks[0], 7000 - Q.LOOKUP_MARGIN);
+  // a signature of key #0 right after the vault was created is found
+  const { input } = signedInput(v, 0);
+  const c2 = netWorld({ head: 20000, createdAt: 7000, chain: { 7001: [{ hash: '0xfeed', to: v.address, input }] } });
+  assert.equal((await Q.findPublished(c2.io, lookOf(v, 0))).hash, '0xfeed');
+  // events that do not fit refuse: the current key (or a later one) already ran, or blocks that were not asked for
+  const moved = netWorld({ head: 20000, executedAt: [{ nonce: 1n, blockNumber: 15000n }, { nonce: 2n, blockNumber: 19000n }] });
+  await assert.rejects(Q.findPublished(moved.io, lookOf(v, 2)), (e) => e instanceof Q.LookupRefused && /event of key #2 while the vault is at key #2/.test(e.message) && /nothing was signed/.test(e.message));
+  const wrong = netWorld({ head: 20000 });
+  wrong.io.executedIn = async () => [{ nonce: 1n, blockNumber: 3n }];
+  await assert.rejects(Q.findPublished(wrong.io, lookOf(v, 2)), /other blocks than it was asked for/);
+  // nothing down to block 0: refused, and nothing is remembered
+  const nothing = netWorld({ head: 12000 });
+  await assert.rejects(Q.findPublished(nothing.io, lookOf(v, 1)), (e) => e instanceof Q.LookupRefused && /no Executed event of key #0/.test(e.message) && /nothing was signed/.test(e.message));
+  assert.equal(nothing.st.mark, null);
+  assert.equal(nothing.reads.logs.at(-1)[1], 0, 'down to block 0');
+  await assert.rejects(Q.findPublished(netWorld({ head: 12000 }).io, lookOf(v, 0)), /does not show when the vault was created/);
+  // logs that cannot be read: refused, with the part searched kept
+  const busy = netWorld({ head: 20000, failLogs: true });
+  await assert.rejects(Q.findPublished(busy.io, lookOf(v, 2)), (e) => e instanceof Q.LookupRefused && /events in blocks 15001 to 20000 could not be read/.test(e.message));
+  assert.deepEqual(busy.st.mark, { index: 2, keyHash: lookOf(v, 2).keyHash, down: 20001 });
+});
+
+test('OYS-972: a long window is read over several checks, each at most LOOKUP_RPC_BUDGET_MS, without a gap', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 1;
+  const look = lookOf(v, index);
+  const head = 20000;
+  const start = 500 - Q.LOOKUP_MARGIN;
+  const w = netWorld({ head, executedAt: [{ nonce: 0n, blockNumber: 500n }] });
+  const seen = new Map();
+  let rounds = 0;
+  let found;
+  for (;;) {
+    rounds++;
+    w.st.clock = 0;
+    w.reads.blocks.length = 0;
+    try {
+      found = await Q.findPublished(w.io, look);
+      for (const b of w.reads.blocks) seen.set(b, (seen.get(b) || 0) + 1);
+      break;
+    } catch (e) {
+      for (const b of w.reads.blocks) seen.set(b, (seen.get(b) || 0) + 1);
+      assert.ok(e instanceof Q.LookupRefused, e.message);
+      assert.ok(e.message.startsWith(Q.LOOKUP_CONTINUE), e.message);
+      assert.match(e.message, /\((\d{1,3})%\)/, 'the share done, as the popup reads it');
+      assert.match(e.message, /Nothing was signed yet\. Review again to continue\./);
+      assert.ok(w.st.clock <= Q.LOOKUP_RPC_BUDGET_MS + 2000, 'one check stays within its time');
+      assert.ok(rounds < 10);
+    }
+  }
+  assert.equal(found, null);
+  assert.ok(rounds >= 3, `${rounds} checks`);
+  for (let b = start; b <= head; b++) assert.ok(seen.has(b), `block ${b} was read`);
+  assert.ok([...seen.values()].every((n) => n === 1), 'no block read twice: each check goes on where the last one stopped');
+  assert.deepEqual(w.st.mark, { index, keyHash: look.keyHash, from: start, to: head - Q.LOOKUP_MARGIN });
+  // a signature near the head is found by a later check
+  const { input } = signedInput(v, index);
+  const s = netWorld({ head, executedAt: [{ nonce: 0n, blockNumber: 500n }], chain: { 19990: [{ hash: '0xfeed', to: v.address, input }] } });
+  let hit = null;
+  for (let r = 0; r < 10 && !hit; r++) {
+    s.st.clock = 0;
+    hit = await Q.findPublished(s.io, look).catch((e) => { if (!e.message.startsWith(Q.LOOKUP_CONTINUE)) throw e; return null; });
+  }
+  assert.equal(hit && hit.hash, '0xfeed');
+});
+
+test('OYS-972: the check through the network keeps to LOOKUP_RPC_RATE requests a second (a log search counts 10)', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  assert.ok(Q.LOOKUP_RPC_RATE <= 40 && Q.LOOKUP_RPC_BATCH <= 50 && Q.LOOKUP_LOGS_STEP <= 5000, 'within the public RPC limits (50 a second, 50 a batch, 5,000 blocks of logs)');
+  const w = netWorld({ head: 3000, executedAt: [{ nonce: 0n, blockNumber: 1000n }] });
+  assert.equal(await Q.findPublished(w.io, lookOf(v, 1)), null);
+  const requests = w.reads.logs.length * Q.LOOKUP_LOGS_COST + w.reads.blocks.length;
+  // the last batch may start at once; everything before it waited its turn
+  assert.ok(w.st.clock >= ((requests - Q.LOOKUP_RPC_BATCH) / Q.LOOKUP_RPC_RATE) * 1000, `${w.st.clock} ms for ${requests} requests`);
+  // a slow network is not slowed down further
+  const slow = netWorld({ head: 1100, executed: key3.slice(0, 1), ms: 100 });
+  assert.equal(await Q.findPublished(slow.io, lookOf(v, 1)), null);
+  assert.equal(slow.reads.sleeps.length, 0);
+});
+
+test('OYS-972: what an earlier check read is used only for the same key and window, and a network behind it refuses', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 3;
+  const look = lookOf(v, index);
+  const start = 900 - Q.LOOKUP_MARGIN;
+  // lookupMark: the same key only, and well formed
+  assert.deepEqual(Q.lookupMark({ index, keyHash: look.keyHash.toUpperCase().replace('0X', '0x'), from: 5, to: 9 }, look), { index, keyHash: look.keyHash, from: 5, to: 9 });
+  assert.deepEqual(Q.lookupMark({ index, keyHash: look.keyHash, from: 5, to: 4 }, look), { index, keyHash: look.keyHash, from: 5, to: 4 });
+  assert.deepEqual(Q.lookupMark({ index, keyHash: look.keyHash, down: 7 }, look), { index, keyHash: look.keyHash, down: 7 });
+  for (const m of [null, 'x', { index: 2, keyHash: look.keyHash, from: 5, to: 9 }, { index, keyHash: lookOf(v, 2).keyHash, from: 5, to: 9 }, { index, keyHash: '0x12', from: 5, to: 9 },
+    { index, keyHash: look.keyHash, from: 5, to: 3 }, { index, keyHash: look.keyHash, from: -1, to: 9 }, { index, keyHash: look.keyHash, from: 5 }, { index, keyHash: look.keyHash, from: '5', to: 9 },
+    { index, keyHash: look.keyHash, down: -1 }, { index, keyHash: look.keyHash, down: 1.5 }, { index, keyHash: look.keyHash }]) assert.equal(Q.lookupMark(m, look), null, JSON.stringify(m));
+  // a mark of another key is ignored: every block is read
+  const other = netWorld({ executed: key3, mark: { index: 2, keyHash: lookOf(v, 2).keyHash, from: start, to: 990 } });
+  assert.equal(await Q.findPublished(other.io, look), null);
+  assert.equal(other.reads.blocks[0], start);
+  // a mark that starts after the window (a reorganised event) is ignored too
+  const later = netWorld({ executed: key3, mark: { index, keyHash: look.keyHash, from: start + 10, to: 990 } });
+  assert.equal(await Q.findPublished(later.io, look), null);
+  assert.equal(later.reads.blocks[0], start);
+  // one that covers the window's start is used
+  const used = netWorld({ executed: key3, mark: { index, keyHash: look.keyHash, from: start - 5, to: 950 } });
+  assert.equal(await Q.findPublished(used.io, look), null);
+  assert.equal(used.reads.blocks[0], 951);
+  // the network says its head is below what was read before: refused
+  const lagging = netWorld({ executed: key3, head: 940, mark: { index, keyHash: look.keyHash, from: start, to: 950 } });
+  await assert.rejects(Q.findPublished(lagging.io, look), (e) => e instanceof Q.LookupRefused && /the RPC is behind/.test(e.message) && /nothing was signed/.test(e.message));
+  // a mark that cannot be read or saved only costs time
+  const broken = netWorld({ executed: key3 });
+  broken.io.mark = async () => { throw new Error('storage'); };
+  broken.io.saveMark = async () => { throw new Error('storage'); };
+  assert.equal(await Q.findPublished(broken.io, look), null);
+});
+
+test('OYS-972: a block that cannot be read is tried once more, then refused, with the blocks read before it kept', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 3;
+  const look = lookOf(v, index);
+  const start = 900 - Q.LOOKUP_MARGIN;
+  const w = netWorld({ executed: key3, failBlocks: (b) => b === 900 });
+  await assert.rejects(Q.findPublished(w.io, look), (e) => e instanceof Q.LookupRefused
+    && new RegExp(`Blocks ${start + 3 * Q.LOOKUP_RPC_BATCH} to ${start + 4 * Q.LOOKUP_RPC_BATCH - 1} could not be read\\.`).test(e.message)
+    && /The explorer could not be reached\./.test(e.message) && /nothing was signed/.test(e.message));
+  assert.ok(w.reads.sleeps.includes(2000), 'once more after a pause');
+  assert.deepEqual(w.st.mark, { index, keyHash: look.keyHash, from: start, to: start + 3 * Q.LOOKUP_RPC_BATCH - 1 });
+  // a busy moment passes
+  let once = true;
+  const t = netWorld({ executed: key3, failBlocks: (b) => { if (b === 900 && once) { once = false; return true; } return false; } });
+  assert.equal(await Q.findPublished(t.io, look), null);
+  // a block without its transactions is not an empty block
+  const odd = netWorld({ executed: key3 });
+  odd.io.block = async () => null;
+  await assert.rejects(Q.findPublished(odd.io, look), /could not be read/);
+});
+
+test('OYS-972: the explorer is still used first, its answer is remembered, and the hard refusals stay', async () => {
+  const v = Q.vaultOf(ABANDON, 69798, GENESIS);
+  const index = 3;
+  const look = lookOf(v, index);
+  const rows = [];
+  for (let i = 0; i < 50; i++) rows.push({ hash: hx(i), block: 1000 - i, method: '0x', to: v.address });
+  const w = lookupWorld({ rows, executed: key3 });
+  const saved = [];
+  Object.assign(w.io, { executedIn: async () => [], createdIn: async () => [], saveMark: async (m) => { saved.push(m); } });
+  assert.equal(await Q.findPublished(w.io, look), null);
+  assert.equal(w.reads.blocks.length, 0, 'no block read: the explorer answered');
+  assert.deepEqual(saved, [{ index, keyHash: look.keyHash, from: 900 - Q.LOOKUP_MARGIN, to: 1000 - Q.LOOKUP_MARGIN }]);
+  // more than LOOKUP_MAX_CALLS execute calls (a flooded vault): the wallet goes on through the network by itself
+  const { input } = signedInput(v, 1);
+  const ex = [];
+  for (let i = 0; i < Q.LOOKUP_MAX_CALLS + 1; i++) ex.push({ hash: hx(i), block: 100000 - i, method: Q.EXECUTE_SELECTOR, to: v.address });
+  const flood = lookupWorld({ rows: ex, head: 100000, indexed: 100000, blocks: { 99990: [{ hash: '0xfeed', to: v.address, input }] } });
+  let clock = 0;
+  Object.assign(flood.io, { now: () => clock, sleep: async (t) => { clock += t; }, executed: async () => { throw new Error('range too large'); }, executedIn: async (a, b) => (a <= 99000 && b >= 99000 ? [{ nonce: 0n, blockNumber: 99000n }] : []), createdIn: async () => [] });
+  assert.equal((await Q.findPublished(flood.io, lookOf(v, 1))).hash, '0xfeed');
+  // what the network itself says wrongly is never routed around
+  const net = netWorld({ executed: [...key3.slice(0, 2), { nonce: 2n, blockNumber: 5000n }] });
+  await assert.rejects(Q.findPublished(net.io, look), (e) => e instanceof Q.LookupRefused && /blocks it does not have/.test(e.message));
+  const nohead = netWorld({ executed: key3 });
+  nohead.io.head = async () => 'x';
+  await assert.rejects(Q.findPublished(nohead.io, look), /did not say which block is the latest/);
+  // the explorer's own answer still decides when it can be used: a signature it lists is found there
+  const { input: in3 } = signedInput(v, index);
+  const listed = lookupWorld({ rows: [{ hash: hx(7), block: 950, method: Q.EXECUTE_SELECTOR, to: v.address }], txs: { [hx(7)]: { to: v.address, input: in3 } }, executed: key3 });
+  Object.assign(listed.io, { executedIn: async () => [], createdIn: async () => [] });
+  assert.equal((await Q.findPublished(listed.io, look)).hash, hx(7));
 });
 
 test('QV-4, QV-5, QV-7: the screens claim no verified contract, name the vault network, and Switch says Mainnet', () => {

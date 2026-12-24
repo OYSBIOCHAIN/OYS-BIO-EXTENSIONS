@@ -10,10 +10,14 @@ import { NET, VIEW, MODE, pageHref } from './net.js';
 import { store } from './store.js';
 import { mayLeave } from './parts.js';
 import { wallet, question, answer, unlock, readState, follow, stay, ui } from './wallet.js';
-import { pinContract } from './app/lib/chat-client.js';
+import { pinContract, pinNames } from './app/lib/chat-client.js';
+import { NAMES } from '../core/names-net.js';
 
 // the chat contract of this network from the wallet's own list: the key a message is locked with is checked against it (chat-client.js)
 pinContract(NET.chat);
+// the Names contract of this network from the same list as the wallet's Names screen (core/names-net.js): an OysBio name typed as
+// a chat recipient (0.10.16) is read with addressOf() through the wallet's own node, not taken from the explorer's answer
+pinNames((NAMES[NET.key] || {}).contract);
 
 const password = ref(''), ready = ref(false), sideNote = ref('');
 const other = NET.key === 'mainnet' ? { net: 'testnet', name: 'Testnet' } : { net: 'mainnet', name: 'OysBio Chain' };

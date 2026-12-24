@@ -125,6 +125,8 @@ export const VAULT_ABI = [
 export const EXECUTE_SELECTOR = toFunctionSelector('execute(address,uint256,bytes,uint256,bytes32,bytes32[67])');
 export const CREATEX_ABI = [
   { type: 'function', name: 'deployCreate2', stateMutability: 'payable', inputs: [{ name: 'salt', type: 'bytes32' }, { name: 'initCode', type: 'bytes' }], outputs: [{ name: 'newContract', type: 'address' }] },
+  // OYS-972 (0.10.16): the block where a vault was created, the start of the lookup window of its key #0
+  { type: 'event', name: 'ContractCreation', anonymous: false, inputs: [{ name: 'newContract', type: 'address', indexed: true }, { name: 'salt', type: 'bytes32', indexed: true }] },
 ];
 
 const hex32 = (v) => {
@@ -338,7 +340,7 @@ export function signedBy(input, { chainId, vault, salt, index, keyHash: kh }) {
   return { m, to: getAddress(to), value: value.toString(), data, minGas: minGas.toString(), nextKeyHash };
 }
 
-// ---- the lookup of a key's public signature (QV-1, 0.10.8; review QR3, QR4, QR5, QR11) ----
+// ---- the lookup of a key's public signature (QV-1, 0.10.8; review QR3, QR4, QR5, QR11; OYS-972, 0.10.16) ----
 // What the vault records on chain: `nonce`, `keyHash` and an Executed event per key that ran. A signature that was
 // broadcast but reverted (out of gas, a send that failed) or is still pending is NOT on chain state, so the lookup reads
 // the vault's execute() calls: the pending block, the explorer's list of the vault's execute() calls
@@ -346,14 +348,43 @@ export function signedBy(input, { chainId, vault, salt, index, keyHash: kh }) {
 // transfers), and the blocks the explorer has not indexed yet. An explorer without that list is read through the
 // address list instead (every page). The Executed events (on-chain truth) only narrow the window: key #n becomes
 // current in the block where key #n-1 ran, and no wallet signs with it before; the window starts LOOKUP_MARGIN blocks
-// before that block. If any part cannot be read, or the window holds more than the bounds, the lookup throws and
-// nothing is signed (the recovery path is in docs/quantum-vault.md, "When the check refuses").
+// before that block. OYS-972 (0.10.16): when the explorer cannot be used (unreachable, behind, a broken list, a window
+// too big for it, or a network without one), the same window is read from the network itself (lookupByNetwork). If
+// that cannot be read either, the lookup throws and nothing is signed (the recovery path is in docs/quantum-vault.md,
+// "When the check refuses").
 export const LOOKUP_MAX_CALLS = 10000; // execute() calls in the window whose input is read (each one paid for)
 export const LOOKUP_MAX_PAGES = 400; // explorers without /api/vault-calls: pages of the address list (its own limit)
 export const LOOKUP_MAX_LAG = 64; // blocks the explorer may be behind; they are read from the RPC
 export const LOOKUP_MARGIN = 64; // blocks before the event that made the key current (a reorganised block)
+// OYS-972: the check through the network only
+export const LOOKUP_LOGS_STEP = 5000; // blocks per log search (the public RPC answers at most 5,000 blocks a request)
+export const LOOKUP_LOGS_COST = 10; // a log search counts as 10 requests (as the public RPC counts it)
+export const LOOKUP_RPC_BATCH = 20; // blocks read together, in one batch request
+export const LOOKUP_RPC_RATE = 40; // requests a second at most (the public RPC allows 50): it never has to slow the wallet down
+export const LOOKUP_RPC_BUDGET_MS = 150000; // one check reads at most this long (a browser stops longer work); the next goes on
+export const LOOKUP_CONTINUE = 'Checking through the network:'; // the start of the message of a check that is not finished
 /** The lookup's own error: shown as it is, "Nothing was signed" included. */
 export class LookupRefused extends Error {}
+
+/**
+ * What an earlier check of this vault has read, as stored by io.saveMark: { index, keyHash, from, to } (blocks from..to
+ * hold no signature of key #index) or { index, keyHash, down } (the logs from block `down` to the head hold no event
+ * that made key #index current: the search for it goes on below). Another key, or anything else, gives null.
+ */
+export function lookupMark(m, { index, keyHash: kh }) {
+  if (!m || typeof m !== 'object' || m.index !== index || !/^0x[0-9a-fA-F]{64}$/.test(String(m.keyHash)) || !same(m.keyHash, kh)) return null;
+  const block = (x) => Number.isSafeInteger(x) && x >= 0;
+  if (m.from !== undefined) return block(m.from) && Number.isSafeInteger(m.to) && m.to >= m.from - 1 ? { index, keyHash: kh, from: m.from, to: m.to } : null;
+  return block(m.down) ? { index, keyHash: kh, down: m.down } : null;
+}
+// io.saveMark(null) forgets the mark; a mark that cannot be saved only makes a later check read more
+async function keepMark(io, m) {
+  if (typeof io.saveMark !== 'function') return;
+  try {
+    await io.saveMark(m);
+  } catch { /* a shortcut only */ }
+}
+const byNetworkReady = (io) => typeof io.block === 'function' && typeof io.executedIn === 'function' && typeof io.createdIn === 'function';
 
 /**
  * Finds a public signature of key `index` of the vault. `io` reads the network (all async):
@@ -362,9 +393,15 @@ export class LookupRefused extends Error {}
  *   head()           → the latest block number
  *   calls(from, before) → the explorer's JSON of /api/vault-calls/<vault>?from=&before= (an error with status 404:
  *                      an older explorer; optional)
- *   page(p)          → the explorer's JSON of /api/address/<vault>?tab=txs&page=p (throw when unreachable)
+ *   page(p)          → the explorer's JSON of /api/address/<vault>?tab=txs&page=p (throw when unreachable); a network
+ *                      without an explorer has neither calls nor page
  *   tx(hash)         → { to, input } or null
- *   block(number)    → [{ hash, to, input }] of a mined block
+ *   block(number)    → [{ hash, to, input }] of a mined block (throw when it cannot be read)
+ * and for the check through the network only (OYS-972; without these an explorer that cannot be used refuses):
+ *   executedIn(from, to) → [{ nonce, blockNumber }] of the vault's Executed events in blocks from..to
+ *   createdIn(from, to)  → [{ blockNumber }] of the vault's creation in blocks from..to (CreateX ContractCreation)
+ *   mark(), saveMark(m)  → what an earlier check read (lookupMark; null forgets it). Optional.
+ *   now(), sleep(ms)     → the clock and a pause (Date.now and setTimeout when left out)
  * Returns { ...signedBy, hash } or null; throws LookupRefused when it cannot be sure.
  */
 export async function findPublished(io, { chainId, vault, salt, index, keyHash: kh }) {
@@ -385,6 +422,7 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
   if (!Number.isSafeInteger(head) || head < 0) throw fail('The network did not say which block is the latest.');
   // the window: from the block where key #index became current (the Executed event of key #index-1), on chain
   let from = 0;
+  let known = false;
   let ev = null;
   try {
     ev = (await io.executed()) || [];
@@ -394,74 +432,9 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
     if (ev.some((e) => !(Number(e.blockNumber) >= 0 && Number(e.blockNumber) <= head))) throw fail('The network reported vault events from blocks it does not have.');
     const nonces = new Set(ev.map((e) => Number(e.nonce)));
     const consistent = ev.length === index && [...Array(index).keys()].every((k) => nonces.has(k));
-    if (consistent && index >= 1) from = Math.max(0, Number(ev.find((e) => Number(e.nonce) === index - 1).blockNumber) - LOOKUP_MARGIN);
-  }
-  const listed = [];
-  let indexed;
-  let first;
-  if (typeof io.calls === 'function') {
-    try {
-      first = await io.calls(from, null);
-    } catch (e) {
-      if (!(e && e.status === 404)) throw fail('The explorer could not be reached.');
-    }
-  }
-  if (first !== undefined) {
-    // only the vault's execute() calls, newest first, page by page along the explorer's cursor
-    let j = first;
-    const cursors = new Set();
-    for (;;) {
-      if (!j || !Array.isArray(j.calls)) throw fail('The explorer answered without a list of vault calls.');
-      if (j === first) indexed = j.indexed;
-      for (const t of j.calls) if (t && t.hash) listed.push(t.hash);
-      if (listed.length > LOOKUP_MAX_CALLS) throw fail(`The vault has more than ${LOOKUP_MAX_CALLS} vault calls to check since its key last changed.`);
-      if (j.next == null) break;
-      if (typeof j.next !== 'string' || cursors.has(j.next)) throw fail('The explorer gave a broken list of vault calls.');
-      cursors.add(j.next);
-      try {
-        j = await io.calls(from, j.next);
-      } catch {
-        throw fail('The explorer could not be reached.');
-      }
-    }
-  } else {
-    // an explorer without /api/vault-calls: every page of the address list down to the window
-    let done = false;
-    let size = 0;
-    for (let p = 1; p <= LOOKUP_MAX_PAGES && !done; p++) {
-      let j;
-      try {
-        j = await io.page(p);
-      } catch {
-        throw fail('The explorer could not be reached.');
-      }
-      if (!j || !Array.isArray(j.txs)) throw fail('The explorer answered without a list of transactions.');
-      if (p === 1) indexed = j.indexed;
-      // the end of the list is a short page, so the size of a page must be known (QR4)
-      size = j.pageSize;
-      if (!Number.isInteger(size) || size <= 0) throw fail('The explorer did not say how many transactions a page holds.');
-      for (const t of j.txs) {
-        if (!t) continue;
-        if (Number.isFinite(Number(t.block)) && Number(t.block) < from) { done = true; break; }
-        if (same(t.method, EXECUTE_SELECTOR)) listed.push(t.hash);
-      }
-      if (j.txs.length < size) done = true;
-    }
-    if (!done) throw fail(`The vault has more than ${LOOKUP_MAX_PAGES * size} transactions to check since its key last changed.`);
-  }
-  // how far the explorer has indexed: without it, blocks it has not read yet would be skipped (QR3; -1 after a reset)
-  if (!Number.isInteger(indexed) || indexed < 0) throw fail('The explorer did not say how far it has read the chain.');
-  // blocks the explorer has not indexed yet: read from the RPC (an explorer ahead of this RPC is fine)
-  if (head > indexed) {
-    if (head - indexed > LOOKUP_MAX_LAG) throw fail(`The explorer is ${head - indexed} blocks behind the network.`);
-    for (let b = Math.max(indexed + 1, from); b <= head; b++) {
-      let txs;
-      try {
-        txs = await io.block(b);
-      } catch {
-        throw fail(`Block ${b} could not be read.`);
-      }
-      for (const t of txs || []) if (t && same(t.to, vault)) add(t.hash, t.input);
+    if (consistent && index >= 1) {
+      from = Math.max(0, Number(ev.find((e) => Number(e.nonce) === index - 1).blockNumber) - LOOKUP_MARGIN);
+      known = true;
     }
   }
   const check = (list) => {
@@ -471,20 +444,220 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
     }
     return null;
   };
+  const viaExplorer = async () => {
+    if (typeof io.calls !== 'function' && typeof io.page !== 'function') throw fail('This network has no explorer to list the vault\'s calls.');
+    const listed = [];
+    let indexed;
+    let first;
+    if (typeof io.calls === 'function') {
+      try {
+        first = await io.calls(from, null);
+      } catch (e) {
+        if (!(e && e.status === 404)) throw fail('The explorer could not be reached.');
+      }
+    }
+    if (first !== undefined) {
+      // only the vault's execute() calls, newest first, page by page along the explorer's cursor
+      let j = first;
+      const cursors = new Set();
+      for (;;) {
+        if (!j || !Array.isArray(j.calls)) throw fail('The explorer answered without a list of vault calls.');
+        if (j === first) indexed = j.indexed;
+        for (const t of j.calls) if (t && t.hash) listed.push(t.hash);
+        if (listed.length > LOOKUP_MAX_CALLS) throw fail(`The vault has more than ${LOOKUP_MAX_CALLS} vault calls to check since its key last changed.`);
+        if (j.next == null) break;
+        if (typeof j.next !== 'string' || cursors.has(j.next)) throw fail('The explorer gave a broken list of vault calls.');
+        cursors.add(j.next);
+        try {
+          j = await io.calls(from, j.next);
+        } catch {
+          throw fail('The explorer could not be reached.');
+        }
+      }
+    } else {
+      if (typeof io.page !== 'function') throw fail('The explorer could not be reached.');
+      // an explorer without /api/vault-calls: every page of the address list down to the window
+      let done = false;
+      let size = 0;
+      for (let p = 1; p <= LOOKUP_MAX_PAGES && !done; p++) {
+        let j;
+        try {
+          j = await io.page(p);
+        } catch {
+          throw fail('The explorer could not be reached.');
+        }
+        if (!j || !Array.isArray(j.txs)) throw fail('The explorer answered without a list of transactions.');
+        if (p === 1) indexed = j.indexed;
+        // the end of the list is a short page, so the size of a page must be known (QR4)
+        size = j.pageSize;
+        if (!Number.isInteger(size) || size <= 0) throw fail('The explorer did not say how many transactions a page holds.');
+        for (const t of j.txs) {
+          if (!t) continue;
+          if (Number.isFinite(Number(t.block)) && Number(t.block) < from) { done = true; break; }
+          if (same(t.method, EXECUTE_SELECTOR)) listed.push(t.hash);
+        }
+        if (j.txs.length < size) done = true;
+      }
+      if (!done) throw fail(`The vault has more than ${LOOKUP_MAX_PAGES * size} transactions to check since its key last changed.`);
+    }
+    // how far the explorer has indexed: without it, blocks it has not read yet would be skipped (QR3; -1 after a reset)
+    if (!Number.isInteger(indexed) || indexed < 0) throw fail('The explorer did not say how far it has read the chain.');
+    // blocks the explorer has not indexed yet: read from the RPC (an explorer ahead of this RPC is fine)
+    if (head > indexed) {
+      if (head - indexed > LOOKUP_MAX_LAG) throw fail(`The explorer is ${head - indexed} blocks behind the network.`);
+      for (let b = Math.max(indexed + 1, from); b <= head; b++) {
+        let txs;
+        try {
+          txs = await io.block(b);
+        } catch {
+          throw fail(`Block ${b} could not be read.`);
+        }
+        for (const t of txs || []) if (t && same(t.to, vault)) add(t.hash, t.input);
+      }
+    }
+    const early = check(inputs);
+    if (early) return early;
+    // the listed calls, newest first, read in batches; the first signature of the key ends the search
+    const todo = [...new Set(listed.map((h) => String(h).toLowerCase()))].filter((h) => !seen.has(h));
+    for (let i = 0; i < todo.length; i += 20) {
+      const got = await Promise.all(todo.slice(i, i + 20).map((h) => io.tx(h).catch(() => undefined)));
+      const batch = [];
+      got.forEach((tx, k) => {
+        if (!tx) throw fail(`Transaction ${todo[i + k].slice(0, 10)}… could not be read.`);
+        if (same(tx.to, vault)) batch.push({ hash: todo[i + k], input: tx.input });
+      });
+      const f = check(batch);
+      if (f) return f;
+    }
+    return null;
+  };
+  let found;
+  try {
+    found = await viaExplorer();
+  } catch (e) {
+    // OYS-972: what the explorer could not answer is read from the network itself
+    if (!(e instanceof LookupRefused) || !byNetworkReady(io)) throw e;
+    return lookupByNetwork(io, look, { head, from: known ? from : null, inputs, check, why: e.message });
+  }
+  // the blocks checked, for a later check of the same key through the network (the newest LOOKUP_MARGIN are read again)
+  if (found === null) await keepMark(io, { index, keyHash: kh, from, to: Math.max(from - 1, head - LOOKUP_MARGIN) });
+  return found;
+}
+
+// OYS-972 (0.10.16): the check through the network only. The window (from LOOKUP_MARGIN blocks before the block where
+// key #index became current, to the head) is read block by block from the RPC: a block holds every transaction sent to
+// the vault, reverted ones too, and the pending block was read above. Without the window's start from the events, it is
+// searched in the logs, newest first, LOOKUP_LOGS_STEP blocks at a time: the Executed event of key #index-1, or the
+// vault's creation for key #0. Reading is paced (LOOKUP_RPC_RATE) and stops after LOOKUP_RPC_BUDGET_MS with what it has
+// read saved (io.saveMark): the next check goes on from there, and a later check of the same key starts after the
+// blocks already read, less LOOKUP_MARGIN. A block or log that cannot be read stops it: nothing is signed.
+async function lookupByNetwork(io, look, { head, from, inputs, check, why }) {
+  const { vault, index, keyHash: kh } = look;
+  const reason = String(why || '').split(/(?<=\.)\s/)[0];
+  const stop = (what) => new LookupRefused(`${what} ${reason} Key #${index} was not checked against transfers signed elsewhere, so nothing was signed. Try again in a moment.`);
+  const more = (what) => new LookupRefused(`${LOOKUP_CONTINUE} ${reason} ${what} Nothing was signed yet. Review again to continue.`);
+  const now = typeof io.now === 'function' ? () => Number(io.now()) : () => Date.now();
+  const sleep = typeof io.sleep === 'function' ? (ms) => io.sleep(ms) : (ms) => new Promise((r) => setTimeout(r, ms));
+  const t0 = now();
+  let spent = 0;
+  // before each request: wait until the requests made so far fit LOOKUP_RPC_RATE a second
+  const pace = async (cost) => {
+    const wait = t0 + (spent / LOOKUP_RPC_RATE) * 1000 - now();
+    spent += cost;
+    if (wait > 0) await sleep(wait);
+  };
+  const late = () => now() - t0 >= LOOKUP_RPC_BUDGET_MS;
   const early = check(inputs);
   if (early) return early;
-  // the listed calls, newest first, read in batches; the first signature of the key ends the search
-  const todo = [...new Set(listed.map((h) => String(h).toLowerCase()))].filter((h) => !seen.has(h));
-  for (let i = 0; i < todo.length; i += 20) {
-    const got = await Promise.all(todo.slice(i, i + 20).map((h) => io.tx(h).catch(() => undefined)));
+  let mark = null;
+  if (typeof io.mark === 'function') {
+    try {
+      mark = lookupMark(await io.mark(), look);
+    } catch { /* read everything again */ }
+  }
+  let start = from;
+  if (mark && mark.from !== undefined && start !== null && mark.from > start) mark = null; // another window: read again
+  if (mark && mark.down !== undefined && start !== null) mark = null;
+  if (start === null && mark && mark.from !== undefined) start = mark.from;
+  if (start === null) {
+    let hi = mark && mark.down !== undefined ? Math.min(mark.down - 1, head) : head;
+    let at = null;
+    while (at === null) {
+      if (hi < 0) {
+        await keepMark(io, null);
+        throw stop(index >= 1 ? `The network has no Executed event of key #${index - 1}, so it is not known since when key #${index} is current.` : 'The network does not show when the vault was created.');
+      }
+      if (late()) {
+        await keepMark(io, { index, keyHash: kh, down: hi + 1 });
+        throw more(`Looking for the block where key #${index} became current: blocks ${hi + 1} to ${head} are searched.`);
+      }
+      const lo = Math.max(0, hi - LOOKUP_LOGS_STEP + 1);
+      await pace(LOOKUP_LOGS_COST);
+      let got;
+      try {
+        got = index >= 1 ? await io.executedIn(lo, hi) : await io.createdIn(lo, hi);
+      } catch {
+        got = null;
+      }
+      if (!Array.isArray(got)) {
+        await keepMark(io, { index, keyHash: kh, down: hi + 1 });
+        throw stop(`The vault's events in blocks ${lo} to ${hi} could not be read.`);
+      }
+      for (const e of got) {
+        const b = Number(e && e.blockNumber);
+        if (!(Number.isSafeInteger(b) && b >= lo && b <= hi)) throw stop('The network gave vault events from other blocks than it was asked for.');
+        if (index >= 1) {
+          const k = Number(e.nonce);
+          // an event of the current key or a later one: the vault moved on meanwhile (or the RPC is wrong)
+          if (!(Number.isSafeInteger(k) && k >= 0 && k < index)) throw stop(`The network reported an event of key #${String(e.nonce)} while the vault is at key #${index}.`);
+          if (k === index - 1) at = at === null ? b : Math.min(at, b);
+        } else at = at === null ? b : Math.min(at, b);
+      }
+      hi = lo - 1;
+    }
+    start = Math.max(0, at - LOOKUP_MARGIN);
+    mark = null;
+    await keepMark(io, { index, keyHash: kh, from: start, to: start - 1 });
+  }
+  let next = start;
+  if (mark && mark.from !== undefined) {
+    if (mark.to > head) throw stop(`The network says its latest block is ${head}, but this wallet has read up to block ${mark.to} before: the RPC is behind.`);
+    next = Math.max(next, mark.to + 1);
+  }
+  let clean = next - 1; // every block from `start` to here holds no signature of the key
+  const save = () => keepMark(io, { index, keyHash: kh, from: start, to: Math.max(start - 1, Math.min(clean, head - LOOKUP_MARGIN)) });
+  const read = (nums) => Promise.all(nums.map((b) => io.block(b)));
+  while (next <= head) {
+    if (late()) {
+      await save();
+      const total = head - start + 1;
+      throw more(`Blocks ${start} to ${next - 1} of ${start} to ${head} are checked (${Math.floor(((next - start) * 100) / total)}%).`);
+    }
+    const last = Math.min(head, next + LOOKUP_RPC_BATCH - 1);
+    const nums = Array.from({ length: last - next + 1 }, (_, k) => next + k);
+    await pace(nums.length);
+    let got = null;
+    try {
+      got = await read(nums);
+    } catch {
+      // a busy RPC: once more after a pause
+      await sleep(2000);
+      try {
+        got = await read(nums);
+      } catch { /* refused below */ }
+    }
+    if (!got || got.some((txs) => !Array.isArray(txs))) {
+      await save();
+      throw stop(`Blocks ${next} to ${last} could not be read.`);
+    }
     const batch = [];
-    got.forEach((tx, k) => {
-      if (!tx) throw fail(`Transaction ${todo[i + k].slice(0, 10)}… could not be read.`);
-      if (same(tx.to, vault)) batch.push({ hash: todo[i + k], input: tx.input });
-    });
+    for (const txs of got) for (const t of txs) if (t && same(t.to, vault)) batch.push({ hash: t.hash, input: t.input });
     const f = check(batch);
     if (f) return f;
+    clean = last;
+    next = last + 1;
   }
+  await save();
   return null;
 }
 

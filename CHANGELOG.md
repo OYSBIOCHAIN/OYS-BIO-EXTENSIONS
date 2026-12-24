@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.10.15 — 2026-12-25
+## 0.10.16 — 2026-12-24
+
+- Quantum vault: a vault transfer works when the explorer cannot be reached. The wallet then checks the vault's key through the network itself, shows the progress in Review and signs only after the whole check is done.
+- Private page: before it takes a state of the private service, the page compares it with the anchor contract on the chain (Mainnet 0x5be375ec24c660085100de723fda465ece66bbdc, Testnet 0x0635133c12fbfe215da53fdc37afa4e1c8616aee), read from the public node of the network (rpc.oys.bio, testnet-rpc.oys.bio) at a final block. A state that differs from the one on the chain, or is older, is refused and nothing is sent; while a new state is still on its way to the chain, the page waits a few seconds.
+- Private page: the same text as app.oys.bio: audited internally; an external audit will be commissioned once funding is available.
+- Chat: an OysBio name (for example arnod07) can be typed as the recipient of a chat, a public message or a group member. The wallet reads the name's address on chain through its own node and shows it beside the name; a name that is not registered or has expired is refused.
+- Chat: when a name looks like another name, or changed hands a short time ago, the chat shows the same warning as the Send screen at the top of the conversation, and a message, payment or group invitation to that name goes out only on a second press. The warning comes from the explorer; the address is still read from the wallet's own node.
+- Bridge: Across answers are checked on the whole 32-byte address word, not only its last 20 bytes; an answer that does not match is refused and nothing is sent.
+- No new permission.
+
+## 0.10.15 — 2026-12-24
 
 - Wallet names on Mainnet and Testnet with OysBio Names 1.6.0 (Mainnet 0xa459cb73a9b8d8d8201b989647585eea740c9245, Testnet 0x6983f4c0054bb241ff9fa9460a9633c3bbad5bfd): the first name is free and gasless, a further name costs 1,000 OYS once (Testnet 1,000 tOYS) and never expires.
 - A free name renews free only for the account that registered it; a received free name is kept by paying the fee once to make it permanent (makePermanent), or it runs out at its expiry.

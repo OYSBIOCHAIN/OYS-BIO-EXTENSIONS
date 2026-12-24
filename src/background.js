@@ -1,5 +1,5 @@
 import { createPublicClient, http, keccak256, formatEther, parseEther, parseUnits, isAddress, getAddress, isHex, hexToBigInt, hexToString, stringToHex, encodeFunctionData, decodeFunctionData, parseEventLogs, erc20Abi, toHex } from 'viem';
-import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, derivationsFor, VAULT_V2, v2Reference, v2CodeProblem, dryRun, dryRunVerdict, callDataCheck, tokenSaidNo, findPublished } from './core/quantum.js';
+import { QUANTUM_NETWORKS, CREATEX, CREATEX_ABI, VAULT_ABI, VAULT_VERSION, createxSalt, vaultOf, keyHash, messageHash, sign, proves, journalOf, journalCheck, journalAdd, journalPrune, derivationsFor, VAULT_V2, v2Reference, v2CodeProblem, dryRun, dryRunVerdict, callDataCheck, tokenSaidNo, findPublished, LOOKUP_RPC_BATCH } from './core/quantum.js';
 import { feeMoved, priceMoved } from './core/fee-cap.js';
 import { createBox, openBox, resealBox, sealWithKey, openWithKey, needsUpgrade } from './core/vault.js';
 import { newMnemonic, cleanMnemonic, cleanKey, newVault, newKeyVault, signerOf, hdSourceOf, publicAccounts, walletsOf, addHdAccount, addPhrase, addKeyAccount, renameAccount, renameWallet, cleanName } from './core/accounts.js';
@@ -754,31 +754,52 @@ async function quantumContext(args, required) {
 // which this browser's journal cannot know. A transaction to the vault that carries one (still pending, or mined and
 // reverted) holds the only message this key may ever sign. core/quantum.js findPublished (QV-1, 0.10.8): the pending
 // block, EVERY execute() call to the vault on the explorer (/api/vault-calls, review QR5) since this key became current
-// (found from the vault's Executed events on chain), and the blocks the explorer has not indexed yet. If any part
-// cannot be read, nothing is signed.
+// (found from the vault's Executed events on chain), and the blocks the explorer has not indexed yet. OYS-972 (0.10.16):
+// when the explorer cannot be used (unreachable, behind, too many calls, or a network without one), the same window is
+// read from the network itself, block by block, paced, and resumed where the last check stopped (the mark under
+// qsKey). If any part cannot be read, nothing is signed. A vault is only signed for once it exists (quantumContext),
+// so key #0's window starts at the block where the vault was created (CreateX ContractCreation).
+const qsKey = (chainId, vault) => `qscan:${chainId}:${String(vault).toLowerCase()}`;
 async function quantumPublished(ctx) {
   const { n, v, c, nonce, onKey } = ctx;
-  if (!n.explorer) throw new Error(`${n.name} has no explorer to check that key #${nonce} has not signed a transfer elsewhere. Nothing was signed.`);
+  // blocks are read LOOKUP_RPC_BATCH at a time in one batch request (the public RPC counts each block as one request)
+  const cb = createPublicClient({ chain: chainOf(n), transport: http(n.rpc, { batch: { batchSize: LOOKUP_RPC_BATCH, wait: 0 } }) });
+  const skey = qsKey(n.id, v.address);
   const io = {
     pending: async () => ((await c.getBlock({ blockTag: 'pending', includeTransactions: true })) || {}).transactions || [],
     executed: async () => (await c.getContractEvents({ address: v.address, abi: VAULT_ABI, eventName: 'Executed', fromBlock: 0n, toBlock: 'latest' }))
       .map((e) => ({ nonce: e.args.nonce, blockNumber: e.blockNumber })),
     head: () => c.getBlockNumber(),
+    tx: (hash) => c.getTransaction({ hash }),
+    // a block that is missing or comes without its transactions is an error, never an empty block
+    block: async (b) => {
+      const got = await cb.getBlock({ blockNumber: BigInt(b), includeTransactions: true });
+      if (!got || !Array.isArray(got.transactions)) throw new Error(`Block ${b} came without its transactions.`);
+      return got.transactions;
+    },
+    // OYS-972: the check through the network
+    executedIn: async (from, to) => (await c.getContractEvents({ address: v.address, abi: VAULT_ABI, eventName: 'Executed', fromBlock: BigInt(from), toBlock: BigInt(to) }))
+      .map((e) => ({ nonce: e.args.nonce, blockNumber: e.blockNumber })),
+    createdIn: async (from, to) => (await c.getContractEvents({ address: CREATEX, abi: CREATEX_ABI, eventName: 'ContractCreation', args: { newContract: v.address }, fromBlock: BigInt(from), toBlock: BigInt(to) }))
+      .map((e) => ({ blockNumber: e.blockNumber })),
+    // what an earlier check read (a shortcut only: "Erase this wallet" removes it, the journals stay)
+    mark: async () => (await L.get(skey))[skey] || null,
+    saveMark: (m) => (m ? L.set({ [skey]: m }) : L.remove(skey)),
+  };
+  if (n.explorer) {
     // the vault's execute() calls only (review QR5); 404 on an explorer that does not have the list yet
-    calls: async (from, before) => {
+    io.calls = async (from, before) => {
       const q = `from=${Number(from)}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
       const r = await fetch(`${n.explorer}/api/vault-calls/${v.address}?${q}`, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw Object.assign(new Error(String(r.status)), { status: r.status });
       return r.json();
-    },
-    page: async (p) => {
+    };
+    io.page = async (p) => {
       const r = await fetch(`${n.explorer}/api/address/${v.address}?tab=txs&page=${p}`, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
-    },
-    tx: (hash) => c.getTransaction({ hash }),
-    block: async (b) => ((await c.getBlock({ blockNumber: BigInt(b), includeTransactions: true })) || {}).transactions || [],
-  };
+    };
+  }
   return findPublished(io, { chainId: n.id, vault: v.address, salt: v.salt, index: nonce, keyHash: onKey });
 }
 

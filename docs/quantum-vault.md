@@ -14,22 +14,35 @@ or anywhere else (the lookup below).
    `next` cursor, at most 10,000 calls). An older explorer without that list: the vault's whole transaction list
    (at most 400 pages).
 4. Blocks the explorer has not read yet, straight from the network (at most 64).
+5. When the explorer cannot be used (0.10.16): it cannot be reached, it is more than 64 blocks behind, it does not say
+   how far it has read the chain, its list is broken, the vault has more than 10,000 calls to check, or the network
+   has no explorer. Then the wallet reads the same blocks from the network itself: every block since the key became
+   current, each with all its transactions (reverted ones too). When the events do not say where that is, the wallet
+   searches the vault's events on the network, newest first, 5,000 blocks a request (for key #0: the block where the
+   vault was created). It reads at most 40 requests a second, so the public RPC never has to slow it down, and stops
+   after 150 seconds with how far it came saved: Review goes on by itself while the screen is open, and the next
+   check of the same key starts where the last one stopped (less 64 blocks). If a block or an event list cannot be
+   read, nothing is signed.
 
 The explorer must say how far it has read the chain (`indexed`, a whole number). If it does not, or it is more than 64
-blocks behind, nothing is signed.
+blocks behind, the wallet checks through the network (step 5); if that cannot be read either, nothing is signed.
 
 ## When the check refuses
 
 The refusal always ends with "nothing was signed": no key was used and the funds are safe. Do not try to get around
 it with another wallet or a script. In order:
 
-1. **Wait and try again.** Most refusals come from an explorer that is busy, restarting or a few blocks behind.
-   Ten minutes is usually enough.
+1. **Wait and try again.** Most refusals come from a network or explorer that is busy, restarting or a few blocks
+   behind. Ten minutes is usually enough. "Checking through the network: …" is not a refusal: the check is not
+   finished yet, and Review goes on with it.
 2. **Use the built-in network settings.** Under Settings, remove any custom RPC for that network: a custom RPC that
-   does not list blocks or events makes the check refuse.
-3. **Too many calls to the vault** ("more than 10000 vault calls" or "more than 10000 transactions"). Anyone can send
-   transactions to a vault address, so a vault can be flooded on purpose. The funds stay in the vault: nobody can move
-   them without your recovery phrase. You can check the key yourself, with no limit and without anyone's help:
+   does not list blocks or events, does not answer batch requests, or is behind the blocks this wallet has already
+   read ("the RPC is behind") makes the check refuse.
+3. **The check through the network cannot finish** (a block or an event list "could not be read" again and again).
+   Since 0.10.16 a vault flooded with calls ("more than 10000 vault calls") is checked through the network by the
+   wallet itself; it only takes longer. Anyone can send transactions to a vault address, so a vault can be flooded on
+   purpose. The funds stay in the vault: nobody can move them without your recovery phrase. You can check the key
+   yourself, with no limit and without anyone's help:
    - run the read-only lookup script of the wallet's source against any OysBio node: your own full node, an archive
      node, or the public RPC (`https://rpc.oys.bio`, Testnet `https://testnet-rpc.oys.bio`):
 
@@ -41,10 +54,10 @@ it with another wallet or a script. In order:
      transfer anywhere, mined, reverted or pending. On a public RPC a long window takes a while; your own node is faster.
    - If it found a signed transfer, sign nothing else with that key: send that same transfer first ("Send it now" on
      the vault screen, once the wallet can read the window again).
-   - If the key is unused, the wallet still refuses while more than 10000 vault calls lie in the window: it signs only
-     what it has checked itself. Wait, and run the script again before you try.
-4. **"reported vault events from blocks it does not have"** or **"did not say how far it has read the chain"**: the
-   RPC or explorer is wrong or was reset. Switch back to the built-in RPC and wait until the explorer has caught up.
+   - If the key is unused, the wallet still refuses until it has read the window itself: it signs only what it has
+     checked. Wait, and run the script again before you try.
+4. **"reported vault events from blocks it does not have"** or **"the RPC is behind"**: the RPC is wrong, behind or
+   was reset. Switch back to the built-in RPC and wait a few minutes.
 
 Never sign with the same key twice by hand: a second signature of one key lets anyone forge a third.
 
@@ -63,6 +76,7 @@ The wallet signs no vault transfer whose call data is larger than 32 KB (contrac
 
 ## Tests
 
-- Unit: `node --test test/quantum.test.mjs` (lookup, refusals, journal, derivation pins).
+- Unit: `node --test test/quantum.test.mjs` (lookup, the check through the network, refusals, journal, derivation
+  pins).
 - Browser: `node test/e2e-quantum.mjs` (read-only) and `QUANTUM_E2E=prefunded` with a test-only seed funded by
   `node test/quantum-e2e-fund.mjs <seed>` (Testnet only). Rebuild `dist` with `node build.mjs` first.

@@ -838,6 +838,11 @@ async function nameManage(act, name) {
   return render();
 }
 
+// OYS-972 (0.10.16): the vault's check through the network that is not finished yet starts with LOOKUP_CONTINUE of
+// core/quantum.js; Review goes on with it by itself, at most Q_ROUNDS times (each round at most 150 seconds)
+const Q_CONTINUE = 'Checking through the network:';
+const Q_ROUNDS = 40;
+
 const screens = {
   welcome: () => `<div class="pad">
     ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
@@ -3144,7 +3149,21 @@ app.addEventListener('submit', async (e) => {
           busy = true;
           if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
           let qq;
-          try { qq = await call('quantumQuote', args); } finally { busy = false; }
+          try {
+            // OYS-972 (0.10.16): a check through the network that is not finished goes on by itself while this screen
+            // is open (each round reads for at most 150 seconds and saves how far it came)
+            for (let round = 1; ; round++) {
+              try {
+                qq = await call('quantumQuote', args);
+                break;
+              } catch (e) {
+                const m = String((e && e.message) || e);
+                if (round >= Q_ROUNDS || !m.startsWith(Q_CONTINUE)) throw e;
+                const done = /\((\d{1,3})%\)/.exec(m);
+                if (btn) btn.textContent = done ? `Checking through the network… ${done[1]}%` : 'Checking through the network…';
+              }
+            }
+          } finally { busy = false; }
           view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', qquote: qq, qto: args.to, net: args.network };
           note = null;
           return render();
