@@ -1,6 +1,6 @@
 # OysBio Wallet Privacy Policy
 
-Version of 25 December 2026 (wallet 0.10.21). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
+Version of 25 December 2026 (wallet 0.10.22). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
 published in the Chrome Web Store.
 
 ## In short
@@ -29,8 +29,10 @@ reporting described in SECURITY.md of that repository.
 | The list of new messages and transfers | Browser memory only | The Notifications list and the badge |
 | Email tab (optional): the newest 50 messages of each account whose Email tab was opened, as plain text, what was read, and how far the chain was read | Extension storage, sealed with the key of your password under a name that is not the address | Showing your mail; gone with Erase this wallet |
 | Email tab: the public mail keys of other OysBio Mail mailboxes, as published on OysBio Chain (nothing of your wallet) | Extension storage | Checking who sent a message; gone with Erase this wallet |
+| Email tab, Sync with OysBio Mail (optional, on by default): what email.oys.bio last said of the messages of the tab (read, starred, folder, deleted), and the changes you made in the wallet that are not sent yet | Extension storage, sealed with the key of your password under a name that is not the address | Showing the same mail as email.oys.bio, also when it cannot be reached; gone with Erase this wallet. Turning the sync off forgets what the server said and keeps only your own changes |
 
-Your password is never stored. None of the data above is sent to us.
+Your password is never stored. None of the data above is sent to us, except the read, star and delete changes of Sync
+with OysBio Mail, which go to email.oys.bio as described below.
 
 ## What the wallet sends over the network
 
@@ -46,7 +48,8 @@ Your password is never stored. None of the data above is sent to us.
 | Private transfers (optional): your public address, your private address and a signature when you open a private balance; then proofs that name no sender, receiver or amount | OysBio explorer | Running the private balance. A transfer carries a sealed record that an offline disclosure key can open, for a single transfer, when the law requires it. The service checks the country of your connection, because it is not offered in every country |
 | Quantum vault (optional): your vault address | OysBio explorer and RPC | Reading the vault's state and sending what you sign |
 | Wallet names (optional): the account address, the reservation and the signatures, only when you register, renew or release a name; nothing when you do not use names | OysBio explorer (explorer.oys.bio/api/names, explorer-testnet.oys.bio/api/names) | Sending your free name request to OysBio Chain for you. The name and its owner are public on the chain |
-| Email tab (optional, while the wallet is unlocked): requests for the mail posted on OysBio Chain, the same for every user; for a message that opens for your account, a look-up of its transaction; look-ups of OysBio names | The RPC set for OysBio Chain (rpc.oys.bio unless you set another) | Finding mail for your account and checking that the OysBio Mail relay posted it. The mail is opened on your computer with keys made from a signature, which are never kept |
+| Email tab (optional, while the wallet is unlocked): requests for the mail posted on OysBio Chain and for the transactions that carry it, the same for every user who reads that part of the chain; look-ups of the OysBio names of senders, mixed with a few names of other mailboxes | The RPC set for OysBio Chain (rpc.oys.bio unless you set another) | Finding mail for your account and checking that the OysBio Mail relay posted it. The mail is opened on your computer with keys made from a signature, which are never kept |
+| Email tab, Sync with OysBio Mail (optional, on by default; Settings, Notifications): only for an account whose Email tab was opened, while the wallet is unlocked and the Email tab is open or the check for new email runs, at most about once a minute: the account's address, the time, a random number used once and a signature of a text bound to email.oys.bio; when you mark, star, delete or restore messages in the wallet, also the ids of those messages (the transaction and position of each on OysBio Chain) and the change | OysBio Mail (email.oys.bio), with no cookie | Showing which messages are read, starred, in Trash or deleted on email.oys.bio, and keeping the changes you make in the wallet there too. The answer holds only these marks, never a message. The signature is made inside the wallet, names email.oys.bio and the request, and is good for that one request |
 | Pay (optional): the transactions you approve, to the address or contract shown in the review (for oysbio.com, its payment contract; for mail storage, the OysBio fee vault) | The RPC of the network in use | Sending the payment you approved |
 
 The private transfer page downloads its proving keys from the OysBio explorer. They are data, not code, and each is
@@ -75,6 +78,7 @@ cannot be deleted.
 
 - Disconnect a site: Settings, Connected sites.
 - Turn off the check for new messages and transfers, or the computer alerts: Settings, Notifications.
+- Stop matching read, starred and deleted email with email.oys.bio: Settings, Notifications, Sync with OysBio Mail.
 - Choose the RPC server of a network, or remove a network you added: Settings, Networks.
 - Remove a permission you gave to a contract: Settings, Token permissions.
 - Delete everything the wallet stores: Settings, Erase this wallet, or remove the add-on.

@@ -9,6 +9,11 @@
 //     and announces nothing of what it finds there.
 //   - What is kept per account (the newest 50 messages as plain text, what was read, how far the chain was read) is sealed with the key of
 //     the wallet's password, under a name that is not the address; it is gone with a reset, and a new password seals it again.
+//   - What the RPC sees does not depend on which messages open (audit T-4, 25 Dec 2026). The walk reads every Sealed event of a window,
+//     as any reader of that window does. The relay check then asks about every transaction of the window that holds a message head, not
+//     only the ones this account opens, at most TX_LOOK credits a look; what does not fit waits for the next look and is never let through
+//     unchecked. A message kept as "Checking the sender" is opened again from the events of a whole window, never from its own
+//     transaction. OysBio Names go in one batch with names of other mailboxes mixed in: that lowers what the RPC learns, it does not hide it.
 import * as mc from './core/mail-crypto.js';
 import * as mi from './core/mail-inbox.js';
 import { markOf, idOf } from './core/inbox.js';
@@ -22,9 +27,23 @@ const NAME_TTL = 24 * 3600_000;
 const NAME_CALLS = 10;
 const DIR_MOST = 2000, DIR_PER = 4;
 const RECHECK = 5;
+// the relay check (audit T-4), in the credits of rpc.oys.bio: a transaction asked by hash costs 1, the receipts of a whole block 10
+const TX_LOOK = 100; // credits of relay checks per look, newest block first; the blocks over it wait for the next look
+const WHOLE_AT = 10; // a block with this many transactions to check is asked whole (eth_getBlockReceipts), for 10
+const BATCH = 40, BATCH_COST = 50; // calls and credits per JSON-RPC batch (rpc.oys.bio takes 50 calls and 200 credits at once)
+const TX_KEEP = 5000; // relay answers remembered (memory only), the oldest forgotten first
+const NAME_COVER = 3; // names of other mailboxes asked with the ones wanted
+const COST = { eth_call: 5, eth_getLogs: 10, eth_getBlockReceipts: WHOLE_AT };
+const costOf = (method) => COST[method] || 1;
+export const MAIL_WATCH_LIMITS = Object.freeze({ WINDOWS, TX_LOOK, WHOLE_AT, BATCH, BATCH_COST, NAME_CALLS, NAME_COVER });
 const CHAIN_HEX = '0x110a5'; // 69797
 const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const hex = (n) => '0x' + n.toString(16);
+const pick = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = pick(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const addrOf = (r) => (/^0x[0-9a-fA-F]{64}$/.test(String(r)) ? '0x' + String(r).slice(26).toLowerCase() : null);
+const isRelay = (x) => !!x && String(x.from || '').toLowerCase() === mi.MAIL_RELAY && String(x.to || '').toLowerCase() === mi.MAIL_CHAT;
+const answerOf = (a) => (a && typeof a === 'object' && !a.error && 'result' in a ? { result: a.result } : { error: new Error(String((a && a.error && (a.error.message || a.error.code)) || 'no answer')) });
 const bare = (x) => { const m = /<([^<>]+)>\s*$/.exec(String(x || '')); return (m ? m[1] : String(x || '')).trim().toLowerCase(); };
 // a bundle around a public signing key alone: verifySigner reads only its E (the directory keeps E, not the 1,249-byte bundle)
 const bundleOfE = (E) => '0x01' + '00'.repeat(32) + String(E).slice(2) + '00'.repeat(1184);
@@ -36,16 +55,45 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
   let gen = 0; // a reset makes every look that is under way write nothing
   let running = null;
   const lastLook = new Map(); // account -> time of its last look (memory only)
-  const txOk = new Map(); // transaction -> posted by the mail relay to the chat contract
+  const txOk = new Map(); // transaction -> posted by the mail relay to the chat contract (TX_KEEP at most, memory only)
   let chainChecked = '';
   let id = 0;
 
+  async function post(body, what = 'rpc') {
+    const r = await fetch(await rpcUrl(), { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify(body), signal: AbortSignal.timeout(25_000) });
+    if (!r.ok) throw new Error(`${what}: ${r.status}`);
+    return r.json();
+  }
   async function rpc(method, params) {
-    const r = await fetch(await rpcUrl(), { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }), signal: AbortSignal.timeout(25_000) });
-    if (!r.ok) throw new Error(`${method}: ${r.status}`);
-    const j = await r.json();
+    const j = await post({ jsonrpc: '2.0', id: ++id, method, params }, method);
     if (j.error) throw new Error(`${method}: ${j.error.message || j.error.code}`);
     return j.result;
+  }
+  // several calls as JSON-RPC batches of at most BATCH calls and BATCH_COST credits -> [{ result } | { error }] in the order asked.
+  // An RPC that answers a batch with anything but a list is asked one call at a time. A request that fails (a refusal, a timeout)
+  // ends the rest: every call not answered yet gets its error, and nothing more is sent.
+  async function rpcMany(calls) {
+    const out = [];
+    try {
+      for (let i = 0; i < calls.length;) {
+        let n = 0, cost = 0;
+        while (i + n < calls.length && n < BATCH) {
+          const c = costOf(calls[i + n][0]);
+          if (n && cost + c > BATCH_COST) break;
+          cost += c; n++;
+        }
+        const part = calls.slice(i, i + n).map(([method, params]) => ({ jsonrpc: '2.0', id: ++id, method, params }));
+        i += n;
+        const j = n > 1 ? await post(part) : null;
+        if (Array.isArray(j)) {
+          const by = new Map(j.filter((a) => a && typeof a === 'object').map((a) => [a.id, a]));
+          for (const c of part) out.push(answerOf(by.get(c.id)));
+        } else for (const c of part) out.push(answerOf(await post(c, c.method)));
+      }
+    } catch (e) {
+      while (out.length < calls.length) out.push({ error: e });
+    }
+    return out;
   }
   async function lastSealed() {
     const n = parseInt(await rpc('eth_call', [{ to: mi.MAIL_CHAT, data: mi.SEL_LAST_SEALED }, 'latest']), 16);
@@ -60,41 +108,112 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     return ok;
   }
   const logs = (from, to) => rpc('eth_getLogs', [{ address: mi.MAIL_CHAT, topics: [mi.SEALED_TOPIC], fromBlock: hex(from), toBlock: hex(to) }]);
-  async function addressOf(name) {
-    const r = String(await rpc('eth_call', [{ to: mi.MAIL_NAMES, data: nameCall(name) }, 'latest']));
-    return /^0x[0-9a-fA-F]{64}$/.test(r) ? '0x' + r.slice(26).toLowerCase() : null;
-  }
-  // a message counts only when the mail relay posted it to the chat contract (anybody can post to the contract)
-  async function byRelay(tx) {
-    if (txOk.has(tx)) return txOk.get(tx);
-    const t = await rpc('eth_getTransactionByHash', [tx]);
-    const ok = !!t && String(t.from || '').toLowerCase() === mi.MAIL_RELAY && String(t.to || '').toLowerCase() === mi.MAIL_CHAT;
-    if (txOk.size > 500) txOk.clear();
+  const sealedIn = async (from, to) => (await logs(from, to) || []).map(mi.decodeSealed).filter(Boolean);
+
+  // ---- the relay check (audit T-4) ----
+  // A message counts only when the mail relay posted it to the chat contract (anybody can post to the contract). Every transaction of
+  // the window that holds a message head is asked about, whether this account can open it or not, so what is asked is the same for every
+  // reader of the window. A block with WHOLE_AT of them or more is asked whole. Newest block first, at most TX_LOOK credits a look: the
+  // first block that does not fit, and every older one, waits for the next look. A transaction the node does not find by hash (a node a
+  // block behind, or one without an index of old transactions) is asked again with its whole block, from the WHOLE_AT credits the first
+  // round leaves; one the node does not know at all also waits. So the newest block of a look is always asked, even when the memory of
+  // the answers is lost between looks (a service worker that restarts). Each answer is remembered and not asked again.
+  // -> the newest block whose transactions are not all checked, or null.
+  function remember(tx, ok) {
+    txOk.delete(tx);
     txOk.set(tx, ok);
-    return ok;
+    if (txOk.size > TX_KEEP) txOk.delete(txOk.keys().next().value);
   }
-  // an OysBio Name -> its holder now, kept a day in the account's sealed state
-  async function holder(ctx, local) {
-    const c = ctx.state.names[local];
-    if (c && Date.now() - c.at < NAME_TTL) return c.a;
-    if (ctx.calls >= NAME_CALLS) return undefined;
-    ctx.calls++;
-    const a = await addressOf(local).catch(() => undefined);
-    if (a !== undefined) ctx.state.names[local] = { a, at: Date.now() };
-    return a;
+  async function relayCheck(ctx, list) {
+    const blocks = new Map(); // block -> its transactions with a head; list is newest first, so is this
+    for (const r of list) {
+      if (mi.partKind(r) !== 'head') continue;
+      if (!blocks.has(r.block)) blocks.set(r.block, new Set());
+      blocks.get(r.block).add(r.tx);
+    }
+    const open = (b) => [...blocks.get(b)].filter((tx) => !txOk.has(tx));
+    const ask = async (calls, what) => {
+      if (!calls.length) return;
+      let bad = null;
+      (await rpcMany(calls)).forEach((a, i) => {
+        const [b, tx] = what[i];
+        if (a.error) { bad = bad || a.error; return; }
+        if (tx) {
+          if (a.result && String(a.result.hash || '').toLowerCase() === tx) remember(tx, isRelay(a.result));
+          return;
+        }
+        if (!Array.isArray(a.result)) return;
+        const want = new Set(open(b));
+        for (const rc of a.result) {
+          const h = String((rc && rc.transactionHash) || '').toLowerCase();
+          if (want.has(h)) remember(h, isRelay(rc));
+        }
+      });
+      if (bad) throw bad;
+    };
+    const calls = [], what = [];
+    for (const b of blocks.keys()) {
+      const txs = open(b);
+      if (!txs.length) continue;
+      const whole = txs.length >= WHOLE_AT, cost = whole ? WHOLE_AT : txs.length;
+      if (ctx.units + cost > TX_LOOK - WHOLE_AT) break;
+      ctx.units += cost;
+      if (whole) { calls.push(['eth_getBlockReceipts', [hex(b)]]); what.push([b, null]); }
+      else for (const tx of txs) { calls.push(['eth_getTransactionByHash', [tx]]); what.push([b, tx]); }
+    }
+    await ask(calls, what);
+    const again = [], why = [];
+    for (const b of new Set(what.filter(([, tx]) => tx).map(([b]) => b))) {
+      if (!open(b).length) continue;
+      if (ctx.units + WHOLE_AT > TX_LOOK) break;
+      ctx.units += WHOLE_AT;
+      again.push(['eth_getBlockReceipts', [hex(b)]]); why.push([b, null]);
+    }
+    await ask(again, why);
+    for (const b of blocks.keys()) if (open(b).length) return b;
+    return null;
+  }
+
+  // ---- OysBio Names ----
+  // names -> their holders now, in one batch with up to NAME_COVER names of other mailboxes taken at random from the public directory,
+  // in a random order. The RPC still sees each batch, and a name asked again a day later stands out against covers that change: this
+  // lowers what it learns of whom the account writes with, it does not hide it. -> Map(name -> holder or null) of the names answered.
+  async function namesNow(ctx, want) {
+    const pool = [...new Set(Object.values(ctx.dir).flatMap((xs) => (Array.isArray(xs) ? xs.map((x) => x && x.n) : [])))]
+      .filter((n) => typeof n === 'string' && mi.NAME_RE.test(n) && !want.includes(n));
+    const names = [...want];
+    while (names.length < want.length + NAME_COVER && pool.length) names.push(pool.splice(pick(pool.length), 1)[0]);
+    shuffle(names);
+    const res = await rpcMany(names.map((n) => ['eth_call', [{ to: mi.MAIL_NAMES, data: nameCall(n) }, 'latest']]));
+    const out = new Map();
+    names.forEach((n, i) => { if (want.includes(n) && !res[i].error) out.set(n, addrOf(res[i].result)); });
+    return out;
+  }
+  // an OysBio Name -> its holder, kept a day in the account's sealed state (undefined: not known)
+  const held = (ctx, local) => { const c = ctx.state.names[local]; return c && Date.now() - c.at < NAME_TTL ? c.a : undefined; };
+  // the names not known yet, asked together (NAME_CALLS a look at most)
+  async function holders(ctx, locals) {
+    const want = [...new Set(locals)].filter((l) => mi.NAME_RE.test(l) && held(ctx, l) === undefined).slice(0, Math.max(0, NAME_CALLS - ctx.calls));
+    if (!want.length) return;
+    ctx.calls += want.length;
+    for (const [n, a] of await namesNow(ctx, want).catch(() => new Map())) ctx.state.names[n] = { a, at: Date.now() };
   }
 
   // ---- one window of the walk ----
-  async function readWindow(ctx, from, to) {
-    const recs = (await logs(from, to) || []).map(mi.decodeSealed).filter(Boolean);
-    const step = mi.walkStep(recs, { from, to });
+  // recs: the events of [from, to]; step: walkStep of the whole window. Heads open only in transactions the relay posted. When the relay
+  // check stops at block `cut`, only the blocks after it are read now and the walk goes on from `cut` at the next look.
+  // -> null when not even the newest block could be checked (nothing of the window is read), else { step, opened, more }.
+  async function readWindow(ctx, recs, from, to, step) {
+    const cut = await relayCheck(ctx, step.list);
+    if (cut !== null && cut >= to) return null;
+    if (cut !== null) step = { ...mi.walkStep(recs, { from: cut + 1, to }), next: cut };
     const byTx = new Map();
     for (const r of step.list) { if (!byTx.has(r.tx)) byTx.set(r.tx, []); byTx.get(r.tx).push(r); }
     const opened = [];
     for (const r of step.list) {
       const kind = mi.partKind(r);
       if (kind === 'key') keyRecord(ctx, r);
-      if (kind !== 'head') continue;
+      if (kind !== 'head' || txOk.get(r.tx) !== true) continue;
       const h = mc.headOf(r.data);
       const slot = h ? mc.matchHead(ctx.keys, h) : -1;
       if (slot < 0) continue;
@@ -103,7 +222,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
       const o = await mc.openMail(parts, ctx.keys, slot);
       if (o) opened.push({ r, o });
     }
-    return { step, opened };
+    return { step, opened, more: cut !== null };
   }
   // a key record: mine names my mailbox; another's goes to the directory, to check the signatures of its mail
   function keyRecord(ctx, r) {
@@ -122,12 +241,12 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
   }
   const sendersOf = (ctx, a) => (ctx.dir[a] || []).map((x) => x.E);
 
-  // an opened message -> the record kept, or null (not counted: not from the relay, a signature that does not fit, a copy)
+  // an opened message (readWindow opens only what the relay posted) -> the record kept, or null (not counted: a signature that does
+  // not fit, a copy)
   async function keep(ctx, r, o, isNew) {
     const c = o.content;
     if (c.ch !== mi.MAIL_NET) return null;
     if (ctx.state.msgs.some((m) => m.id === c.id || m.k === r.key)) return null;
-    if (!(await byRelay(r.tx))) return null;
     let sig;
     if (o.kind === 2) {
       if (mc.verifySigner(o, { gatewayE: mi.GATEWAY_E }) !== 'gateway') return null;
@@ -136,7 +255,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
       // my own copy, sealed with my key: it names my mailbox; kept only when I sent it to myself
       if (mc.verifySigner(o, { senderBundle: ctx.keys.bundle }) !== 'wallet') return null;
       const local = mi.oysLocal(c.f.m);
-      if (local && !ctx.state.box && (await holder(ctx, local)) === ctx.me) ctx.state.box = local;
+      if (local && !ctx.state.box) { await holders(ctx, [local]); if (held(ctx, local) === ctx.me) ctx.state.box = local; }
       const box = ctx.state.box;
       if (!box || ![...c.t, ...c.c].some((x) => bare(x) === `${box}@oys.bio`)) return null;
       sig = 'wallet';
@@ -149,11 +268,13 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     }
     // a mailbox made before the first look read back (its key record is older): the name this mail was written to, if the account holds it
     if (!ctx.state.box && c.f.a !== ctx.me) {
-      for (const x of [...c.t, ...c.c].slice(0, 6)) {
-        const local = mi.oysLocal(bare(x));
-        if (local && (await holder(ctx, local)) === ctx.me) { ctx.state.box = local; break; }
-      }
+      const locals = [...c.t, ...c.c].slice(0, 6).map((x) => mi.oysLocal(bare(x))).filter(Boolean);
+      await holders(ctx, locals);
+      const mine = locals.find((local) => held(ctx, local) === ctx.me);
+      if (mine) ctx.state.box = mine;
     }
+    // what the recheck of a message still "Checking the sender" can open without the network in this look
+    if (sig === 'pending' && ctx.pend.size < RECHECK) ctx.pend.set(r.key, o);
     const body = mi.bodyOf(c);
     const m = {
       k: r.key, id: c.id, b: r.block, d: c.d, out: o.kind === 2, fa: c.f.a, fm: mi.oneLine(c.f.m, 320), fn: c.f.n ? mi.oneLine(c.f.n, 200) : '',
@@ -169,20 +290,43 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     return m;
   }
 
-  // a message kept as "Checking the sender" once the first look is done: opened again from its transaction, checked with the keys found
-  async function recheck(ctx, m) {
+  // A message kept as "Checking the sender" once the history is read: checked with the keys found since. It opens from what this look
+  // already holds, else from the Sealed events of a whole window around it, never from its own transaction or receipt (audit T-4).
+  // The RPC then sees one more read of a window any reader may read: it learns that something in those blocks matters to this account,
+  // not which of the messages in them. The window is the SPAN-aligned one that holds the message, or the newest window, as a forward
+  // look reads it, while that one is not complete yet; half the span on a refusal, down to MIN_SPAN. One read serves every message of
+  // the window in a look. Messages whose sender has published no key are marked without the network.
+  async function recheck(ctx, m, target, wins) {
     const known = sendersOf(ctx, m.fa);
     if (!known.length) { m.sig = 'unverified'; return true; }
-    const rc = await rpc('eth_getTransactionReceipt', [m.k.split(':')[0]]);
-    const recs = ((rc && rc.logs) || []).map(mi.decodeSealed).filter(Boolean);
-    const head = recs.find((r) => r.key === m.k);
-    const h = head && mc.headOf(head.data);
-    const parts = h && mi.partsOf(head, recs, h.P, (p0, p, i) => mc.continuationOk(p0, p, i));
-    const o = parts && (await mc.openMail(parts, ctx.keys, mc.matchHead(ctx.keys, h)));
+    let o = ctx.pend.get(m.k) || null;
+    if (!o) {
+      const recs = await around(m.b, target, wins);
+      const head = recs.find((r) => r.key === m.k);
+      const h = head && mc.headOf(head.data);
+      const slot = h ? mc.matchHead(ctx.keys, h) : -1;
+      const parts = slot >= 0 && mi.partsOf(head, recs.filter((x) => x.tx === head.tx), h.P, (p0, p, i) => mc.continuationOk(p0, p, i));
+      o = parts ? await mc.openMail(parts, ctx.keys, slot) : null;
+    }
     if (!o) return false; // the next look
     if (mc.verifySigner(o, { senderBundle: known.map(bundleOfE) }) === 'wallet') m.sig = 'wallet';
     else ctx.state.msgs = ctx.state.msgs.filter((x) => x !== m);
     return true;
+  }
+  async function around(b, target, wins) {
+    for (let span = mi.SPAN; ; span = Math.max(MIN_SPAN, Math.floor(span / 2))) {
+      let from = b - (b % span), to = from + span - 1;
+      if (to > target) { to = target; from = Math.max(mi.MAIL_START, target - span + 1); }
+      const w = `${from}:${to}`;
+      if (wins.has(w)) return wins.get(w);
+      try {
+        const recs = await sealedIn(from, to);
+        wins.set(w, recs);
+        return recs;
+      } catch (e) {
+        if (span <= MIN_SPAN) throw e;
+      }
+    }
   }
 
   // ---- a look ----
@@ -207,7 +351,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     lastLook.set(me, Date.now());
     const before = JSON.stringify(state);
     const first = state.first;
-    const ctx = { me, state, keys: null, dir: {}, dirChanged: false, found: [], calls: 0 };
+    const ctx = { me, state, keys: null, dir: {}, dirChanged: false, found: [], calls: 0, units: 0, pend: new Map() };
     try {
       const target = await lastSealed();
       const work = first || state.fwd || target > state.sealedAt || !state.back.done || state.msgs.some((m) => m.sig === 'pending' || m.nm === null)
@@ -223,19 +367,26 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
         }
         await walk(ctx, target);
         if (state.back.done) {
+          const wins = new Map();
           let n = 0;
-          for (const m of [...state.msgs]) if (m.sig === 'pending' && n++ < RECHECK) await recheck(ctx, m).catch(() => {});
+          for (const m of [...state.msgs]) if (m.sig === 'pending' && n++ < RECHECK) await recheck(ctx, m, target, wins).catch(() => {});
         }
+        ctx.pend.clear();
+        const ask = [];
         for (const m of state.msgs) {
           if (m.nm !== null) continue;
           const local = mi.oysLocal(m.fm);
-          if (!local) { m.nm = false; continue; }
-          const a = await holder(ctx, local);
+          if (local) ask.push(local); else m.nm = false;
+        }
+        await holders(ctx, ask);
+        for (const m of state.msgs) {
+          if (m.nm !== null) continue;
+          const a = held(ctx, mi.oysLocal(m.fm));
           if (a !== undefined) m.nm = a === m.fa;
         }
         if (state.box && Date.now() - state.boxAt > NAME_TTL) {
-          const a = await addressOf(state.box).catch(() => undefined);
-          if (a !== undefined) { state.boxHeld = a === me; state.boxAt = Date.now(); }
+          const got = await namesNow(ctx, [state.box]).catch(() => new Map());
+          if (got.has(state.box)) { state.boxHeld = got.get(state.box) === me; state.boxAt = Date.now(); }
         }
       }
       state.err = null;
@@ -252,36 +403,44 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     // a window the RPC refuses (too many events, a timeout): the same top, half the span, down to MIN_SPAN
     const read = async (from, to) => {
       for (;;) {
-        try { return await readWindow(ctx, from, to); } catch (e) {
+        try { return { from, recs: await sealedIn(from, to) }; } catch (e) {
           if (span <= MIN_SPAN) throw e;
           span = Math.max(MIN_SPAN, Math.floor(span / 2));
           from = Math.max(from, to - span + 1);
         }
       }
     };
+    // a window the relay check could not finish (TX_LOOK spent, or a transaction the node does not know yet) ends the walk of this look
     if (!st.fwd && target > st.sealedAt) st.fwd = { top: target, cursor: target, until: Math.max(st.sealedAt, target - mi.HORIZON), miss: 0 };
     while (st.fwd && budget > 0) {
       const f = st.fwd;
       const w = mi.windowOf(f.cursor, f.until + 1, span);
-      const res = await read(w.from, w.to);
+      const { from, recs } = await read(w.from, w.to);
       budget--;
+      const step = mi.walkStep(recs, { from, to: w.to });
       // the node that answered may not hold the newest event yet: the next look reads it again (five times at most)
-      if (f.cursor === f.top && !res.step.top && f.miss < 5) { f.miss++; break; }
+      if (f.cursor === f.top && !step.top && f.miss < 5) { f.miss++; break; }
+      const res = await readWindow(ctx, recs, from, w.to, step);
+      if (!res) { budget = 0; break; }
       for (const { r, o } of res.opened) await keep(ctx, r, o, true);
       f.cursor = res.step.next;
       if (f.cursor <= f.until) {
         st.sealedAt = f.top;
         st.fwd = target > st.sealedAt ? { top: target, cursor: target, until: st.sealedAt, miss: 0 } : null;
       }
+      if (res.more) budget = 0;
     }
     const b = st.back;
     while (!b.done && budget > 0) {
       const w = mi.windowOf(b.cursor, b.floor, span);
-      const res = await read(w.from, w.to);
+      const { from, recs } = await read(w.from, w.to);
       budget--;
+      const res = await readWindow(ctx, recs, from, w.to, mi.walkStep(recs, { from, to: w.to }));
+      if (!res) break;
       for (const { r, o } of res.opened) await keep(ctx, r, o, false);
       b.cursor = res.step.next;
       if (b.cursor < b.floor || b.cursor <= 0 || (st.box && st.msgs.length >= mi.KEEP)) b.done = true;
+      if (res.more) break;
     }
   }
   // what a look found, written in one go: only when nothing was erased meanwhile and the password is the same; read marks made meanwhile stay

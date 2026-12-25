@@ -192,5 +192,20 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     // the mail of the wallet (mail-watch.js) puts its entries in the same list, with the same count and alerts
     add: put,
     saltOf,
+    // the state of OysBio Mail (mail-sync.js, 0.10.22): the entries of letters deleted or in Trash leave the list, those of letters read are
+    // marked read. -> the ids changed (their alerts of the computer go too)
+    async settle({ drop = [], read = [] } = {}) {
+      const was = (await S.get(LIST))[LIST] || [], gone = new Set(drop), seen = new Set(read), changed = [];
+      const list = [];
+      for (const i of was) {
+        if (gone.has(i.id)) { changed.push(i.id); continue; }
+        if (seen.has(i.id) && !i.read) { changed.push(i.id); list.push({ ...i, read: true }); continue; }
+        list.push(i);
+      }
+      if (!changed.length) return [];
+      await S.set({ [LIST]: list });
+      await show(list);
+      return changed;
+    },
   };
 }

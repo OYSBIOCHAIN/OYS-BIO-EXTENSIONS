@@ -108,6 +108,10 @@ const PATHS = {
   box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
   mail: 'M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6',
   clip: 'M15.5 7.5 9 14a1.8 1.8 0 0 0 2.5 2.5l6.6-6.6a3.6 3.6 0 0 0-5.1-5.1L6.4 11.4a5.4 5.4 0 0 0 7.6 7.6l5-5',
+  // the Email tab (0.10.22): a star, an open envelope (read), back from Trash
+  star: 'M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z',
+  read: 'M4 10.5 12 4.5l8 6v9H4zM4.5 11l7.5 5.5 7.5-5.5',
+  restore: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 // qrSvg(text, label): the QR code with the OysBio Chain mark in its centre, in src/core/qr.js.
@@ -2133,6 +2137,7 @@ const screens = {
     ${head('Notifications', 'New messages, email and private transfers', 'settings')}
     <label class="ntoggle"><span class="grow"><b>Check for new items</b><span class="small muted">Every minute</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
     <label class="ntoggle"><span class="grow"><b>New email</b><span class="small muted">For accounts whose Email tab was opened</span></span><input id="al-mail" type="checkbox" role="switch" data-change="alert-mail"${set.mail !== false ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
+    <label class="ntoggle"><span class="grow"><b>Sync with OysBio Mail</b><span class="small muted">Read, starred and deleted email match email.oys.bio</span></span><input id="al-sync" type="checkbox" role="switch" data-change="alert-sync"${set.sync !== false ? ' checked' : ''}><i aria-hidden="true"></i></label>
     <label class="ntoggle"><span class="grow"><b>Desktop alerts</b><span class="small muted">Never shows message text, sender or subject</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
     <p class="small muted">Keys never leave this browser.</p>
     ${noteHtml()}
@@ -2197,7 +2202,7 @@ const screens = {
   </div>`,
   about: () => `${top(true)}<div class="pad">
     ${head('About', `OysBio Wallet ${esc(st.version)}`, 'settings')}
-    <div class="card"><p class="small muted">Keys never leave this browser.</p><p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p><p class="small"><a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p></div>
+    <div class="card"><p class="small muted">Keys never leave this browser.</p><p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p><p class="small muted">The Email tab reads mail from OysBio Chain. With Sync with OysBio Mail on (Settings, Notifications), it sends the account's address and a signed request to email.oys.bio, at most about once a minute, to match read, starred and deleted email.</p><p class="small"><a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p></div>
     <div class="card"><button class="link danger" data-act="go" data-view="reset" type="button">Erase this wallet…</button></div>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -2903,6 +2908,8 @@ async function fillAmount(pct) {
 app.addEventListener('click', async (e) => {
   // a click anywhere else closes the open menu of a network
   if (netSheet && netSheet.menu && !e.target.closest('.nmenu, [data-act="net-menu"]')) { netSheet.menu = null; paintNets(); }
+  // and the open menu of an email row (0.10.22)
+  if (!e.target.closest('.mail-menu, [data-act="mail-menu"]')) mailUi.closeMenu();
   const b = e.target.closest('[data-act]');
   if (b && b.dataset.act === 'pow-stop') { powStop = true; b.disabled = true; b.textContent = 'Stopping…'; return; }
   if (!b || busy) return;
@@ -3378,6 +3385,13 @@ app.addEventListener('change', async (e) => {
       view.pqMore = !!document.getElementById('pq-more')?.open;
       return render();
     }
+    // the Email tab follows OysBio Mail (0.10.22, mail-sync.js): read, starred, in Trash, deleted; off: the wallet asks email.oys.bio nothing
+    if (what === 'alert-sync') {
+      const r = await call('mailSyncSet', { on: !!e.target.checked });
+      inbox = { ...(inbox || { list: [] }), settings: { ...((inbox && inbox.settings) || { watch: true, desktop: false }), sync: r.on } };
+      note = { kind: 'ok', text: r.on ? 'Saved. The Email tab follows OysBio Mail.' : 'Saved. The Email tab no longer asks OysBio Mail.' };
+      return render();
+    }
     if (what === 'alert-watch' || what === 'alert-desktop' || what === 'alert-mail') {
       const want = { watch: document.getElementById('al-watch').checked, desktop: document.getElementById('al-desk').checked, mail: document.getElementById('al-mail') ? document.getElementById('al-mail').checked : undefined };
       // alerts of the computer need the browser's permission: asked here, at the user's click, never at install or update
@@ -3456,6 +3470,8 @@ app.addEventListener('change', async (e) => {
 
 // Escape closes the menu of a network first, then the network picker
 document.addEventListener('keydown', (e) => {
+  // the Email tab (0.10.22): the menu of a row, then selecting
+  if (e.key === 'Escape' && mailUi.escape()) { e.preventDefault(); return; }
   if (e.key === 'Escape' && pickSheet) { e.preventDefault(); return closePick(); }
   if (e.key !== 'Escape' || !netSheet) return;
   e.preventDefault();

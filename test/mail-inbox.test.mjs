@@ -1,6 +1,7 @@
-// OysBio Mail in the wallet (0.10.21): the Email tab and the "New email" notification. The mail keys, the walk over the chain, what is
-// announced and what is shown, against a stand-in RPC, with messages sealed by the site's own code (test/ref/mail-crypto.mjs). No network.
-// Made-up people only (arnold07, kirana21, stranger1): their keys come from fixed test words.
+// OysBio Mail in the wallet (0.10.21; the relay check of audit T-4 in 0.10.22): the Email tab and the "New email" notification. The mail
+// keys, the walk over the chain, what the RPC is asked, what is announced and what is shown, against a stand-in RPC, with messages sealed
+// by the site's own code (test/ref/mail-crypto.mjs). No network.
+// Made-up people only (arnold07, kirana21, stranger1, nobody99): their keys come from fixed test words.
 //   node --test test/mail-inbox.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,10 +54,10 @@ function chainOf() {
   return {
     events, txs,
     get top() { return last; },
-    // one transaction at `block` (by the mail relay unless `from` says otherwise), its parts in a row
-    post(block, parts, from = mi.MAIL_RELAY) {
+    // one transaction at `block` (by the mail relay to the chat contract unless `from` or `to` say otherwise), its parts in a row
+    post(block, parts, from = mi.MAIL_RELAY, to = mi.MAIL_CHAT) {
       const tx = keccak256(stringToHex(`test tx ${++n}`));
-      txs.set(tx, { hash: tx, from, to: mi.MAIL_CHAT });
+      txs.set(tx, { hash: tx, from, to });
       const base = events.filter((e) => parseInt(e.blockNumber, 16) === block).length;
       parts.forEach((p, i) => {
         events.push({ address: mi.MAIL_CHAT, topics: [mi.SEALED_TOPIC, keccak256(stringToHex(`tag ${n}.${i}`))], data: encodeAbiParameters([{ type: 'bytes' }, { type: 'uint64' }], [p, BigInt(last)]), blockNumber: toHex(block), logIndex: toHex(base + i), transactionHash: tx, removed: false });
@@ -89,32 +90,70 @@ function fakeStore() {
     async clear() { m.clear(); },
   };
 }
-// the RPC of OysBio Chain as mail-watch.js asks it: lastSealed, OysBio Names, the logs, the transactions
+// the name an OysBio Names call asks for
+const nameIn = (params) => { const d = params[0].data.slice(10), len = parseInt(d.slice(64, 128), 16); return Buffer.from(d.slice(128, 128 + 2 * len), 'hex').toString(); };
+// the RPC of OysBio Chain as mail-watch.js asks it: lastSealed, OysBio Names, the logs, the transactions, the receipts of a block; one
+// call or a batch. hooks.call(method, params) sees every call, hooks.batch(methods) every request, hooks.logs() may hold eth_getLogs.
 function fakeRpc(chain, holders, hooks = {}) {
   const asked = [];
+  const answer = (method, params) => {
+    if (method === 'eth_chainId') return '0x110a5';
+    if (method === 'eth_call' && params[0].to === mi.MAIL_CHAT && params[0].data === mi.SEL_LAST_SEALED) return '0x' + chain.top.toString(16).padStart(64, '0');
+    if (method === 'eth_call' && params[0].to === mi.MAIL_NAMES && params[0].data.startsWith(mi.SEL_ADDRESS_OF)) return '0x' + (holders[nameIn(params)] || '0x' + '00'.repeat(20)).slice(2).padStart(64, '0');
+    if (method === 'eth_getLogs') {
+      const f = parseInt(params[0].fromBlock, 16), t = parseInt(params[0].toBlock, 16);
+      return chain.events.filter((e) => { const b = parseInt(e.blockNumber, 16); return b >= f && b <= t; });
+    }
+    if (method === 'eth_getTransactionByHash') return chain.txs.get(params[0]) || null;
+    if (method === 'eth_getTransactionReceipt') return { logs: chain.events.filter((e) => e.transactionHash === params[0]) };
+    if (method === 'eth_getBlockReceipts') {
+      const here = chain.events.filter((e) => parseInt(e.blockNumber, 16) === parseInt(params[0], 16));
+      return [...new Set(here.map((e) => e.transactionHash))].map((h) => ({ transactionHash: h, blockNumber: params[0], status: '0x1', from: chain.txs.get(h).from, to: chain.txs.get(h).to, logs: here.filter((e) => e.transactionHash === h) }));
+    }
+    return undefined;
+  };
   globalThis.fetch = async (url, init) => {
     assert.equal(url, 'https://rpc.test/');
     assert.equal(init.credentials, 'omit');
-    const { method, params, id } = JSON.parse(init.body);
-    asked.push(method);
-    const ok = (result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id, result }) });
-    if (method === 'eth_chainId') return ok('0x110a5');
-    if (method === 'eth_call' && params[0].to === mi.MAIL_CHAT && params[0].data === mi.SEL_LAST_SEALED) return ok('0x' + chain.top.toString(16).padStart(64, '0'));
-    if (method === 'eth_call' && params[0].to === mi.MAIL_NAMES && params[0].data.startsWith(mi.SEL_ADDRESS_OF)) {
-      const d = params[0].data.slice(10), len = parseInt(d.slice(64, 128), 16), name = Buffer.from(d.slice(128, 128 + 2 * len), 'hex').toString();
-      return ok('0x' + (holders[name] || '0x' + '00'.repeat(20)).slice(2).padStart(64, '0'));
+    const body = JSON.parse(init.body), many = Array.isArray(body), list = many ? body : [body];
+    if (hooks.batch) hooks.batch(list.map((c) => c.method));
+    const out = [];
+    for (const { method, params, id } of list) {
+      asked.push(method);
+      if (hooks.call) hooks.call(method, params);
+      if (method === 'eth_getLogs' && hooks.logs) await hooks.logs();
+      const result = answer(method, params);
+      if (result === undefined) return { ok: false, status: 400, json: async () => ({}) };
+      out.push({ jsonrpc: '2.0', id, result });
     }
-    if (method === 'eth_getLogs') {
-      if (hooks.logs) await hooks.logs();
-      const f = parseInt(params[0].fromBlock, 16), t = parseInt(params[0].toBlock, 16);
-      return ok(chain.events.filter((e) => { const b = parseInt(e.blockNumber, 16); return b >= f && b <= t; }));
-    }
-    if (method === 'eth_getTransactionByHash') return ok(chain.txs.get(params[0]) || null);
-    if (method === 'eth_getTransactionReceipt') return ok({ logs: chain.events.filter((e) => e.transactionHash === params[0]) });
-    return { ok: false, status: 400, json: async () => ({}) };
+    // a batch is answered in another order: the wallet matches the answers by their id
+    return { ok: true, status: 200, json: async () => (many ? out.reverse() : out[0]) };
   };
   return asked;
 }
+// the watcher of one account with its Email tab opened, over the stand-in RPC; `from` (an earlier watcher) gives the same storage and
+// password, as a service worker that restarts has
+async function watcherOf(p, from = null) {
+  const { makeMailWatch } = await import('../src/mail-watch.js');
+  const { sealWithKey, openWithKey } = await import('../src/core/vault.js');
+  const L = from ? from.L : fakeStore(), S = from ? from.S : fakeStore();
+  const keyRaw = from ? from.keyRaw : Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  await S.set({ keyRaw });
+  const added = [];
+  const watch = { settings: async () => ({ watch: true, desktop: false, mail: true }), saltOf: async () => 'ab'.repeat(32), add: async (items) => { added.push(...items); } };
+  const w = makeMailWatch({
+    L, S, sealWithKey, openWithKey, watch, activityTurn: (fn) => fn(), rpcUrl: async () => 'https://rpc.test/',
+    current: async () => ({ s: { keyRaw }, account: p.account, address: p.account.address }),
+  });
+  if (!from) await w.list({ start: true });
+  return { w, L, S, keyRaw, added };
+}
+// a head part that opens for nobody (8,192 bytes, kind a1): what a flood of junk posted through the relay looks like
+const JUNK = '0xa1ff' + '00'.repeat(8190);
+const OTHER = '0x' + '12'.repeat(20); // a contract that is not the chat contract
+// the calls of the relay check; the windows of eth_getLogs, in the order asked
+const RELAY_ASKS = new Set(['eth_getTransactionByHash', 'eth_getBlockReceipts']);
+const windowsOf = (log) => log.filter(([m]) => m === 'eth_getLogs').map(([, p]) => [parseInt(p[0].fromBlock, 16), parseInt(p[0].toBlock, 16)]);
 
 test('the mail texts are frozen, and the wallet\'s mail cryptography is the reading half of the site\'s, function by function', () => {
   const A = '0x' + 'ab'.repeat(20);
@@ -438,6 +477,149 @@ test('the background reads only accounts whose Email tab was opened, finds new m
   assert.deepEqual(await w.list(), { off: true });
 });
 
+// audit T-4 (25 Dec 2026): the relay check asked only about the transactions whose message opened, and a message waiting for its
+// sender's key was opened again from its own receipt: the RPC learned which mail was the account's. Now every reader of a window asks
+// the same; the forged mail the relay did not post is still refused.
+test('the relay check asks the RPC the same for every account, whatever opens; mail the relay did not post to the chat contract is refused', async () => {
+  const arnold = person('arnold07'), kirana = person('kirana21'), stranger = person('stranger1'), nobody = person('nobody99');
+  const [ka, kk, ks] = await Promise.all([keysOf(arnold), keysOf(kirana), keysOf(stranger)]);
+  const chain = chainOf(), holders = { arnold07: arnold.low, kirana21: kirana.low, stranger1: stranger.low };
+  let log = [];
+  fakeRpc(chain, holders, { call: (method, params) => log.push([method, params]) });
+  chain.post(870000, [await keyRecordOf(arnold, ka, NOW - 9000)]);
+  chain.post(871000, [await keyRecordOf(kirana, kk, NOW - 8000)]);
+  chain.post(872000, [await keyRecordOf(stranger, ks, NOW - 7000)]);
+  const forged = (s) => sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'arnold07@oys.bio', s, txt: 'not by the relay' }), { e: kk.e, to: ka });
+  const heads = [
+    chain.post(880000, sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'arnold07@oys.bio', s: 'For arnold07', txt: 'hi' }), { e: kk.e, to: ka })),
+    chain.post(881000, sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'stranger1@oys.bio', s: 'For stranger1', txt: 'hi' }), { e: kk.e, to: ks })),
+    chain.post(882000, [JUNK]), chain.post(882000, [JUNK]),
+    chain.post(883000, forged('Forged by another account'), stranger.low),
+    chain.post(883000, forged('Forged through another contract'), mi.MAIL_RELAY, OTHER),
+    chain.post(884000, [JUNK], stranger.low),
+  ];
+  const seen = {};
+  for (const p of [arnold, stranger, nobody]) {
+    log = [];
+    const { w } = await watcherOf(p);
+    await w.look({ manual: true });
+    const r = await w.list();
+    assert.equal(r.err, null, p.label); assert.equal(r.history.done, true, p.label);
+    seen[p.label] = { r, log };
+  }
+  // the same relay calls, the same windows, for the account with mail, the one with other mail, and one without a mailbox:
+  // every transaction of the window that holds a head, whoever posted it, and never a receipt of one message
+  const relayOf = (l) => l.filter(([m]) => RELAY_ASKS.has(m)).map((c) => JSON.stringify(c)).sort();
+  const every = heads.map((tx) => JSON.stringify(['eth_getTransactionByHash', [tx]])).sort();
+  for (const who of ['arnold07', 'stranger1', 'nobody99']) {
+    assert.deepEqual(relayOf(seen[who].log), every, who);
+    assert.deepEqual(windowsOf(seen[who].log), [[879001, 884000], [867001, 872000]], who); // the recheck of this look needed no read
+    assert.ok(!seen[who].log.some(([m]) => m === 'eth_getTransactionReceipt'), who);
+  }
+  // what each one opened, checked by the sender's mail key; neither forged copy
+  assert.deepEqual(seen.arnold07.r.list.map((m) => [m.s, m.sig, m.nm]), [['For arnold07', 'wallet', true]]);
+  assert.deepEqual(seen.stranger1.r.list.map((m) => [m.s, m.sig, m.nm]), [['For stranger1', 'wallet', true]]);
+  assert.deepEqual(seen.nobody99.r.list, []);
+  // OysBio Names in batches, with names of other mailboxes mixed in (stranger1 is in no mail of arnold07)
+  const names = seen.arnold07.log.filter(([m, p]) => m === 'eth_call' && p[0].to === mi.MAIL_NAMES).map(([, p]) => nameIn(p));
+  assert.ok(names.includes('kirana21') && names.includes('arnold07') && names.includes('stranger1'), names.join(' '));
+});
+
+test('the relay check: at most TX_LOOK credits a look, newest block first; the rest waits for the next look and is never let through', async () => {
+  const { MAIL_WATCH_LIMITS: X } = await import('../src/mail-watch.js');
+  assert.deepEqual([X.TX_LOOK, X.WHOLE_AT, X.BATCH, X.BATCH_COST], [100, 10, 40, 50]);
+  const arnold = person('arnold07'), kirana = person('kirana21'), stranger = person('stranger1');
+  const [ka, kk] = await Promise.all([keysOf(arnold), keysOf(kirana)]);
+  const chain = chainOf(), holders = { arnold07: arnold.low, kirana21: kirana.low, stranger1: stranger.low };
+  let log = [];
+  const batches = [];
+  fakeRpc(chain, holders, { call: (method, params) => log.push([method, params]), batch: (methods) => batches.push(methods) });
+  chain.post(870000, [await keyRecordOf(arnold, ka, NOW - 9000)]);
+  chain.post(871000, [await keyRecordOf(kirana, kk, NOW - 8000)]);
+  const a = await watcherOf(arnold);
+  await a.w.look({ manual: true });
+  let r = await a.w.list();
+  assert.equal(r.history.done, true); assert.deepEqual(r.list, []);
+  const mail = (s) => sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'arnold07@oys.bio', s, txt: s }), { e: kk.e, to: ka });
+  // a message, then a flood of 120 heads posted through the relay that open for nobody, one block each
+  const mailTx = chain.post(900000, mail('Under the flood'));
+  const flood = [];
+  for (let b = 900001; b <= 900120; b++) flood.push(chain.post(b, [JUNK]));
+  const byHash = (l) => l.filter(([m]) => m === 'eth_getTransactionByHash').map(([, p]) => p[0]);
+  const credits = (l) => l.reduce((s, [m]) => s + (m === 'eth_getBlockReceipts' ? 10 : m === 'eth_getTransactionByHash' ? 1 : 0), 0);
+  log = [];
+  await a.w.look({ manual: true });
+  const look2 = byHash(log);
+  assert.ok(credits(log) <= X.TX_LOOK, `${credits(log)} credits`);
+  assert.equal(look2.length, X.TX_LOOK - X.WHOLE_AT); // the last WHOLE_AT credits wait for a block a node did not find by hash
+  assert.deepEqual([...look2].sort(), flood.slice(-look2.length).sort()); // the newest blocks
+  assert.deepEqual(a.added, []);
+  r = await a.w.list();
+  assert.equal(r.err, null); assert.deepEqual(r.list, []);
+  // the next look, in a service worker that restarted (no answer remembered), goes on where the last one stopped and finds the mail
+  const b = await watcherOf(arnold, a);
+  log = [];
+  await b.w.look({ manual: true });
+  const look3 = byHash(log);
+  assert.deepEqual([...look3].sort(), [mailTx, ...flood.slice(0, flood.length - look2.length)].sort());
+  assert.equal(new Set([...look2, ...look3]).size, look2.length + look3.length); // no transaction asked twice
+  assert.equal(b.added.length, 1);
+  r = await b.w.list();
+  assert.deepEqual(r.list.map((m) => [m.s, m.sig, m.read]), [['Under the flood', 'wallet', false]]);
+  // JSON-RPC batches within what rpc.oys.bio takes at once
+  const cost = { eth_call: 5, eth_getLogs: 10, eth_getBlockReceipts: 10 };
+  assert.ok(batches.some((ms) => ms.length === X.BATCH));
+  for (const ms of batches) {
+    assert.ok(ms.length <= X.BATCH, `${ms.length} calls`);
+    assert.ok(ms.reduce((s, m) => s + (cost[m] || 1), 0) <= X.BATCH_COST, ms.join(' '));
+  }
+  // a block with WHOLE_AT heads or more is asked whole, once: its receipts name who posted each, and only the relay's mail counts
+  for (let i = 0; i < 12; i++) chain.post(900200, [JUNK]);
+  chain.post(900200, mail('In a full block'));
+  chain.post(900200, mail('Forged by another account'), stranger.low);
+  chain.post(900200, mail('Forged through another contract'), mi.MAIL_RELAY, OTHER);
+  log = [];
+  await b.w.look({ manual: true });
+  assert.deepEqual(log.filter(([m]) => RELAY_ASKS.has(m)), [['eth_getBlockReceipts', [toHex(900200)]]]);
+  assert.equal(b.added.length, 2);
+  r = await b.w.list();
+  assert.equal(r.err, null);
+  assert.deepEqual(r.list.map((m) => [m.s, m.sig]), [['In a full block', 'wallet'], ['Under the flood', 'wallet']]);
+});
+
+test('a message kept as "Checking the sender" opens again from a whole window of events, never from its own transaction', async () => {
+  const arnold = person('arnold07'), kirana = person('kirana21');
+  const [ka, kk] = await Promise.all([keysOf(arnold), keysOf(kirana)]);
+  const chain = chainOf(), holders = { arnold07: arnold.low, kirana21: kirana.low };
+  let log = [];
+  fakeRpc(chain, holders, { call: (method, params) => log.push([method, params]) });
+  const mail = (s) => sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'arnold07@oys.bio', s, txt: `${s}, in full.` }), { e: kk.e, to: ka });
+  chain.post(905000, [await keyRecordOf(arnold, ka, NOW - 9000)]);
+  chain.post(910000, [await keyRecordOf(kirana, kk, NOW - 8000)]);
+  for (const b of [915000, 920000, 925000, 930000, 935000, 940000]) chain.post(b, [JUNK]);
+  chain.post(942000, mail('Second'));
+  chain.post(945000, [JUNK]);
+  chain.post(950000, mail('First'));
+  // the first look reads eight windows: both messages, but not kirana21's mail key yet
+  const a = await watcherOf(arnold);
+  await a.w.look({ manual: true });
+  let r = await a.w.list();
+  assert.equal(r.history.done, false);
+  assert.deepEqual(r.list.map((m) => [m.s, m.sig]), [['First', 'pending'], ['Second', 'pending']]);
+  // the next look, in a service worker that restarted: the key is found, and each message opens again from the events of its window
+  const b = await watcherOf(arnold, a);
+  log = [];
+  await b.w.look({ manual: true });
+  r = await b.w.list();
+  assert.equal(r.err, null); assert.equal(r.history.done, true);
+  assert.deepEqual(r.list.map((m) => [m.s, m.sig]), [['First', 'wallet'], ['Second', 'wallet']]);
+  assert.ok(!log.some(([m]) => m === 'eth_getTransactionReceipt' || RELAY_ASKS.has(m)), log.map(([m]) => m).join(' '));
+  // the history, then the newest window (not complete yet) and the aligned window of the older message
+  assert.deepEqual(windowsOf(log), [[905001, 910000], [900001, 905000], [945001, 950000], [940000, 944999]]);
+  const o = await b.w.open({ key: r.list[1].k });
+  assert.equal(o.message.text, 'Second, in full.');
+});
+
 test('texts of OysBio Mail are signed for email.oys.bio only, word for word, for the account they name', async () => {
   const arnold = person('arnold07'), ka = await keysOf(arnold);
   assert.deepEqual(MAIL_ORIGINS, ['https://email.oys.bio']);
@@ -463,22 +645,22 @@ test('texts of OysBio Mail are signed for email.oys.bio only, word for word, for
   assert.match(bg, /else if \(mt && mt\.kind === 'create' && \(await mail\.ownHash\(account, address\)\) !== mt\.bundleHash\) out = E\.internal/);
 });
 
-test('the background: wiring of the Email tab, the switch, the alarm, the reset; no new permission', () => {
+test('the background: wiring of the Email tab, the switch, the alarm, the reset; one new host (email.oys.bio, 0.10.22)', () => {
   const bg = read(SRC, 'background.js');
   assert.match(bg, /import \{ makeMailWatch \} from '\.\/mail-watch\.js';/);
-  assert.match(bg, /async mailList\(\{ start, refresh \} = \{\}\) \{\s+return \{ mail: await mail\.list\(\{ start: start === true, refresh: refresh === true \}\) \};/);
+  assert.match(bg, /async mailList\(\{ start, refresh \} = \{\}\) \{\s+const r = await mail\.list\(\{ start: start === true, refresh: refresh === true \}\);\s+return \{ mail: await mailSync\.dress\(r, \{ refresh: refresh === true \}\) \};/);
   assert.match(bg, /async mailOpen\(\{ key \} = \{\}\) \{\s+if \(typeof key !== 'string' \|\| !\/\^0x\[0-9a-f\]\{64\}:\\d\{1,6\}\$\/\.test\(key\)\) throw/);
   // the tab's own polling keeps no wallet unlocked; opening a message does
   assert.match(bg, /\nPASSIVE\.add\('mailList'\);\n/);
   assert.ok(!/PASSIVE\.add\('mailOpen'\)/.test(bg));
   // the alarm of every minute, and the switch
-  assert.match(bg, /await lookActivity\(\)\.catch\(\(\) => \{\}\);[\s\S]{0,200}await mail\.look\(\)\.catch\(\(\) => \{\}\);\s+\}\);/);
+  assert.match(bg, /await lookActivity\(\)\.catch\(\(\) => \{\}\);[\s\S]{0,200}await mail\.look\(\)\.catch\(\(\) => \{\}\);\s+(?:\/\/[^\n]*\n\s+)?await mailSync\.sync\(\)\.catch\(\(\) => \{\}\);\s+\}\);/);
   assert.match(bg, /if \(now\.watch && now\.mail !== false\) mail\.look\(\)\.catch\(\(\) => \{\}\);/);
   assert.match(bg, /view: \['chat', 'private', 'mail'\]\.includes\(view\) \? view : 'all'/);
   // a reset forgets the looks under way before the storage goes, inside the same locks as the rest
-  assert.match(bg, /await quantumLocked\(\(\) => activityTurn\(async \(\) => \{[\s\S]{0,1200}?mail\.forget\(\);\s+await L\.clear\(\);\s+await S\.clear\(\);/);
+  assert.match(bg, /await quantumLocked\(\(\) => activityTurn\(async \(\) => \{[\s\S]{0,1200}?mailSync\.forget\(\);\s+mail\.forget\(\);\s+await L\.clear\(\);\s+await S\.clear\(\);/);
   // a new password seals the mail states again, written with the box and the new session key in one activity turn
-  assert.match(bg, /await activityTurn\(async \(\) => \{\s+const mails = await mail\.resealed\(oldKey, keyRaw\);\s+await L\.set\(\{ box, [^\n]*\.\.\.mails \}\);\s+await S\.set\(\{ vault: data, keyRaw,/);
+  assert.match(bg, /await activityTurn\(async \(\) => \{\s+const mails = await mail\.resealed\(oldKey, keyRaw\);\s+const syncs = await mailSync\.resealed\(oldKey, keyRaw\);\s+await L\.set\(\{ box, [^\n]*\.\.\.mails, \.\.\.syncs \}\);\s+await S\.set\(\{ vault: data, keyRaw,/);
   // always OysBio Chain, through the RPC set for it; an alert opens the Email tab
   assert.match(bg, /const mail = makeMailWatch\(\{[^\n]*networkByKey\('mainnet', l\.customNetworks, l\.rpcOverrides\) \|\| NETWORKS\.mainnet\)\.rpc/);
   assert.match(bg, /if \(kind === 'mail'\) await S\.set\(\{ mailOpen: \{ at: Date\.now\(\) \} \}\);/);
@@ -493,7 +675,8 @@ test('the background: wiring of the Email tab, the switch, the alarm, the reset;
   const m = JSON.parse(read(SRC, 'manifest.json'));
   assert.deepEqual(m.permissions, ['storage', 'alarms', 'sidePanel']);
   assert.deepEqual(m.optional_permissions, ['notifications']);
-  assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*']);
+  // 0.10.22: the one new host is email.oys.bio, asked only by mail-sync.js (test/mail-sync.test.mjs); the content scripts already match every https page
+  assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*', 'https://email.oys.bio/*']);
 });
 
 test('the popup: the Email tab, its screens and its switch are wired; nothing of a message becomes a tag, a link or a picture', async () => {

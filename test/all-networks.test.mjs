@@ -95,7 +95,7 @@ test('all networks: display only, never stored, no new host permissions', () => 
   assert.doesNotMatch(pa, /\.set\(|storage/, 'the balances of every network are never written to storage');
   assert.match(pa, /nfts: false/);
   const m = JSON.parse(read('manifest.json'));
-  assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*']);
+  assert.deepEqual(m.host_permissions, ['https://rpc.oys.bio/*', 'https://testnet-rpc.oys.bio/*', 'https://explorer.oys.bio/*', 'https://explorer-testnet.oys.bio/*', 'https://email.oys.bio/*']);
   const popup = read('popup.js');
   assert.match(popup, /data-key="__all"/);
   assert.match(popup, /Pick a network to see activity/);

@@ -1,6 +1,6 @@
 {
   "name": "oysbio-wallet",
-  "version": "0.10.21",
+  "version": "0.10.22",
   "private": true,
   "description": "OysBio Wallet: browser extension wallet for OysBio Chain and other EVM networks",
   "license": "MIT",
@@ -16,7 +16,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs test/private.test.mjs test/all-networks.test.mjs test/combined.test.mjs test/bridge.test.mjs test/quantum.test.mjs test/sites.test.mjs test/requests.test.mjs test/private-tx.test.mjs test/private-page.test.mjs test/inside.test.mjs test/stores.test.mjs test/privacy-balance.test.mjs test/quantum-v2.test.mjs test/csp.test.mjs test/anchor.test.mjs test/names.test.mjs test/pqtx.test.mjs test/pq-account.test.mjs test/pq-own-keys.test.mjs test/qr-logo.test.mjs test/pay.test.mjs test/mail-inbox.test.mjs",
+    "test": "node --test test/core.test.mjs test/assets.test.mjs test/dex.test.mjs test/private.test.mjs test/all-networks.test.mjs test/combined.test.mjs test/bridge.test.mjs test/quantum.test.mjs test/sites.test.mjs test/requests.test.mjs test/private-tx.test.mjs test/private-page.test.mjs test/inside.test.mjs test/stores.test.mjs test/privacy-balance.test.mjs test/quantum-v2.test.mjs test/csp.test.mjs test/anchor.test.mjs test/names.test.mjs test/pqtx.test.mjs test/pq-account.test.mjs test/pq-own-keys.test.mjs test/pq-mail-keytext.test.mjs test/qr-logo.test.mjs test/pay.test.mjs test/mail-inbox.test.mjs test/mail-sync.test.mjs",
     "build:store": "node build.mjs --store",
     "e2e": "node build.mjs && node test/e2e-local.mjs && node test/e2e-private.mjs",
     "test:live": "node test/e2e.mjs",

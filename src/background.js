@@ -25,6 +25,8 @@ import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
 import { makeMailWatch } from './mail-watch.js';
+import { makeMailSync } from './mail-sync.js';
+import { SYNC_ACTIONS as MAIL_ACTIONS, ID_RE as MAIL_ID_RE, IDS_MAX as MAIL_IDS_MAX } from './core/mail-sync.js';
 import { mailTextRequest } from './core/mail-guard.js';
 import { payTxOf } from './core/pay.js';
 import { PQ_NETWORKS, pqOn, pqGateOpen, pqKeyCache, PQ_LABEL, PQ_DETAIL, readPQAccount, pqView, enrolProblem, mustRefuseSignature, typedDecision, keyVersionOf, enrolText, rotateText, refusalText, safeText, statusLine, CLOSED_TEXT, IMPORTED_TEXT, NEVER_ENROL_TEXT, neverEnrol, about } from './core/pq-account.js';
@@ -2289,7 +2291,7 @@ const uiActions = {
     const { address } = await current();
     const [list, settings] = await Promise.all([watch.list(address || null), watch.settings()]);
     const desktop = await alertsAllowed();
-    return { list, settings: { ...settings, desktop: settings.desktop && desktop } };
+    return { list, settings: { ...settings, desktop: settings.desktop && desktop, sync: await mailSync.isOn() } };
   },
   async inboxRead({ network, view }) {
     const { address } = await current();
@@ -2307,15 +2309,29 @@ const uiActions = {
     hookAlerts();
     if (now.watch) watch.look().catch(() => {});
     if (now.watch && now.mail !== false) mail.look().catch(() => {});
-    return { settings: now };
+    return { settings: { ...now, sync: await mailSync.isOn() } };
   },
-  // ---- the Email tab (0.10.21, mail-watch.js): read from the chain with the account's own mail keys; nothing is asked of email.oys.bio ----
+  // ---- the Email tab (0.10.21, mail-watch.js): letters read from the chain with the account's own mail keys. Their state in OysBio Mail
+  // (0.10.22, mail-sync.js): read, starred, in Trash, as on email.oys.bio, asked with a signed request at most once a minute ----
   async mailList({ start, refresh } = {}) {
-    return { mail: await mail.list({ start: start === true, refresh: refresh === true }) };
+    const r = await mail.list({ start: start === true, refresh: refresh === true });
+    return { mail: await mailSync.dress(r, { refresh: refresh === true }) };
   },
   async mailOpen({ key } = {}) {
     if (typeof key !== 'string' || !/^0x[0-9a-f]{64}:\d{1,6}$/.test(key)) throw new Error('This message is no longer here.');
-    return mail.open({ key });
+    const r = await mail.open({ key });
+    if (r && r.message) await mailSync.opened(key).catch(() => {});
+    return r;
+  },
+  // read, unread, to Trash (delete), back from Trash, star, of one letter or several: kept in the wallet at once, sent to email.oys.bio
+  // a moment later when "Sync with OysBio Mail" is on (0.10.22)
+  async mailMark({ keys, action } = {}) {
+    if (!MAIL_ACTIONS.includes(action)) throw new Error('Unknown action.');
+    if (!Array.isArray(keys) || !keys.length || keys.length > MAIL_IDS_MAX || !keys.every((k) => typeof k === 'string' && MAIL_ID_RE.test(k))) throw new Error('This message is no longer here.');
+    return { mail: await mailSync.mark({ keys, action }) };
+  },
+  async mailSyncSet({ on } = {}) {
+    return mailSync.setOn(on !== false);
   },
   async privateAddQuote(args) {
     const { n, address } = await privateContext(args, true);
@@ -2556,7 +2572,8 @@ const uiActions = {
       // turn before it writes (mail-watch.js commit), so none writes a state under the old key after this
       await activityTurn(async () => {
         const mails = await mail.resealed(oldKey, keyRaw);
-        await L.set({ box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}), ...mails });
+        const syncs = await mailSync.resealed(oldKey, keyRaw);
+        await L.set({ box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}), ...mails, ...syncs });
         await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
       });
       return {};
@@ -2623,6 +2640,7 @@ const uiActions = {
       const all = await L.get(null);
       const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k === QJ_LEGACY || k.startsWith(QJ_PREFIX)));
       // the Email tab's sealed state goes with L.clear(); a mail look under way writes nothing after this (mail-watch.js commits in activityTurn)
+      mailSync.forget();
       mail.forget();
       await L.clear();
       await S.clear();
@@ -2957,6 +2975,8 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   await lookActivity().catch(() => {});
   // new mail for the accounts whose Email tab was opened (0.10.21, mail-watch.js): unlocked only; one eth_call when nothing is new
   await mail.look().catch(() => {});
+  // their state in OysBio Mail (0.10.22, mail-sync.js): when the sync is on, a signed query at most once a minute, and what waits to be sent
+  await mailSync.sync().catch(() => {});
 });
 
 // whether the browser allows alerts of the computer (the optional permission)
@@ -2969,6 +2989,8 @@ const watch = makeWatch({ L, S, current, local, sealWithKey, openWithKey, notify
 watch.list().then((list) => watch.show(list)).catch(() => {});
 // OysBio Mail (0.10.21): always OysBio Chain, through the RPC the user set for it
 const mail = makeMailWatch({ L, S, current, sealWithKey, openWithKey, activityTurn, watch, rpcUrl: async () => { const l = await local(); return (networkByKey('mainnet', l.customNetworks, l.rpcOverrides) || NETWORKS.mainnet).rpc; } });
+// the state of those letters in OysBio Mail (0.10.22): email.oys.bio only, signed by the account, for the account whose Email tab was opened
+const mailSync = makeMailSync({ L, S, current, sealWithKey, openWithKey, activityTurn, watch, mailRows: () => mail.list({}), clearAlert: (id) => { if (chrome.notifications) chrome.notifications.clear(id, () => void chrome.runtime.lastError); } });
 // an alert opens the wallet on the screen it speaks of, where the browser allows it (Chrome 127 and later)
 let hooked = false;
 function hookAlerts() {
