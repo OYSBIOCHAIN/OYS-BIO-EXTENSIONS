@@ -128,13 +128,13 @@ test('names: per network: Mainnet and Testnet 1.6.0 on, custom networks never', 
 
 test('names: what was typed in To: an address stays an address, a name is a name, the rest is neither', () => {
   assert.deepEqual(recipientKind('0x' + 'ab'.repeat(20)), { kind: 'address', address: '0x' + 'ab'.repeat(20) });
-  assert.deepEqual(recipientKind(' Arnod07 '), { kind: 'name', name: 'arnod07' });
+  assert.deepEqual(recipientKind(' Arnold07 '), { kind: 'name', name: 'arnold07' });
   assert.equal(recipientKind('abc').kind, 'none', 'too short');
   assert.equal(recipientKind('abcdefghijk').kind, 'none', 'too long');
-  assert.equal(recipientKind('-arnod').kind, 'none');
-  assert.equal(statusWords({ status: 'available' }, 'arnod07').tone, 'good');
-  assert.match(statusWords({ status: 'lookalike', conflict: 'arnod07' }, 'arn0d07').text, /Too close to arnod07/);
-  assert.equal(statusWords({ status: 'active' }, 'arnod07').tone, 'bad');
+  assert.equal(recipientKind('-arnold').kind, 'none');
+  assert.equal(statusWords({ status: 'available' }, 'arnold07').tone, 'good');
+  assert.match(statusWords({ status: 'lookalike', conflict: 'arnold07' }, 'arn0ld07').text, /Too close to arnold07/);
+  assert.equal(statusWords({ status: 'active' }, 'arnold07').tone, 'bad');
   const now = Date.parse('2026-12-23T00:00:00Z');
   assert.match(expiryWords(now / 1000 + 10 * 86400, now), /Runs until 2027-01-02 \(10 days\)/);
   assert.match(expiryWords(now / 1000 - 5 * 86400, now), /renew within 25 days/);
@@ -217,71 +217,71 @@ test('names (background): a name nobody holds is a plain error, never a guess', 
   assert.match(r.error, /No wallet holds the name nobody77/);
   const bad = await ui('nameResolve', { name: '0x12' });
   assert.ok(bad.error);
-  const st = await ui('nameStatus', { names: ['arnod07', 'ab'] });
+  const st = await ui('nameStatus', { names: ['arnold07', 'ab'] });
   assert.deepEqual(st.list.map((x) => x.status), ['available', 'invalid']);
 });
 
 test('names (background): reserve first (commitment), then register: signed with the account, the relay sends it, the name then resolves', async () => {
   // without the reservation: nothing is signed or sent
   lastRelay = null;
-  assert.match((await ui('nameAct', { action: 'register', name: 'Arnod07', powNonce: '12345', from: me, network: 'testnet' })).error, /not reserved first/);
+  assert.match((await ui('nameAct', { action: 'register', name: 'Arnold07', powNonce: '12345', from: me, network: 'testnet' })).error, /not reserved first/);
   assert.equal(lastRelay, null);
-  const c = await ui('nameCommit', { name: 'Arnod07', from: me, network: 'testnet' });
+  const c = await ui('nameCommit', { name: 'Arnold07', from: me, network: 'testnet' });
   assert.equal(c.ok, true, c.error);
   assert.equal(lastCommitUrl, NAMES.testnet.commit);
   assert.equal(lastCommit.owner, me);
   // Testnet unchanged: the relay there asks for no work, so none is made or sent (also when its rules cannot be read)
   assert.deepEqual(Object.keys(lastCommit).sort(), ['commitment', 'deadline', 'owner', 'sig']);
   assert.match(lastCommit.commitment, /^0x[0-9a-f]{64}$/);
-  assert.equal(JSON.stringify(lastCommit).includes('arnod07'), false, 'the commitment hides the name');
+  assert.equal(JSON.stringify(lastCommit).includes('arnold07'), false, 'the commitment hides the name');
   // contract 1.5.0 relay (review IR-3): the reservation request carries the account's off-chain Commit signature
   assert.ok(lastCommit.deadline > Date.now() / 1000 && lastCommit.deadline <= Date.now() / 1000 + 86400, 'a deadline within a day');
   const typedC = namesTypedData('commit', { chainId: 69798, contract: NAMES.testnet.contract, commitment: lastCommit.commitment, owner: me, deadline: lastCommit.deadline });
   assert.equal(typedC.primaryType, 'Commit');
   assert.equal(await recoverTypedDataAddress({ ...typedC, signature: lastCommit.sig }), me, 'the reservation is signed by the account');
   assert.equal(namesTyped(typedC, 'https://explorer-testnet.oys.bio').ok, true, 'the explorer may ask for the Commit signature');
-  const r = await ui('nameAct', { action: 'register', name: 'Arnod07', powNonce: '12345', from: me, network: 'testnet' });
+  const r = await ui('nameAct', { action: 'register', name: 'Arnold07', powNonce: '12345', from: me, network: 'testnet' });
   assert.equal(r.ok, true, r.error);
-  assert.equal(r.name, 'arnod07');
+  assert.equal(r.name, 'arnold07');
   assert.equal(r.hash, TX);
   assert.equal(lastRelay.owner, me);
   assert.equal(lastRelay.powNonce, '12345');
-  assert.equal(nameCommitment('arnod07', me, lastRelay.secret, 69798, NAMES.testnet.contract), lastCommit.commitment, 'the registration reveals the reserved name');
+  assert.equal(nameCommitment('arnold07', me, lastRelay.secret, 69798, NAMES.testnet.contract), lastCommit.commitment, 'the registration reveals the reserved name');
   // the secret is used once: a second registration needs a new reservation
-  assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /already has a primary name/, 'the relay takes a first name only');
+  assert.match((await ui('nameAct', { action: 'register', name: 'arnold07', powNonce: '1', from: me, network: 'testnet' })).error, /already has a primary name/, 'the relay takes a first name only');
   const h0 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
-  assert.match((await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '1', from: me, network: 'testnet' })).error, /not reserved first/);
+  assert.match((await ui('nameAct', { action: 'register', name: 'arnold07', powNonce: '1', from: me, network: 'testnet' })).error, /not reserved first/);
   held.set(me.toLowerCase(), h0);
   // contract 1.5.0 (review IR-4): the Register signature binds the secret of the reservation
-  const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, secret: lastRelay.secret, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnold07', owner: me, secret: lastRelay.secret, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.deepEqual(typed.types.Register.map((x) => x.name), ['name', 'owner', 'secret', 'powNonce', 'nonce', 'deadline']);
   assert.equal(await recoverTypedDataAddress({ ...typed, signature: lastRelay.sig }), me, 'the signature is the account\'s own');
-  const other = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, secret: '0x' + '00'.repeat(32), powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  const other = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnold07', owner: me, secret: '0x' + '00'.repeat(32), powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.notEqual(await recoverTypedDataAddress({ ...other, signature: lastRelay.sig }), me, 'another secret does not match the signature');
   // the live Testnet contract 1.4.0 (wallet 0.10.12): the Register signature keeps the older type, without the secret
   version = '1.4.0'; const h1 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
-  assert.equal((await ui('nameCommit', { name: 'arnod07', from: me, network: 'testnet' })).ok, true);
-  const r14 = await ui('nameAct', { action: 'register', name: 'arnod07', powNonce: '12345', from: me, network: 'testnet' });
+  assert.equal((await ui('nameCommit', { name: 'arnold07', from: me, network: 'testnet' })).ok, true);
+  const r14 = await ui('nameAct', { action: 'register', name: 'arnold07', powNonce: '12345', from: me, network: 'testnet' });
   assert.equal(r14.ok, true, r14.error);
-  const legacy = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
+  const legacy = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnold07', owner: me, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.deepEqual(legacy.types.Register.map((x) => x.name), ['name', 'owner', 'powNonce', 'nonce', 'deadline']);
   assert.equal(await recoverTypedDataAddress({ ...legacy, signature: lastRelay.sig }), me, 'a 1.4.0 contract gets the 1.4.0 signature');
   version = '1.6.0'; held.set(me.toLowerCase(), h1);
-  const res = await ui('nameResolve', { name: 'arnod07' });
+  const res = await ui('nameResolve', { name: 'arnold07' });
   assert.equal(res.address, me);
   const s = await ui('namesState', {});
-  assert.equal(s.names[me.toLowerCase()].name, 'arnod07', 'the cache is cleared after a change');
+  assert.equal(s.names[me.toLowerCase()].name, 'arnold07', 'the cache is cleared after a change');
   // a window that showed another account, or another network, signs nothing
-  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnod07', from: '0x' + '11'.repeat(20), network: 'testnet' })).error);
-  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnod07', from: me, network: 'mainnet' })).error);
+  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnold07', from: '0x' + '11'.repeat(20), network: 'testnet' })).error);
+  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnold07', from: me, network: 'mainnet' })).error);
   assert.ok((await ui('nameAct', { action: 'register', name: 'other77', from: me, network: 'testnet' })).error, 'no proof of work, nothing sent');
-  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnod07', from: me, network: 'testnet' })).error, 'a renewal needs its proof of work too');
+  assert.ok((await ui('nameAct', { action: 'renew', name: 'arnold07', from: me, network: 'testnet' })).error, 'a renewal needs its proof of work too');
   assert.ok((await ui('nameCommit', { name: 'other77', from: me, network: 'mainnet' })).error);
   // a renewal with its proof of work is signed with it
-  const rn = await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '777', from: me, network: 'testnet' });
+  const rn = await ui('nameAct', { action: 'renew', name: 'arnold07', powNonce: '777', from: me, network: 'testnet' });
   assert.equal(rn.ok, true, rn.error);
   assert.equal(lastRelay.powNonce, '777');
-  const typedR = namesTypedData('renew', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnod07', owner: me, powNonce: 777n, nonce: 0n, deadline: lastRelay.deadline });
+  const typedR = namesTypedData('renew', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnold07', owner: me, powNonce: 777n, nonce: 0n, deadline: lastRelay.deadline });
   assert.equal(await recoverTypedDataAddress({ ...typedR, signature: lastRelay.sig }), me);
 });
 
@@ -329,14 +329,14 @@ test('names (sites): only the OysBio sites may ask for a names signature, for th
 const sentCall = () => { const t = parseTransaction(chain.sent[chain.sent.length - 1]); return { t, d: decodeFunctionData({ abi: NAMES_WRITE_ABI, data: t.data }) }; };
 
 test('names 1.3.0 (background): the free relay takes no second name; the account holds its names; release names the name', async () => {
-  assert.ok(held.has(me.toLowerCase()), 'the earlier test registered arnod07');
+  assert.ok(held.has(me.toLowerCase()), 'the earlier test registered arnold07');
   lastRelay = null;
   await ui('nameCommit', { name: 'second7', from: me, network: 'testnet' });
   assert.match((await ui('nameAct', { action: 'register', name: 'second7', powNonce: '1', from: me, network: 'testnet' })).error, /already has a primary name/);
   assert.equal(lastRelay, null, 'nothing went to the relay');
   const h = await ui('nameHeld');
   assert.equal(h.on, true);
-  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace, x.expiry]), [['arnod07', true, false, false, 1830000000]]);
+  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace, x.expiry]), [['arnold07', true, false, false, 1830000000]]);
   assert.equal('renewal' in h.names[0], false, 'contract 1.4.0: no renewal price');
   assert.equal(h.freeRenewalFrom, 0);
   assert.equal(h.registrationFee, '1000');
@@ -373,11 +373,11 @@ test('names 1.3.0 (background): a further name: own commitment, then register wi
   assert.equal(nameCommitment('second7', me, d.args[2], 69798, NAMES.testnet.contract), decodeFunctionData({ abi: NAMES_WRITE_ABI, data: parseTransaction(chain.sent[n0]).data }).args[0]);
   // contract 1.4.0: there is no paid renewal: a bought name is never renewed, a free one never with coins (SR-04 own renewal)
   assert.match((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /bought and never expires/);
-  assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', from: me, network: 'testnet' })).error, /proof of work is missing/);
-  assert.equal((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
+  assert.match((await ui('nameTx', { action: 'renew', name: 'arnold07', from: me, network: 'testnet' })).error, /proof of work is missing/);
+  assert.equal((await ui('nameTx', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
   // the account's names: the free primary one and the bought one, which never expires and is never in grace
   const h = await ui('nameHeld');
-  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnod07', true, false, false], ['second7', false, true, false]]);
+  assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnold07', true, false, false], ['second7', false, true, false]]);
   assert.equal(h.names[1].expiry, '18446744073709551615');
   assert.equal(h.registrationFee, '1000');
   // a bought name is never renewed: refused before anything is signed or sent
@@ -386,11 +386,11 @@ test('names 1.3.0 (background): a further name: own commitment, then register wi
   assert.equal(lastRelay, null);
   // a free name renews free only from freeRenewalFrom (one free renewal per account per period)
   freeFrom = BigInt(Math.floor(Date.now() / 1000) + 30 * 86400);
-  assert.match((await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' })).error, /free renewal opens on \d{4}-\d{2}-\d{2}/);
+  assert.match((await ui('nameAct', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' })).error, /free renewal opens on \d{4}-\d{2}-\d{2}/);
   assert.equal(lastRelay, null);
   assert.equal((await ui('nameHeld')).freeRenewalFrom, Number(freeFrom));
   freeFrom = 0n;
-  const rn = await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+  const rn = await ui('nameAct', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' });
   assert.equal(rn.ok, true, rn.error);
   assert.equal(lastRelay.action, 'renew');
 });
@@ -409,7 +409,7 @@ test('names 1.4.0 (background): a bought primary name is never expiring; a free 
     assert.equal(s2.names[a].grace, true);
     assert.equal(s2.names[a].permanent, false);
     const h = await ui('nameHeld');
-    assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnod07', true, false, true], ['second7', false, true, false]]);
+    assert.deepEqual(h.names.map((x) => [x.name, x.primary, x.permanent, x.grace]), [['arnold07', true, false, true], ['second7', false, true, false]]);
     // making the bought one primary costs only the network fee
     const q = await ui('nameTx', { action: 'primary', name: 'second7', from: me, network: 'testnet' });
     assert.equal(q.ok, true, q.error);
@@ -419,7 +419,7 @@ test('names 1.4.0 (background): a bought primary name is never expiring; a free 
 
 test('names 1.3.0 (background): a transfer goes only to the address typed twice, never to the account itself', async () => {
   const to = '0x' + '5a'.repeat(20);
-  const base = { action: 'transfer', name: 'arnod07', from: me, network: 'testnet' };
+  const base = { action: 'transfer', name: 'arnold07', from: me, network: 'testnet' };
   assert.match((await ui('nameTx', { ...base, to, again: '0x' + '5b'.repeat(20) })).error, /two addresses differ/);
   assert.match((await ui('nameTx', { ...base, to: me, again: me })).error, /this account/);
   assert.match((await ui('nameTx', { ...base, to: NAMES.testnet.contract, again: NAMES.testnet.contract })).error, /names contract itself/);
@@ -430,7 +430,7 @@ test('names 1.3.0 (background): a transfer goes only to the address typed twice,
   assert.equal(r.ok, true, r.error);
   const { t, d } = sentCall();
   assert.equal(d.functionName, 'safeTransferFrom');
-  assert.deepEqual([d.args[0], d.args[1], d.args[2]], [me, getAddress(to), nameTokenId('arnod07')]);
+  assert.deepEqual([d.args[0], d.args[1], d.args[2]], [me, getAddress(to), nameTokenId('arnold07')]);
   assert.equal(t.value ?? 0n, 0n);
 });
 
@@ -451,17 +451,17 @@ test('names 1.5.0 (background, review IR-4): cancel unused signatures: useNonce 
 
 test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warning; token ids read back to names', () => {
   const c = namesOf(TESTNET), to = '0x' + '77'.repeat(20);
-  assert.equal(nameOfTokenId(nameTokenId('arnod07')), 'arnod07');
+  assert.equal(nameOfTokenId(nameTokenId('arnold07')), 'arnold07');
   assert.equal(nameOfTokenId(1n), '');
   assert.equal(nameOfTokenId(nameTokenId('abcde') + 1n), '');
   const tx = (functionName, args) => ({ to: c.contract, data: encodeFunctionData({ abi: [...NAMES_WRITE_ABI, ...ERC721_EXTRA], functionName, args }) });
-  const n1 = nameCallNote(describeLocal(tx('safeTransferFrom', [me, to, nameTokenId('arnod07')])), c, tx('safeTransferFrom', [me, to, nameTokenId('arnod07')]));
-  assert.equal(n1.text, transferWarning('arnod07', getAddress(to)));
-  assert.equal(n1.text, `After this, payments sent to arnod07 go to ${getAddress(to)}.`);
-  const t2 = tx('transferFrom', [me, to, nameTokenId('arnod07')]);
-  assert.match(nameCallNote(describeLocal(t2), c, t2).text, /After this, payments sent to arnod07 go to/);
-  const t3 = tx('approve', [to, nameTokenId('arnod07')]);
-  assert.match(nameCallNote(describeLocal(t3), c, t3).text, /take the wallet name arnod07/);
+  const n1 = nameCallNote(describeLocal(tx('safeTransferFrom', [me, to, nameTokenId('arnold07')])), c, tx('safeTransferFrom', [me, to, nameTokenId('arnold07')]));
+  assert.equal(n1.text, transferWarning('arnold07', getAddress(to)));
+  assert.equal(n1.text, `After this, payments sent to arnold07 go to ${getAddress(to)}.`);
+  const t2 = tx('transferFrom', [me, to, nameTokenId('arnold07')]);
+  assert.match(nameCallNote(describeLocal(t2), c, t2).text, /After this, payments sent to arnold07 go to/);
+  const t3 = tx('approve', [to, nameTokenId('arnold07')]);
+  assert.match(nameCallNote(describeLocal(t3), c, t3).text, /take the wallet name arnold07/);
   const t4 = tx('setApprovalForAll', [to, true]);
   assert.match(nameCallNote(describeLocal(t4), c, t4).text, /move every wallet name/);
   // another contract: not ours
@@ -578,20 +578,20 @@ test('names 0.10.13 (background): a first name on Mainnet: reserved, then regist
 test('names 0.10.13 (background, SR-04): a name the relay does not renew is renewed from the account: renew(name, work), no coins', async () => {
   renew409 = true;
   try {
-    const r = await ui('nameAct', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+    const r = await ui('nameAct', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' });
     assert.equal(r.ownRenew, true, r.error);
-    assert.equal(r.name, 'arnod07');
+    assert.equal(r.name, 'arnold07');
     assert.match(r.text, /transfer/);
-    const q = await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', from: me, network: 'testnet' });
+    const q = await ui('nameTx', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' });
     assert.equal(q.ok, true, q.error);
     assert.equal(q.price, '0');
     assert.equal(q.powNonce, '9');
-    assert.match((await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', price: '1', maxFee: q.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 0/);
-    const s = await ui('nameTx', { action: 'renew', name: 'arnod07', powNonce: '9', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
+    assert.match((await ui('nameTx', { action: 'renew', name: 'arnold07', powNonce: '9', price: '1', maxFee: q.maxFee, from: me, network: 'testnet', sign: true })).error, /price is now 0/);
+    const s = await ui('nameTx', { action: 'renew', name: 'arnold07', powNonce: '9', price: '0', maxFee: q.maxFee, from: me, network: 'testnet', sign: true });
     assert.equal(s.ok, true, s.error);
     const { t, d } = sentCall();
     assert.equal(d.functionName, 'renew');
-    assert.deepEqual(d.args, ['arnod07', 9n]);
+    assert.deepEqual(d.args, ['arnold07', 9n]);
     assert.equal(t.value ?? 0n, 0n);
   } finally { renew409 = false; }
   const p = src('popup.js');
@@ -612,7 +612,7 @@ test('names 1.6.0 (background): only the registrant renews a free name free; a r
     assert.equal(h.on, true, h.error);
     assert.equal(h.v16, true);
     const row = (nm) => h.names.find((x) => x.name === nm);
-    assert.deepEqual([row('arnod07').renews, row('arnod07').keep], [true, false], 'its own free name renews, nothing to keep');
+    assert.deepEqual([row('arnold07').renews, row('arnold07').keep], [true, false], 'its own free name renews, nothing to keep');
     assert.deepEqual([row('gifted1').renews, row('gifted1').keep], [false, true], 'a received free name: no Renew, Keep forever');
     assert.deepEqual([row('gifted2').renews, row('gifted2').keep], [false, false], 'a received name that ran out can no longer be kept');
     assert.deepEqual([row('bought7').renews, row('bought7').keep], [false, false], 'a bought name needs neither');

@@ -1,4 +1,4 @@
-import qrcode from 'qrcode-generator';
+import { qrSvg } from './core/qr.js';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf, ratesOld } from './core/portfolio-core.js';
 import { combineAll, sendAssetChoices } from './core/all-networks.js';
@@ -8,6 +8,8 @@ import { normalizeName, isValidName, suggestionCandidates, minePow, nameDifficul
 import { statusWords, recipientKind, expiryWords, transferWarning, isPermanentExpiry } from './core/names-net.js';
 import { activityState } from './core/activity-status.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
+import { payContractOf, PLANS, PLAN_KEYS, MAIL_STORAGE, SITE as PAY_SITE, cleanCode, refOf, productOf, coinAmount, weiText, readPayment, checkPayment, requestLink, requestTokenLink, requestAmount } from './core/pay.js';
+import { makeMailUi } from './popup-mail.js';
 
 const app = document.getElementById('app');
 // Is the screen taller than the window? Then its last buttons stay in view and need a ground of their own (popup.css, .pad.tall). Routes,
@@ -101,18 +103,14 @@ const PATHS = {
   bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4',
   alert: 'M12 8v5M12 16.5h.01M12 3.5 2.5 20h19z',
   tune: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6M8 14.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6',
+  pay: 'M3.5 7h17v11h-17zM3.5 10.5h17M7 14.5h4',
+  scan: 'M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5M7.5 12h9',
+  box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
+  mail: 'M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6',
+  clip: 'M15.5 7.5 9 14a1.8 1.8 0 0 0 2.5 2.5l6.6-6.6a3.6 3.6 0 0 0-5.1-5.1L6.4 11.4a5.4 5.4 0 0 0 7.6 7.6l5-5',
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
-function qrSvg(text) {
-  const q = qrcode(0, 'M');
-  q.addData(text);
-  q.make();
-  const n = q.getModuleCount();
-  const pad = 4;
-  let d = '';
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + pad} ${r + pad}h1v1h-1z`;
-  return `<svg class="qr" viewBox="0 0 ${n + pad * 2} ${n + pad * 2}" role="img" aria-label="QR code of your address" shape-rendering="crispEdges"><rect width="${n + pad * 2}" height="${n + pad * 2}" fill="#ffffff"/><path d="${d}" fill="#0b2b26"/></svg>`;
-}
+// qrSvg(text, label): the QR code with the OysBio Chain mark in its centre, in src/core/qr.js.
 const media = new Map();
 const mediaKey = (x) => `${st ? st.network.key : ''}:${x.token.toLowerCase()}:${x.tokenId}`;
 const nftArt = (x, cls = 'nft-art') => {
@@ -145,7 +143,8 @@ let st = null;
 // popup.html?view=importJson (or startJson before a wallet exists) opens the keystore import in a browser tab, because
 // a file window can close the popup
 const tabView = new URLSearchParams(location.search).get('view');
-const inTab = ['importJson', 'startJson'].includes(tabView);
+// popup.html?view=payScan (Pay → Scan a QR code) is a tab as well: a popup closes when the camera prompt takes the focus
+const inTab = ['importJson', 'startJson', 'payScan'].includes(tabView);
 if (inTab) document.documentElement.classList.add('in-tab');
 let view = { name: inTab ? tabView : 'home' };
 let tab = 'tokens';
@@ -443,7 +442,7 @@ function activityHtml() {
     return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
   }).join('');
 }
-const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'chat' && st.network.oysbio ? chatTabHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
+const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'chat' && st.network.oysbio ? chatTabHtml() : tab === 'mail' && mailUi.tabbed() ? mailUi.homeHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
 
 // ---- All networks (0.10.7): one list of every balance above zero, each row with its network's badge ----
 const allCombined = () => (pfAll ? combineAll(pfAll.parts, { market: MARKET, prices: px, fiat: st.fiat }) : null);
@@ -474,7 +473,7 @@ const allBalance = () => { const c = allCombined(); return c && px && c.priced ?
 function homeAll() {
   const a = st.accounts[st.selected];
   const bal = allBalance();
-  if (tab === 'nfts' || tab === 'chat') tab = 'tokens';
+  if (tab === 'nfts' || tab === 'chat' || tab === 'mail') tab = 'tokens';
   return `${top(true)}<div class="pad">
       <section class="wallet-card">
         <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
@@ -560,7 +559,7 @@ function copied(b) {
   if (old) clearTimeout(old.timer);
   const html = old ? old.html : b.innerHTML;
   b.classList.add('done');
-  b.innerHTML = b.classList.contains('btn') ? 'Address copied' : `${ic('check')}${esc(b.dataset.done || 'Copied')}`;
+  b.innerHTML = b.classList.contains('btn') ? esc(b.dataset.done || 'Address copied') : `${ic('check')}${esc(b.dataset.done || 'Copied')}`;
   marks.set(b, { html, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.innerHTML = html; }, 2000) });
 }
 
@@ -578,15 +577,34 @@ const unreadOf = (kinds) => (inbox ? inbox.list.filter((i) => !i.read && kinds.i
 const CHAT_KINDS = ['public', 'private'], MONEY_KINDS = ['transfer', 'waiting'];
 // the count of private transfers that came in, on the Private button of the home
 const dotHtml = () => { const n = unreadOf(MONEY_KINDS); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
+// the buttons of the home, one row: Send, Receive, Pay, Swap (+ Private on OysBio networks). The row takes 3 to 6 buttons and sizes
+// itself by their count (popup.css .actions.three/.five/.six), so one more entry (Email) fits without another layout.
+function homeActions() {
+  const acts = [
+    { act: 'send-asset', attrs: 'data-asset=""', icon: 'send', label: 'Send' },
+    { act: 'go', attrs: 'data-view="receive"', icon: 'receive', label: 'Receive' },
+    { act: 'go', attrs: 'data-view="pay"', icon: 'pay', label: 'Pay', title: 'Scan a QR code, names, mail storage, oysbio.com' },
+    { act: 'go', attrs: 'data-view="swap"', icon: 'swap', label: 'Swap', title: 'Swap and Bridge' },
+  ];
+  if (st.network.oysbio) acts.push({ act: 'private-page', attrs: '', icon: 'veil', label: 'Private', extra: dotHtml() });
+  return acts;
+}
+function homeActionsHtml() {
+  const acts = homeActions().slice(0, 6);
+  const size = { 3: ' three', 5: ' five', 6: ' six' }[acts.length] || '';
+  return `<div class="actions${size}" data-count="${acts.length}">${acts.map((x) => `
+        <button class="action" data-act="${x.act}" ${x.attrs} type="button"${x.title ? ` title="${esc(x.title)}"` : ''}><span class="fi">${ic(x.icon)}</span>${esc(x.label)}${x.extra || ''}</button>`).join('')}
+      </div>`;
+}
 const NET_KEY = { 69797: 'mainnet', 69798: 'testnet' };
 const NET_WORD = { 69797: 'OysBio Chain', 69798: 'Testnet' };
 // the band under the buttons: private transfers; messages only where the home has no Chat tab to count them (other networks and
 // All networks, where the toolbar badge still counts them: without this the badge had nothing to point at in the popup)
 function inboxBandHtml() {
   const tabbed = !allNow() && !!(st && st.network && st.network.oysbio);
-  const money = unreadOf(MONEY_KINDS), chats = tabbed ? 0 : unreadOf(CHAT_KINDS);
-  if (!money && !chats) return '';
-  const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  const money = unreadOf(MONEY_KINDS), chats = tabbed ? 0 : unreadOf(CHAT_KINDS), mails = mailUi.tabbed() ? 0 : unreadOf(['mail']); // email: counted on its tab on OysBio Chain
+  if (!money && !chats && !mails) return '';
+  const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', mails ? `${mails} new email${mails > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
   return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
 }
 // Chat (0.10.18): a tab of the home list on OysBio networks, after NFTs. It lists the messages that came in while Chat was closed (watch.js),
@@ -619,6 +637,8 @@ function itemWords(i) {
   if (i.kind === 'public') return { icon: 'chat', title: `Public message${who}`, line: i.preview ? `“${i.preview}”` : 'Anyone can read it.' };
   if (i.kind === 'private') return { icon: 'lock', title: `Private message${who}`, line: 'Locked: only you can open it.' };
   if (i.kind === 'transfer') return { icon: 'veil', title: `Private transfer: ${i.amount} ${sym}`, line: i.from ? `From ${short(i.from)}, by its private address` : 'In your private balance' };
+  // email (0.10.21): never the sender or the subject, only the mailbox it came to
+  if (i.kind === 'mail') return { icon: 'mail', title: 'New email', line: /^[a-z0-9]{5,10}$/.test(i.box || '') ? `For ${i.box}@oys.bio` : 'In your OysBio mailbox' };
   return { icon: 'clock', title: `Waits for you: ${i.amount} ${sym}`, line: 'Open Private to make it yours' };
 }
 function inboxListHtml() {
@@ -627,7 +647,8 @@ function inboxListHtml() {
   if (!inbox.list.length) return empty('bell', 'Nothing new. Messages and private transfers that come in while Chat and Private are closed show here.');
   return inbox.list.map((i) => {
     const w = itemWords(i), to = ['public', 'private'].includes(i.kind) ? 'chat' : 'private', from = to === 'chat' && /^0x[0-9a-f]{40}$/.test(i.from || '') ? i.from : '';
-    return `<button class="item inbox-item${i.read ? '' : ' new'}" data-act="inbox-open" data-to="${to}" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}" type="button" data-test="inbox-item">
+    const opens = i.kind === 'mail' ? 'data-act="go" data-view="mail"' : `data-act="inbox-open" data-to="${to}" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}"`; // email opens the Email screen
+    return `<button class="item inbox-item${i.read ? '' : ' new'}" ${opens} type="button" data-test="inbox-item">
       <span class="fi">${ic(w.icon)}</span><span class="grow"><b>${esc(w.title)}</b><span class="small muted">${esc(w.line)}</span><span class="small muted">${esc(NET_WORD[i.chainId] || '')} · ${esc(ago(i.found))}</span></span>${i.read ? '' : '<span class="dot" aria-label="New"></span>'}</button>`;
   }).join('');
 }
@@ -643,11 +664,17 @@ async function loadInbox() {
     const ct = document.querySelector('[data-tab="chat"]');
     if (ct) { ct.innerHTML = `Chat${chatCountHtml()}`; ct.setAttribute('aria-label', chatTabLabel()); }
     if (ct && tab === 'chat' && view.name === 'home') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
+    mailUi.inboxChanged();
     const list = document.getElementById('inbox-list');
     if (list) list.innerHTML = inboxListHtml();
     if (['alerts', 'inbox'].includes(view.name) && !list) render().catch(() => {});
   } catch { /* the list stays as it was */ }
 }
+// the Email tab and its screens (0.10.21, popup-mail.js): plain text read by the background from the chain with the account's own keys
+const mailUi = makeMailUi({
+  call, esc, ic, rings, avatar, head, top, noteHtml, unreadOf, nameOf, loadInbox,
+  go: (name, extra) => go(name, extra), render: () => render(), st: () => st, view: () => view, tab: () => tab, allNow: () => allNow(),
+});
 
 // ---- OysBio Names (0.10.12): an optional, free wallet name. The account screen offers it, renews and releases it. ----
 function nameCardHtml() {
@@ -893,6 +920,252 @@ async function nameManage(act, name) {
 const Q_CONTINUE = 'Checking through the network:';
 const Q_ROUNDS = 40;
 
+// ---- Pay (next release): Scan a QR code, OysBio Names, Mail storage, oysbio.com; and the request of Receive (core/pay.js) ----
+// The scanner is a tab (popup.html?view=payScan): the camera through getUserMedia, which an extension page may ask for without
+// a manifest permission (the browser asks the user). A frame is read by BarcodeDetector where the browser has one, else by the
+// bundled reader dist/qr-decode.js (the qr package), loaded on first use: an import whose name esbuild leaves alone. A code is
+// only text for readPayment, which reads payments and nothing else; nothing leaves the browser.
+const QR_DECODER = new URL('./qr-decode.js', import.meta.url).href;
+let qrDecode = null;
+const loadDecoder = () => (qrDecode = qrDecode || import(QR_DECODER).then((m) => m.decodeQR, () => { qrDecode = null; throw new Error('The code reader did not load. Reload this tab and try again, or paste the link.'); }));
+const scanner = { stream: null, timer: 0, state: 'idle', why: '', canvas: null, detector: undefined };
+const SCAN_WORDS = {
+  idle: 'Starting the camera…',
+  starting: 'Allow the camera when the browser asks.',
+  live: 'Hold the code inside the frame.',
+  read: 'Code read. Checking it…',
+  image: 'Reading the image…',
+  denied: 'The camera is blocked for the wallet. Allow it with the camera icon in the address bar, then try again, or choose an image.',
+  none: 'No camera was found. Choose an image of the code, or paste the link.',
+  busy: 'Another app is using the camera. Close it and try again, or choose an image.',
+  error: 'The camera did not start. Try again, or choose an image of the code.',
+};
+const SCAN_STOPPED = ['denied', 'none', 'busy', 'error', 'bad'];
+const READ_FROM = { qr: 'a QR code', link: 'a payment link' };
+let paySwitch = ''; // the network Pay itself switched to after the user agreed (payNet): that one change does not reset the screen
+function scanStop() {
+  clearTimeout(scanner.timer);
+  scanner.timer = 0;
+  if (scanner.stream) { for (const t of scanner.stream.getTracks()) t.stop(); scanner.stream = null; }
+}
+function scanBoxHtml() {
+  const s = scanner.state, live = s === 'live' && !!scanner.stream;
+  const tone = s === 'bad' || s === 'error' ? ' bad' : SCAN_STOPPED.includes(s) ? ' warn' : '';
+  const icon = s === 'denied' ? 'lock' : SCAN_STOPPED.includes(s) ? 'alert' : 'scan';
+  return `<div class="scan-box${live ? ' live' : ''}${tone}">${live ? '<video id="scan-video" muted playsinline autoplay></video>' : `<span class="scan-ic">${ic(icon)}</span>`}<span class="scan-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+      <p class="scan-msg${tone}" role="${tone === ' bad' ? 'alert' : 'status'}">${esc(s === 'bad' ? scanner.why : SCAN_WORDS[s] || '')}</p>`;
+}
+const scanActsHtml = () => `<button class="btn ghost" data-act="scan-pick" type="button">Choose an image</button>${SCAN_STOPPED.includes(scanner.state) ? `<button class="btn" data-act="scan-again" type="button">${scanner.state === 'bad' ? 'Scan again' : 'Try again'}</button>` : ''}`;
+function attachScan() {
+  const v = document.getElementById('scan-video');
+  if (v && scanner.stream && v.srcObject !== scanner.stream) { v.srcObject = scanner.stream; v.play().catch(() => {}); }
+}
+// the state of the scanner, drawn in place (the rest of the screen, and what is typed in it, stays)
+function scanSet(state, why = '') {
+  scanner.state = state;
+  scanner.why = why;
+  if (screenNow !== 'payScan') return;
+  const slot = document.getElementById('scan-slot'), acts = document.getElementById('scan-acts');
+  if (slot) { slot.innerHTML = scanBoxHtml(); attachScan(); }
+  if (acts) acts.innerHTML = scanActsHtml();
+}
+async function scanStart() {
+  if (scanner.stream || scanner.state === 'starting') return;
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') return scanSet('none');
+  scanSet('starting');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    const n = e && e.name;
+    if (scanner.state !== 'starting') return;
+    return scanSet(n === 'NotAllowedError' || n === 'SecurityError' ? 'denied' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : n === 'NotReadableError' || n === 'AbortError' ? 'busy' : 'error');
+  }
+  // the screen was left while the browser asked: the camera is given back at once
+  if (screenNow !== 'payScan' || scanner.state !== 'starting') { for (const t of stream.getTracks()) t.stop(); return; }
+  scanner.stream = stream;
+  for (const t of stream.getVideoTracks()) t.addEventListener('ended', () => { if (scanner.stream === stream) { scanStop(); scanSet('error'); } });
+  scanSet('live');
+  scanLoop();
+}
+function scanLoop() {
+  clearTimeout(scanner.timer);
+  scanner.timer = setTimeout(async () => {
+    scanner.timer = 0;
+    if (!scanner.stream || screenNow !== 'payScan' || scanner.state !== 'live') return;
+    let text = null;
+    try { text = await scanFrame(); } catch (e) { scanStop(); return scanSet('bad', e.message || String(e)); }
+    if (text != null && scanner.stream && scanner.state === 'live') return scanFound(text, 'qr');
+    if (scanner.stream && scanner.state === 'live') scanLoop();
+  }, 220);
+}
+async function qrDetector() {
+  if (scanner.detector !== undefined) return scanner.detector;
+  scanner.detector = null;
+  try {
+    const BD = self.BarcodeDetector;
+    if (BD && (await BD.getSupportedFormats()).includes('qr_code')) scanner.detector = new BD({ formats: ['qr_code'] });
+  } catch { scanner.detector = null; }
+  return scanner.detector;
+}
+// the pixels of a frame or an image (at most w × h) for the bundled reader; null when it finds no code
+function decodePixels(decode, src, w, h, opts, keep) {
+  const c = keep && scanner.canvas && scanner.canvas.width === w && scanner.canvas.height === h ? scanner.canvas : new OffscreenCanvas(w, h);
+  if (keep) scanner.canvas = c;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0, w, h);
+  try { return decode(ctx.getImageData(0, 0, w, h), opts); } catch { return null; }
+}
+async function scanFrame() {
+  const v = document.getElementById('scan-video');
+  if (!v || v.readyState < 2 || !v.videoWidth) return null;
+  const det = await qrDetector();
+  if (det) {
+    const hits = await det.detect(v).catch(() => []);
+    const hit = hits.find((x) => typeof x.rawValue === 'string' && x.rawValue);
+    return hit ? hit.rawValue : null;
+  }
+  const decode = await loadDecoder();
+  const k = Math.min(1, 640 / v.videoWidth);
+  return decodePixels(decode, v, Math.round(v.videoWidth * k), Math.round(v.videoHeight * k), { timeLimit: 120 }, true);
+}
+// Choose an image: a picture or screenshot of a code, read here (never uploaded)
+async function decodeFile(file) {
+  if (!file || !/^image\//.test(file.type || '')) throw new Error('Choose an image file (PNG, JPG or WebP) that shows the code.');
+  if (file.size > 20 * 1024 * 1024) throw new Error('This image is larger than 20 MB. Choose a smaller picture of the code.');
+  const decode = await loadDecoder();
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { throw new Error('This file could not be opened as an image. Choose a PNG, JPG or WebP picture of the code.'); }
+  try {
+    const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+    const text = decodePixels(decode, bmp, Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)), { effort: Infinity, timeLimit: 1500 }, false);
+    if (text == null) throw new Error('No QR code was found in this image. Choose a sharper picture with the whole code in it, or paste the link.');
+    return text;
+  } finally { bmp.close(); }
+}
+// a code was read (camera, image or pasted link): checked at once; what is refused is said under the frame
+async function scanFound(text, from) {
+  scanStop();
+  scanSet('read');
+  try { await payRead(text, from); } catch (e) { if (screenNow === 'payScan') { note = null; scanSet('bad', e.message || String(e)); } else fail(e); }
+}
+// after each drawing: the camera runs only while the scanner is on screen
+function scanHook(name) {
+  if (name !== 'payScan') {
+    if (scanner.stream || scanner.state !== 'idle') { scanStop(); scanner.state = 'idle'; scanner.why = ''; }
+    return;
+  }
+  attachScan();
+  if (scanner.state === 'idle') scanStart();
+  else if (scanner.state === 'live' && scanner.stream && !scanner.timer) scanLoop();
+}
+addEventListener('pagehide', scanStop);
+
+// the balances of the account on the network in use, read now if they are not known (tokens of a code, the vault of a coin payment)
+async function pfNow() {
+  const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
+  if (key !== pfKey) { pf = null; feed = null; tot = null; pqL = null; splitOpen = false; pfKey = key; }
+  if (!pf) {
+    const [p, t] = await Promise.all([call('portfolio'), st.network.oysbio ? call('oysTotal').catch(() => null) : Promise.resolve(null)]);
+    if (key === pfKey) { pf = p; if (t) tot = { ...t, key }; }
+  }
+  return pf || { tokens: [] };
+}
+// the network where oysbio.com can be paid: the one in use first, then Mainnet; null while OysBioPay is pinned nowhere
+const oysNet = () => (st.network.oysbio && payContractOf(st.network.id) ? st.network : (st.networks || []).find((n) => n.oysbio && !n.testnet && payContractOf(n.id)) || (st.networks || []).find((n) => n.oysbio && payContractOf(n.id)) || null);
+const netOf = (key) => (st.networks || []).find((n) => n.key === key) || null;
+const PAY_WHAT = { pay: 'This oysbio.com payment is made on', token: 'This token payment is made on' };
+// a scanned code or a pasted link: read (core/pay.js), checked against the wallet, then the review it needs. Another network is
+// asked first (payNet); nothing is paid before the review is approved.
+async function payRead(text, from) {
+  const p = readPayment(text);
+  const { network } = checkPayment(p, st.networks, st.network.id);
+  if (p.kind === 'name' && !network.oysbio) throw new Error('Wallet names such as arnold07 are on the OysBio networks. Switch to OysBio Mainnet, or use the 0x address. Nothing was read.');
+  const back = view.name === 'payScan' ? 'payScan' : 'pay';
+  if (network.key !== st.network.key) return go('payNet', { intent: { text, from }, target: network.key, back, what: PAY_WHAT[p.kind] || 'This payment is made on' });
+  busy = true;
+  let next;
+  try { next = await payTarget(p, from, back); } finally { busy = false; }
+  return go(...next);
+}
+async function payTarget(p, from, back) {
+  if (st.allView) { await call('setAllView', { on: false }); st = await call('state'); }
+  const base = { asset: '', amount: '', src: '', toName: '', quote: null, net: null, read: READ_FROM[from] || READ_FROM.qr };
+  if (p.kind === 'address' || (p.kind === 'coin' && p.value == null)) return ['send', { ...base, to: p.to }];
+  if (p.kind === 'name') {
+    const r = await loadNames(true);
+    if (!r || !r.on || !nmOn()) throw new Error(`Wallet names are not open on ${st.network.name} yet. Use the 0x address. Nothing was read.`);
+    return ['send', { ...base, to: p.name }];
+  }
+  if (p.kind === 'coin') { await pfNow(); return ['send', await payQuote({ ...base, to: p.to, amount: weiText(p.value) })]; }
+  if (p.kind === 'token') {
+    const t = ((await pfNow()).tokens || []).find((x) => same(x.address, p.token));
+    if (!t) throw new Error(`This code asks for a token the wallet does not list on ${st.network.name} (${short(p.token)}). Add it under Tokens first, then read the code again. Nothing was sent.`);
+    return ['send', await payQuote({ ...base, to: p.to, asset: t.address, amount: plain(p.units, Number(t.decimals)) })];
+  }
+  // oysbio.com, at the pinned contract only (checkPayment): a top-up link without an amount asks for it first
+  const link = { ref: p.ref, product: p.product, plan: p.plan, read: base.read };
+  if (p.value == null) return ['payOys', { link, po: { plan: 'topup' }, back }];
+  const amount = weiText(p.value);
+  const quote = await call('quote', { to: p.contract, amount, network: st.network.key, pay: { ref: p.ref, product: p.product } });
+  return ['send', { ...base, to: p.contract, amount, quote, net: st.network.key, pay: { kind: 'oysbio', plan: p.plan, code: '', ref: p.ref, product: p.product, back } }];
+}
+// the fee of a payment read from a code, the way Send quotes it: from the account and the quantum vault together where there is one
+async function payQuote(v) {
+  const tv = !v.asset && withVault() && !same(v.to, withVault().vaultAddress) ? withVault() : null;
+  const quote = tv
+    ? await call('quoteTotal', { from: shown(), to: v.to, amount: v.amount, network: st.network.key, mode: 'auto' })
+    : await call('quote', { to: v.to, amount: v.amount, token: v.asset || undefined, network: st.network.key });
+  return { ...v, src: tv ? 'auto' : '', quote, net: st.network.key };
+}
+// the review of an oysbio.com or mail storage payment: the Send review with what it pays for. From the account only: OysBioPay
+// records the payer and the mail server checks the sender, so a vault part would pay for nobody.
+function payReview() {
+  const p = view.pay, q = view.quote, a = st.accounts[st.selected];
+  const n = netOf(view.net) || st.network, sym = n.symbol;
+  const mail = p.kind === 'mail', plan = mail ? null : PLANS[p.plan];
+  const total = q ? (() => { const x = toUnits(view.amount, 18), f = toUnits(q.maxFee, 18); return x == null || f == null ? null : plain(x + f, 18); })() : null;
+  const icon = n.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(n);
+  const what = mail ? `${MAIL_STORAGE.mb} MB mail storage · ${MAIL_STORAGE.days} days` : plan && plan.price ? `${plan.label} plan · 1 month` : 'Balance top-up';
+  const ref = mail ? '' : p.code ? `<dt>Top-up code</dt><dd class="mono">${esc(p.code)}</dd>` : `<dt>Reference</dt><dd class="mono">${esc(short(p.ref))}</dd>`;
+  const low = q && !q.enough;
+  return `${top(true)}<form class="pad" data-form="send">
+      ${head('Check and pay', `${esc(n.name)}${view.read ? ` · read from ${esc(view.read)}` : ''}`, p.back || 'pay')}
+      <section class="card rev pay-rev">
+        <div class="rev-sum">${icon}<b>${esc(trim(view.amount, 18))}<small>${esc(sym)}</small></b></div>
+        <div class="rev-way"><span class="rail"><i></i></span>
+          <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
+          <div class="stop">To <b>${mail ? 'the OysBio fee vault' : esc(PAY_SITE)}</b> <span class="nm-verified">${ic('check')}pinned in the wallet</span><span class="mono full">${whole(view.to)}</span></div></div>
+        <dl class="kv"><dt>For</dt><dd>${esc(what)}</dd>${ref}${q ? `<dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(sym)}</dd><dt>Total, at most</dt><dd>${total == null ? '—' : `${esc(trim(total, 9))} ${esc(sym)}`}</dd>` : ''}</dl>
+      </section>
+      ${low ? `<div class="note bad">Not enough ${esc(sym)} in this account for the amount plus the fee.${withVault() ? ' Pay uses the account only, not the quantum vault.' : ''}</div>` : ''}
+      ${!mail && !p.code ? '<div class="note warn" data-test="pay-ref-note">The reference decides which oysbio.com balance gets this payment, and the wallet cannot tell whose it is. Pay only a code that oysbio.com showed you while signed in to your own account.</div>' : ''}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="pay-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy || low ? ' disabled' : ''}>${busy ? 'Paying…' : q ? 'Pay now' : 'Review again'}</button></div>
+    </form>`;
+}
+// after Pay now: the state of the transaction, read every 5 s for three minutes while this screen is shown (activityCheck)
+const paidWatch = new WeakSet();
+async function watchPaid(want) {
+  const d = want.done;
+  for (let i = 0; i < 36 && view === want && d.state === 'pending'; i++) {
+    await new Promise((res) => setTimeout(res, 5000));
+    if (view !== want) return;
+    const r = await call('activityCheck', { hash: d.hash }).catch(() => null);
+    if (view !== want) return;
+    if (r && (r.state === 'confirmed' || r.state === 'failed')) { d.state = r.state; if (!busy) render().catch(() => {}); return; }
+  }
+  if (view === want && d.state === 'pending') { d.state = 'slow'; if (!busy) render().catch(() => {}); }
+}
+// Receive → Amount: the coin and the tokens listed for the account on this network
+function reqAssets() {
+  const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
+  const toks = (pf && pfKey === key && pf.tokens) || [];
+  return [{ value: '', symbol: st.network.symbol, decimals: 18 }, ...toks.filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t.address)).slice(0, 30).map((t) => ({ value: t.address, symbol: String(t.symbol || '?'), decimals: Number(t.decimals) }))];
+}
+const reqOptions = (sel) => reqAssets().map((x) => `<option value="${esc(x.value)}"${same(x.value, sel) ? ' selected' : ''}>${esc(x.symbol)}</option>`).join('');
+
 const screens = {
   welcome: () => `<div class="pad">
     ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
@@ -1002,6 +1275,7 @@ const screens = {
     const bal = raw != null ? units(raw, 18, 4) : '…';
     const t = withVault();
     if (!st.network.oysbio && (tab === 'nfts' || tab === 'chat')) tab = 'tokens'; // NFTs and Chat are tabs of OysBio networks only
+    if (tab === 'mail' && !mailUi.tabbed()) tab = 'tokens'; // Email: OysBio Chain (Mainnet) only, where OysBio Mail lives
     return `${top(true)}<div class="pad">
       <section class="wallet-card">
         <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts: ${esc(a.name)}">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b>` : esc(a.name)}${ic('down')}</button>
@@ -1011,17 +1285,12 @@ const screens = {
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
         <div id="pq-slot">${pqLineHtml()}</div>
       </section>
-      <div class="actions${st.network.oysbio ? '' : ' three'}">
-        <button class="action" data-act="send-asset" data-asset="" type="button"><span class="fi">${ic('send')}</span>Send</button>
-        <button class="action" data-act="go" data-view="receive" type="button"><span class="fi">${ic('receive')}</span>Receive</button>
-        <button class="action" data-act="go" data-view="swap" type="button" title="Swap and Bridge"><span class="fi">${ic('swap')}</span>Swap</button>${st.network.oysbio ? `
-        <button class="action" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span>Private${dotHtml()}</button>` : ''}
-      </div>
+      ${homeActionsHtml()}
       <div id="inbox-slot">${inboxBandHtml()}</div>
       ${noteHtml()}
       <section class="holdings">
       <div class="tabs" role="tablist">
-        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs'], ['chat', 'Chat']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button"${k === 'chat' ? ` aria-label="${chatTabLabel()}"` : ''}>${l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : k === 'chat' ? chatCountHtml() : ''}</button>`).join('')}
+        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs'], ['chat', 'Chat']] : []), ...(mailUi.tabbed() ? [['mail', 'Email']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button"${k === 'chat' ? ` aria-label="${chatTabLabel()}"` : k === 'mail' ? ` aria-label="${mailUi.tabAria()}"` : ''}>${k === 'mail' ? mailUi.tabHtml() : l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : k === 'chat' ? chatCountHtml() : ''}</button>`).join('')}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
@@ -1098,19 +1367,142 @@ const screens = {
   receive: () => {
     const a = st.accounts[st.selected];
     const nm = nameOf(a.address);
+    // a request (Amount): the QR holds an EIP-681 link with this address and the amount; Pay in OysBio Wallet fills both in
+    const r = view.req && view.req.net === st.network.key && same(view.req.address, a.address) ? view.req : null;
+    if (r) return `${top(true)}<div class="pad">
+      ${head('Receive', `Payment request on ${esc(st.network.name)}`)}
+      <div class="card center qr-card">${qrSvg(r.link, `Payment request: ${r.amount} ${r.symbol} to ${a.address}`)}<p class="r-req"><b>${esc(trim(r.amount, 18))}</b><small>${esc(r.symbol)}</small></p><p class="r-to">to <b${nm ? ' class="oname"' : ''}>${esc(nm ? nm.name : a.name)}</b></p><div class="mono big">${whole(a.address)}</div></div>
+      <div class="row"><button class="btn ghost" data-act="req-clear" type="button">Remove amount</button><button class="btn" data-act="copy" data-text="${esc(r.link)}" data-done="Link copied" type="button">Copy link</button></div>
+      <p class="small muted r-fine">Scanned with Pay in OysBio Wallet, the receiver and the amount are filled in; the payer still checks and approves.${r.token ? ` The payer needs ${esc(r.symbol)} in their token list.` : ''}</p>
+      ${noteHtml()}
+    </div>`;
+    const open = !!view.reqOpen, typed = view.reqTyped || {};
+    const pill = open ? `<button class="req-pill" data-act="req-close" type="button">${ic('close')}Cancel</button>` : `<button class="req-pill" data-act="req-open" type="button" title="Ask for an amount">${ic('plus')}Amount</button>`;
+    const ask = `<form class="req-row" data-form="req-amount"><input id="rqv" name="amount" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="Amount to request" maxlength="40" value="${esc(typed.amount || '')}" autofocus><select id="rqa" name="asset" aria-label="Asset">${reqOptions(typed.asset || '')}</select><button class="btn" type="submit">Show code</button></form>`;
     return `${top(true)}<div class="pad">
       ${head('Receive', `Your address on ${esc(st.network.name)}`)}
-      ${nm ? `<div class="card center qr-card">${qrSvg(a.address)}<p class="r-oname">${esc(nm.name)}</p><div class="mono big">${whole(a.address)}</div></div>
-      <div class="row"><button class="btn ghost" data-act="copy" data-text="${esc(nm.name)}" data-done="Name copied" type="button">Copy name</button><button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button></div>
-      <p class="small muted r-fine">In OysBio Wallet, senders can type <b>${esc(nm.name)}</b> on ${esc(st.network.name)}. The QR code holds the address.</p>` : `<div class="card center qr-card">${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
-      <button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>`}
+      ${nm ? `<div class="card center qr-card">${pill}${qrSvg(a.address)}<p class="r-oname">${esc(nm.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      ${open ? ask : `<div class="row"><button class="btn ghost" data-act="copy" data-text="${esc(nm.name)}" data-done="Name copied" type="button">Copy name</button><button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button></div>`}
+      <p class="small muted r-fine">In OysBio Wallet, senders can type <b>${esc(nm.name)}</b> on ${esc(st.network.name)}. The QR code holds the address.</p>` : `<div class="card center qr-card">${pill}${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      ${open ? ask : `<button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>`}`}
       <p class="small muted r-fine">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</p>
       ${noteHtml()}
     </div>`;
   },
 
+  // Pay: one place to pay by code, wallet names, mail storage and oysbio.com; every payment opens a review first
+  pay: () => {
+    const n = st.network, main = n.oysbio && !n.testnet, on = oysNet();
+    const scan = inTab ? `<button class="nav-row" data-act="go" data-view="payScan" type="button">` : '<a class="nav-row" href="popup.html?view=payScan" target="_blank" rel="noopener">';
+    return `${top(true)}<div class="pad">
+      ${head('Pay', esc(n.name))}
+      <div class="card nav-set pay-set">
+      ${scan}<span class="fi">${ic('scan')}</span><span class="grow"><b>Scan a QR code</b><span class="small muted">${inTab ? 'Payment codes and links' : 'Opens a tab for the camera'}</span></span>${ic('next')}${inTab ? '</button>' : '</a>'}
+      ${n.oysbio ? `<button class="nav-row" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Wallet name</b><span class="small muted">${main ? 'First name free · another 1,000 OYS, once' : 'Your first name is free'}</span></span>${ic('next')}</button>` : ''}
+      <button class="nav-row" data-act="go" data-view="payMail" type="button"><span class="fi">${ic('box')}</span><span class="grow"><b>Mail storage</b><span class="small muted">${MAIL_STORAGE.mb} MB for a year · 1,000 OYS</span></span>${ic('next')}</button>
+      ${on ? `<button class="nav-row" data-act="${on.key === n.key ? 'go' : 'pay-oys'}" data-view="payOys" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans from 25 OYS a month · top up</span></span>${ic('next')}</button>` : `<div class="nav-row static"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans and balance top-up</span></span><span class="tag st">Coming soon</span></div>`}
+      </div>
+      <form class="pay-link" data-form="pay-link"><label for="pl">Paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · arnold07" required value="${esc(view.typed || '')}"><button class="btn ghost" type="submit">Read</button></div></form>
+      ${noteHtml()}
+      <p class="small muted r-fine">Every payment opens a review first: the full address, the fee and the total. Nothing is sent until you approve.</p>
+    </div>`;
+  },
+  // the scanner, in its own tab (popup.html?view=payScan): the browser asks for the camera there
+  payScan: () => `${top(true)}<div class="pad">
+      ${head('Scan a QR code', 'Payment codes and links only', 'pay')}
+      <div id="scan-slot">${scanBoxHtml()}</div>
+      <div class="row" id="scan-acts">${scanActsHtml()}</div>
+      <form class="pay-link" data-form="pay-link"><label for="pl">Or paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · arnold07" required><button class="btn ghost" type="submit">Read</button></div></form>
+      <input type="file" id="scan-img" accept="image/*" data-change="scan-file" hidden>
+      ${noteHtml()}
+    </div>`,
+  // a code for another network: asked first, never switched on its own
+  payNet: () => {
+    const to = netOf(view.target), from = st.network;
+    if (!to) return `${top(true)}<div class="pad">${head('Switch network?', '', view.back || 'pay')}<div class="note bad">This network is not in the wallet any more.</div></div>`;
+    return `${top(true)}<div class="pad">
+      ${head('Switch network?', '', view.back || 'pay')}
+      <section class="card pay-net">
+        <div class="pn-flow">${netIcon(from, 'pn-ic')}${ic('next')}${netIcon(to, 'pn-ic')}</div>
+        <p>${esc(view.what || 'This payment is made on')} <b>${esc(to.name)}</b>. The wallet is on <b>${esc(from.name)}</b>.</p>
+        <p class="small muted">Switching changes the network for connected sites too. Nothing is paid before you check and approve.</p>
+      </section>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="${esc(view.back || 'pay')}" type="button">Cancel</button><button class="btn" data-act="pay-switch" type="button"${busy ? ' disabled' : ''}>Switch and continue</button></div>
+    </div>`;
+  },
+  // oysbio.com: the code shown on the site, a plan, and only then the review (OysBioPay.pay(ref, product), pinned in core/pay.js)
+  payOys: () => {
+    const n = st.network, c = payContractOf(n.id), po = view.po || {}, link = view.link;
+    if (!c) return `${top(true)}<div class="pad">${head(esc(PAY_SITE), '', 'pay')}<div class="card"><p>Payments to ${esc(PAY_SITE)} are not open on ${esc(n.name)} yet.</p></div></div>`;
+    const amount = `<div class="po-amt"><label for="po-am">Amount</label><div class="s-line"><input id="po-am" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" maxlength="40" value="${esc(po.amount || '')}"${link ? ' required autofocus' : ''}><span class="unit">${esc(n.symbol)}</span></div></div>`;
+    if (link) return `${top(true)}<form class="pad" data-form="pay-oys">
+      ${head(`Top up ${esc(PAY_SITE)}`, `${esc(n.name)}${link.read ? ` · read from ${esc(link.read)}` : ''}`, view.back || 'pay')}
+      <section class="card po-link">
+        <dl class="kv"><dt>For</dt><dd>Balance top-up</dd><dt>Reference</dt><dd class="mono">${esc(short(link.ref))}</dd></dl>
+        ${amount}
+        <p class="small muted">The link does not say how much. Enter the amount to add to your ${esc(PAY_SITE)} balance.</p>
+      </section>
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="${esc(view.back || 'pay')}" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Review'}</button></div>
+    </form>`;
+    const sel = PLAN_KEYS.includes(po.plan) ? po.plan : 'standard';
+    return `${top(true)}<form class="pad" data-form="pay-oys">
+      ${head(esc(PAY_SITE), esc(n.name), 'pay')}
+      <div class="card po-code"><label for="po-c">Top-up code</label><input id="po-c" name="code" class="mono" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="for example k7m2-9xqa" required value="${esc(po.code || '')}"><p class="small muted po-hint">Shown on ${esc(PAY_SITE)} when you choose to pay with OysBio Wallet.</p></div>
+      <div class="plans" role="radiogroup" aria-label="Plan">${PLAN_KEYS.map((k) => { const p = PLANS[k]; return `<label class="plan"><input type="radio" name="plan" value="${k}"${k === sel ? ' checked' : ''}><b>${esc(p.label)}</b><span class="pp">${p.price ? `${esc(p.price)} ${esc(n.symbol)}` : 'Any amount'}</span><span class="small muted">${p.price ? 'per month' : 'to your balance'}</span></label>`; }).join('')}</div>
+      ${amount}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="pay" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Review'}</button></div>
+    </form>`;
+  },
+  // attachment storage of OysBio Mail: a plain transfer to the OysBio fee vault on Mainnet, from the mailbox account
+  payMail: () => {
+    const a = st.accounts[st.selected], main = st.network.key === MAIL_STORAGE.network;
+    return `${top(true)}<form class="pad" data-form="pay-mail">
+      ${head('Mail storage', 'Attachment storage for OysBio Mail', 'pay')}
+      <section class="card mail-plan">
+        <div class="mp-top"><span class="fi">${ic('box')}</span><span class="grow"><b>${MAIL_STORAGE.mb} MB</b><span class="small muted">for ${MAIL_STORAGE.days} days</span></span><span class="mp-price"><b>1,000</b> OYS</span></div>
+        <dl class="kv"><dt>Mailbox</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Paid to</dt><dd>the OysBio fee vault <span class="mono">${esc(short(MAIL_STORAGE.to))}</span></dd><dt>Network</dt><dd>OysBio Mainnet</dd></dl>
+      </section>
+      <p class="small muted r-fine">Pay from the account you sign in to email.oys.bio with. Paying again adds a year to the time left.</p>
+      ${main ? '' : '<div class="note warn">Mail storage is paid on OysBio Mainnet. The wallet asks before it switches.</div>'}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row"><button class="btn ghost" data-act="go" data-view="pay" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Review'}</button></div>
+    </form>`;
+  },
+  // after Pay now: sent, then confirmed or failed (watchPaid), and what to do next
+  payDone: () => {
+    const d = view.done, mail = d.kind === 'mail';
+    const plan = mail ? null : PLANS[d.plan];
+    const words = {
+      pending: ['Payment sent', 'Waiting for the network to confirm it.', 'check'],
+      confirmed: ['Payment confirmed', mail ? 'The payment is on the chain.' : `${PAY_SITE} reads it from the chain.`, 'check'],
+      failed: ['Payment failed', 'The network refused it: only the network fee was paid.', 'alert'],
+      slow: ['Not confirmed yet', 'The network has not confirmed it yet. Check it on the explorer.', 'alert'],
+    }[d.state] || ['Payment sent', '', 'check'];
+    const what = mail ? `${MAIL_STORAGE.mb} MB mail storage · ${MAIL_STORAGE.days} days` : plan && plan.price ? `${plan.label} plan · 1 month` : 'Balance top-up';
+    const steps = mail && d.state !== 'failed' ? `<ol class="pd-steps"><li>Open email.oys.bio and sign in with this account.</li><li>Go to Settings, then Attachment storage.</li><li>Under Already paid, paste the transaction. It counts after ${MAIL_STORAGE.confirmations} confirmations.</li></ol>` : '';
+    return `${top(true)}<div class="pad">
+      <div class="pd-head ${esc(d.state)}"><span class="pd-ic">${ic(words[2])}</span><div><h1>${esc(words[0])}</h1><p class="muted">${esc(words[1])}</p></div></div>
+      <section class="card pd-card">
+        <div class="rev-sum"><b>${esc(trim(d.amount, 18))}<small>${esc(d.symbol)}</small></b></div>
+        <dl class="kv"><dt>To</dt><dd>${mail ? 'the OysBio fee vault' : esc(PAY_SITE)}</dd><dt>For</dt><dd>${esc(what)}</dd>${d.code ? `<dt>Top-up code</dt><dd class="mono">${esc(d.code)}</dd>` : ''}<dt>Transaction</dt><dd><button class="link mono" data-act="copy" data-text="${esc(d.hash)}" data-done="Copied" type="button" title="Copy the transaction">${esc(short(d.hash))}${ic('copy')}</button></dd></dl>
+      </section>
+      ${steps}
+      ${noteHtml()}
+      <div class="spacer"></div>
+      <div class="row">${mail ? `<a class="btn ghost" href="${esc(MAIL_STORAGE.site)}" target="_blank" rel="noopener">Open email.oys.bio</a>` : d.explorer ? `<a class="btn ghost" href="${esc(d.explorer)}/tx/${esc(d.hash)}" target="_blank" rel="noreferrer">View on explorer</a>` : ''}<button class="btn" data-act="go" data-view="home" type="button">Done</button></div>
+    </div>`;
+  },
+
   // the amount first, then the receiver; once the fee is known, the same form shows what is about to be signed
   send: () => {
+    if (view.pay) return payReview();
     const t = view.asset ? ((pf && pf.tokens) || []).find((x) => same(x.address, view.asset)) : null;
     const sym = t ? t.symbol : st.network.symbol;
     const icon = t ? (t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)) : st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(st.network);
@@ -1123,7 +1515,7 @@ const screens = {
       const own = st.accounts.find((x) => same(x.address, view.to));
       const first = q.enough && !own && !sentBefore(view.to) ? `<p class="rev-first">${ic('alert')}<span>${view.toName ? `First time sending to ${esc(view.toName)}.` : 'First payment to this address.'} A payment cannot be taken back: compare the address once more.</span></p>` : '';
       return `${top(true)}<form class="pad" data-form="send">
-        ${head('Check and send', esc(st.network.name))}
+        ${head('Check and send', `${esc(st.network.name)}${view.read ? ` · read from ${esc(view.read)}` : ''}`)}
         <input type="hidden" id="as" name="asset" value="${esc(view.asset || '')}"><input type="hidden" id="to" name="to" value="${esc(view.to || '')}"><input type="hidden" id="am" name="amount" value="${esc(view.amount || '')}">
         <section class="card rev">
           <div class="rev-sum">${icon}<b>${esc(view.amount)}<small>${esc(sym)}</small></b>${amountWorth(view.amount, view.asset)}</div>
@@ -1146,7 +1538,7 @@ const screens = {
     const amount = view.amount || '';
     const who = whoHtml(view.to);
     return `${top(true)}<form class="pad" data-form="send">
-      ${head('Send')}
+      ${head('Send', view.read ? `Read from ${esc(view.read)}` : '')}
       <section class="card sendbox">
         <div class="s-asset">${icon}<span class="grow"><b>${esc(sym)}</b><span class="small muted">${esc(t ? t.name : st.network.name)}</span></span><span class="s-bal"><b>${esc(held)}</b>available</span>${ic('down')}<select id="as" name="asset" data-change="asset" aria-label="Asset">${assetOptions(view.asset)}</select></div>
         <div class="s-amount">
@@ -1723,6 +2115,10 @@ const screens = {
     </form>`;
   },
 
+  // ---- Email (0.10.21, popup-mail.js): every message kept, and one message as plain text ----
+  mail: () => mailUi.listScreen(),
+  mailMsg: () => mailUi.messageScreen(),
+
   // ---- what came in, and whether the wallet looks (0.10.0) ----
   inbox: () => `${top(true)}<div class="pad">
     ${head('Notifications')}
@@ -1734,9 +2130,10 @@ const screens = {
   alerts: () => {
     const set = (inbox && inbox.settings) || { watch: true, desktop: false };
     return `${top(true)}<div class="pad">
-    ${head('Notifications', 'New messages and private transfers', 'settings')}
+    ${head('Notifications', 'New messages, email and private transfers', 'settings')}
     <label class="ntoggle"><span class="grow"><b>Check for new items</b><span class="small muted">Every minute</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
-    <label class="ntoggle"><span class="grow"><b>Desktop alerts</b><span class="small muted">Never shows message text</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
+    <label class="ntoggle"><span class="grow"><b>New email</b><span class="small muted">For accounts whose Email tab was opened</span></span><input id="al-mail" type="checkbox" role="switch" data-change="alert-mail"${set.mail !== false ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
+    <label class="ntoggle"><span class="grow"><b>Desktop alerts</b><span class="small muted">Never shows message text, sender or subject</span></span><input id="al-desk" type="checkbox" role="switch" data-change="alert-desktop"${set.desktop ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
     <p class="small muted">Keys never leave this browser.</p>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -2319,6 +2716,9 @@ async function render() {
     return window.close();
   }
   else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone') name = 'home';
+  // the scanner only in a tab (the camera prompt closes a popup); a payment result only with its payment
+  if (name === 'payScan' && !inTab) name = 'pay';
+  if (name === 'payDone' && !view.done) name = 'home';
   if (isPrivate(name) && name !== 'privateDone') loadPrivate();
   app.dataset.screen = name;
   screenNow = name;
@@ -2328,8 +2728,11 @@ async function render() {
   if (netSheet && app.querySelector('.net-pill')) app.insertAdjacentHTML('beforeend', netSheetHtml());
   else netSheet = null;
   if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
-  if (st.unlocked && ['home', 'inbox', 'alerts'].includes(name)) loadInbox();
+  if (st.unlocked && ['home', 'inbox', 'alerts', 'mail'].includes(name)) loadInbox();
+  mailUi.after(name); // the Email tab and screens: read, poll while the chain is read the first time, forget on lock
   if (st.unlocked && ['home', 'receive', 'accounts', 'send', 'pickName', 'names'].includes(name)) loadNames(false);
+  scanHook(name);
+  if (name === 'payDone' && view.done.state === 'pending' && !paidWatch.has(view)) { paidWatch.add(view); watchPaid(view); }
   if (name === 'swap' && !view.dex && !view.dexLoading) {
     view.dexLoading = true;
     call('swapInfo').then((d) => {
@@ -2535,11 +2938,12 @@ app.addEventListener('click', async (e) => {
       if (key !== st.network.key) {
         await call('setNetwork', { key });
         pf = null; feed = null;
-        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name === 'quantumSend' ? 'quantum' : isPrivate(view.name) ? 'private' : view.name };
+        view = { name: ['send', 'nft', 'addToken', 'swap'].includes(view.name) ? 'home' : view.name === 'quantumSend' ? 'quantum' : isPrivate(view.name) ? 'private' : ['payOys', 'payMail', 'payNet', 'payDone'].includes(view.name) ? 'pay' : view.name };
       }
       return render();
     }
     if (act === 'go') return go(b.dataset.view);
+    if (act.startsWith('mail-')) return mailUi.click(act, b); // the Email tab and screens (popup-mail.js)
     if (act === 'tab') { tab = b.dataset.tab; return render(); }
     if (act === 'lock') { await call('lock'); pf = null; feed = null; pfAll = null; pfAllKey = ''; return go('home'); }
     if (act === 'copy') { await navigator.clipboard.writeText(b.dataset.text); return copied(b); }
@@ -2550,6 +2954,46 @@ app.addEventListener('click', async (e) => {
       return;
     }
     if (act === 'send-edit') { view = { ...view, quote: null, to: view.toName || view.to, toName: '' }; note = null; return render(); }
+    // Pay
+    if (act === 'scan-pick') { const i = document.getElementById('scan-img'); if (i) i.click(); return; }
+    if (act === 'scan-again') { scanStop(); note = null; scanSet('idle'); return scanStart(); }
+    if (act === 'pay-mail') return go('payNet', { intent: { mail: true }, target: MAIL_STORAGE.network, back: 'pay', what: 'Mail storage is paid on' });
+    if (act === 'pay-oys') { const on = oysNet(); if (!on) return; return go('payNet', { intent: { oys: true }, target: on.key, back: 'pay', what: `${PAY_SITE} is paid on` }); }
+    if (act === 'pay-edit') { const p = view.pay || {}; return go(p.back || 'pay', p.kind === 'oysbio' && p.back === 'payOys' ? { po: p.po, link: p.link, back: p.from } : {}); }
+    if (act === 'pay-switch') {
+      const target = netOf(view.target), intent = view.intent || {}, back = view.back || 'pay';
+      if (!target) return go(back);
+      busy = true;
+      b.disabled = true;
+      b.textContent = 'Switching…';
+      try {
+        paySwitch = target.key;
+        if (st.allView) await call('setAllView', { on: false });
+        if (target.key !== st.network.key) await call('setNetwork', { key: target.key });
+        pf = null; feed = null; tot = null;
+        st = await call('state');
+      } finally { busy = false; }
+      if (intent.mail) return go('payMail');
+      if (intent.oys) return go('payOys');
+      if (typeof intent.text === 'string') {
+        view = { name: back };
+        note = null;
+        try { return await payRead(intent.text, intent.from); } catch (e2) {
+          if (back === 'payScan') { await render(); scanStop(); return scanSet('bad', e2.message || String(e2)); }
+          throw e2;
+        }
+      }
+      return go(back);
+    }
+    if (act === 'req-open') {
+      view.reqOpen = true; note = null;
+      await render();
+      // the tokens of the account, read if they are not yet: the list of what can be asked for grows in place
+      pfNow().then(() => { const s = document.getElementById('rqa'); if (s && view.name === 'receive' && view.reqOpen) s.innerHTML = reqOptions(s.value); }).catch(() => {});
+      return;
+    }
+    if (act === 'req-close') { view.reqOpen = false; view.reqTyped = null; note = null; return render(); }
+    if (act === 'req-clear') { view = { name: 'receive' }; note = null; return render(); }
     if (act === 'tot-split') {
       splitOpen = !splitOpen;
       b.setAttribute('aria-expanded', String(splitOpen));
@@ -2915,6 +3359,18 @@ app.addEventListener('input', (e) => {
 app.addEventListener('change', async (e) => {
   const what = e.target.dataset.change;
   try {
+    // Pay → Choose an image: read in this tab, never uploaded; what is refused is said under the frame
+    if (what === 'scan-file' && view.name === 'payScan') {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || busy) return;
+      scanStop();
+      note = null;
+      scanSet('image');
+      let text;
+      try { text = await decodeFile(file); } catch (e2) { return scanSet('bad', e2.message || String(e2)); }
+      return await scanFound(text, 'qr');
+    }
     if (what === 'pq-check' && view.name === 'pqHybrid') {
       const c = [...(view.pqChecks || [false, false])];
       c[Number(e.target.dataset.index) === 1 ? 1 : 0] = !!e.target.checked;
@@ -2922,8 +3378,8 @@ app.addEventListener('change', async (e) => {
       view.pqMore = !!document.getElementById('pq-more')?.open;
       return render();
     }
-    if (what === 'alert-watch' || what === 'alert-desktop') {
-      const want = { watch: document.getElementById('al-watch').checked, desktop: document.getElementById('al-desk').checked };
+    if (what === 'alert-watch' || what === 'alert-desktop' || what === 'alert-mail') {
+      const want = { watch: document.getElementById('al-watch').checked, desktop: document.getElementById('al-desk').checked, mail: document.getElementById('al-mail') ? document.getElementById('al-mail').checked : undefined };
       // alerts of the computer need the browser's permission: asked here, at the user's click, never at install or update
       if (what === 'alert-desktop' && want.desktop && !(await chrome.permissions.request({ permissions: ['notifications'] }).catch(() => false))) {
         want.desktop = false;
@@ -3044,7 +3500,7 @@ app.addEventListener('submit', async (e) => {
       }
       case 'unlock':
         await call('unlock', { password: v.password });
-        return go('home');
+        return go(tabView === 'payScan' ? 'payScan' : 'home'); // the scanner tab stays the scanner
       case 'reset':
         await call('reset', { confirm: v.confirm });
         pf = null; feed = null;
@@ -3331,9 +3787,95 @@ app.addEventListener('submit', async (e) => {
         note = { kind: 'ok', text: `${t.name} now belongs to ${short(t.to)}.` };
         return render();
       }
+      // Pay: a pasted link goes the way of a scanned code (read, checked, then a review); on the scanner, what is refused is said under the frame
+      case 'pay-link': {
+        const text = String(v.link || '');
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Reading…'; }
+        try {
+          if (view.name === 'payScan') return await scanFound(text, 'link');
+          view.typed = text;
+          return await payRead(text, 'link');
+        } finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Read'; } }
+      }
+      // oysbio.com: the code and the plan (or a top-up link and its amount), checked here and again in the background before signing
+      case 'pay-oys': {
+        const n = st.network, c = payContractOf(n.id), link = view.link;
+        if (!c) throw new Error(`Payments to ${PAY_SITE} are not open on ${n.name} yet.`);
+        view.po = { code: v.code || '', plan: link ? 'topup' : v.plan || 'standard', amount: v.amount || '' };
+        const plan = PLANS[view.po.plan];
+        if (!plan) throw new Error('Choose a plan.');
+        let code = '', ref, product, amount;
+        if (link) {
+          ref = link.ref; product = link.product;
+        } else {
+          code = cleanCode(v.code);
+          if (!code) throw new Error(`Enter the top-up code ${PAY_SITE} shows you: 4 to 64 letters, numbers or dashes.`);
+          ref = refOf(code); product = productOf(plan.product);
+        }
+        if (plan.price) amount = plan.price;
+        else {
+          // a top-up: never 0 (OysBioPay refuses ZeroAmount) and never above what a payment can be, caught before anything is signed
+          const a = coinAmount(v.amount, n.symbol);
+          if (a.error) throw new Error(a.error);
+          amount = weiText(a.wei);
+        }
+        busy = true;
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+        let quote;
+        try { quote = await call('quote', { to: c, amount, network: n.key, pay: { ref, product } }); } finally { busy = false; }
+        return go('send', { to: c, amount, asset: '', src: '', toName: '', quote, net: n.key, read: link ? link.read : '', pay: { kind: 'oysbio', plan: plan.key, code, ref, product, back: 'payOys', po: view.po, link, from: view.back || 'pay' } });
+      }
+      // mail storage: 1,000 OYS to the OysBio fee vault, on Mainnet only
+      case 'pay-mail': {
+        if (st.network.key !== MAIL_STORAGE.network) return go('payNet', { intent: { mail: true }, target: MAIL_STORAGE.network, back: 'payMail', what: 'Mail storage is paid on' });
+        busy = true;
+        const btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+        let quote;
+        try { quote = await call('quote', { to: MAIL_STORAGE.to, amount: MAIL_STORAGE.price, network: MAIL_STORAGE.network }); } finally { busy = false; }
+        return go('send', { to: MAIL_STORAGE.to, amount: MAIL_STORAGE.price, asset: '', src: '', toName: '', quote, net: MAIL_STORAGE.network, pay: { kind: 'mail', back: 'payMail' } });
+      }
+      // Receive → Amount: an EIP-681 request for the coin or a listed token; zero, too many decimals and too much are refused
+      case 'req-amount': {
+        const a = st.accounts[st.selected];
+        view.reqTyped = { amount: v.amount || '', asset: v.asset || '' };
+        const asset = reqAssets().find((x) => same(x.value, v.asset || '')) || reqAssets()[0];
+        const r = requestAmount(v.amount, asset.decimals, asset.symbol);
+        if (r.error) throw new Error(r.error);
+        const link = asset.value ? requestTokenLink(asset.value, st.network.id, a.address, r.units) : requestLink(a.address, st.network.id, r.units);
+        view = { name: 'receive', req: { net: st.network.key, address: a.address, amount: plain(r.units, asset.decimals), symbol: asset.symbol, token: asset.value, link } };
+        note = null;
+        return render();
+      }
       case 'send':
       case 'send-nft': {
         const nft = f.dataset.form === 'send-nft';
+        // Pay (oysbio.com, mail storage): the reviewed payment, re-quoted if the network moved; sent through the same path as Send
+        if (!nft && view.pay) {
+          const p = view.pay, mail = p.kind === 'mail';
+          if (mail && (st.network.key !== MAIL_STORAGE.network || !same(view.to, MAIL_STORAGE.to) || view.amount !== MAIL_STORAGE.price)) throw new Error('Mail storage is paid on OysBio Mainnet. Go back to Pay and start again.');
+          if (!mail && !payContractOf(st.network.id)) throw new Error(`Payments to ${PAY_SITE} are not open on ${st.network.name}.`);
+          const amt = coinAmount(view.amount, st.network.symbol);
+          if (amt.error) throw new Error(amt.error);
+          const args = { to: view.to, amount: view.amount, network: st.network.key, ...(mail ? {} : { pay: { ref: p.ref, product: p.product } }) };
+          if (!view.quote || view.net !== st.network.key) {
+            const quote = await call('quote', args);
+            view = { ...view, quote, net: args.network };
+            note = null;
+            return render();
+          }
+          if (!view.quote.enough) throw new Error(`Not enough ${st.network.symbol} in this account for the amount plus the fee.`);
+          busy = true;
+          await render();
+          let r;
+          try { r = await call('send', { from: shown(), ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e2) { view.quote = null; throw e2; } finally { busy = false; }
+          const n = netOf(view.net) || st.network;
+          pf = null; feed = null; tot = null;
+          actLooks = 12;
+          return go('payDone', { done: { kind: p.kind, plan: p.plan || '', code: p.code || '', ref: p.ref || '', amount: view.amount, symbol: n.symbol, to: view.to, hash: r.hash, net: view.net, explorer: n.explorer || '', state: 'pending' } });
+        }
         // what was typed survives an error: fail() draws the screen again from view
         if (!nft && !view.quote) view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', src: v.src || view.src, toName: '' };
         // a wallet name on Send (0.10.12): the contract's address for it now; the review shows both and "name verified on chain"
@@ -3393,6 +3935,12 @@ app.addEventListener('submit', async (e) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  // the switch Pay asked for and the user agreed to (payNet): Pay goes on by itself on the new network
+  if (area === 'local' && changes.network && paySwitch) {
+    const nv = changes.network.newValue, key = nv && typeof nv === 'object' ? nv.key : nv;
+    if (key === paySwitch) { paySwitch = ''; if (Object.keys(changes).length === 1) return; }
+    paySwitch = '';
+  }
   if (area === 'session' && changes.vault && changes.vault.newValue === undefined) {
     // the wallet was locked (its timer, or another window): what was read is dropped and the screen asks for the password
     privReset();
@@ -3421,6 +3969,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (['quantum', 'quantumSend'].includes(view.name)) view = { name: 'quantum' };
     // what was reviewed or read for the private balance belongs to the Testnet
     if (isPrivate(view.name)) view = { name: 'private' };
+    // a Pay payment belongs to its network (pinned contract, fee vault): back to Pay; the scanner tab stays the scanner
+    if (view.pay || ['payOys', 'payMail', 'payNet'].includes(view.name)) view = { name: tabView === 'payScan' ? 'payScan' : 'pay' };
+    if (view.name === 'receive' && view.req) view = { name: 'receive' };
     if (was) note = { kind: 'bad', text: 'The network changed while you were reviewing. Check the network and review again.' };
     if (view.name === 'approvals') go('approvals').catch(() => {});
     else render().catch(() => {});
@@ -3444,7 +3995,10 @@ if (film) {
 
 // Closed on Private or Chat and opened again within ten minutes: the wallet opens there again (0.10.0). Back on that page forgets it.
 // Not while a site waits for an answer, and not while the wallet is locked: those screens come first.
-const opened = inTab || approveMode ? {} : await chrome.storage.session.get(inPanel ? 'insidePanel' : 'inside').then((o) => ({ inside: o[inPanel ? 'insidePanel' : 'inside'] })).catch(() => ({}));
+// A "New email" alert opened the wallet: its Email screen first (0.10.21).
+const fromMail = inTab || approveMode ? false : await mailUi.fromAlert();
+if (fromMail) view = { name: 'mail' };
+const opened = inTab || approveMode || fromMail ? {} : await chrome.storage.session.get(inPanel ? 'insidePanel' : 'inside').then((o) => ({ inside: o[inPanel ? 'insidePanel' : 'inside'] })).catch(() => ({}));
 const first = opened.inside && Date.now() - opened.inside.at < 10 * 60_000 ? await call('state').catch(() => null) : null;
 if (first && first.unlocked && !first.pending.length) inside(opened.inside.view, opened.inside.net);
 else render().catch(fail);

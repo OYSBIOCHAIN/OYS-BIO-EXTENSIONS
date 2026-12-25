@@ -13,7 +13,7 @@ export const MOST_ITEMS = 50;
 // OYS-782: a block the explorer names beyond the head of the wallet's own node (plus this margin) is not believed: it would put the marker so far
 // ahead that no later message is announced.
 export const HEAD_MARGIN = 64;
-export const KINDS = ['public', 'private', 'transfer', 'waiting'];
+export const KINDS = ['public', 'private', 'transfer', 'waiting', 'mail'];
 const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(String(a || ''));
 const short = (a) => (isAddr(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 
@@ -50,7 +50,7 @@ export function chatFinds(raws, { me, chainId, mark, open, kind = 'in', head = n
   return { items, seen };
 }
 
-const idOf = (salt, chainId, kind, key) => (salt ? `${chainId}:${kind}:${alertId(salt, `${chainId}|${kind}|${key}`)}` : `${chainId}:${kind}:${key}`);
+export const idOf = (salt, chainId, kind, key) => (salt ? `${chainId}:${kind}:${alertId(salt, `${chainId}|${kind}|${key}`)}` : `${chainId}:${kind}:${key}`);
 
 // private notes received (history items of the app's shielded-client.js, kind 'received'), against the newest place seen before
 export function transferFinds(history, { me, chainId, mark, format, salt = null }) {
@@ -82,16 +82,19 @@ export const badgeText = (list) => { const n = unread(list); return n ? (n > 99 
 // WP3: the list of the account that is selected; every entry carries its account
 export const forAccount = (list, address) => { const me = String(address || '').toLowerCase(); return list.filter((i) => !i.account || i.account === me); };
 export function markRead(list, { chainId, view, account }) {
-  const kinds = view === 'chat' ? ['public', 'private'] : view === 'private' ? ['transfer', 'waiting'] : KINDS;
+  const kinds = view === 'chat' ? ['public', 'private'] : view === 'private' ? ['transfer', 'waiting'] : view === 'mail' ? ['mail'] : KINDS;
   return list.map((i) => ((chainId === undefined || i.chainId === chainId) && (account === undefined || !i.account || i.account === String(account).toLowerCase()) && kinds.includes(i.kind) ? { ...i, read: true } : i));
 }
 
 const NETS = { 69797: { name: 'OysBio Chain', symbol: 'OYS' }, 69798: { name: 'OysBio Testnet', symbol: 'tOYS' } };
+const boxOf = (item) => (/^[a-z0-9]{5,10}$/.test(String(item.box || '')) ? item.box : '');
 // the words of an entry: in the wallet's list and in an alert of the computer (which never shows a message's text)
 export function wordsOf(item) {
   const n = NETS[item.chainId] || { name: 'OysBio', symbol: 'OYS' }, who = item.from ? ` from ${short(item.from)}` : '';
   if (item.kind === 'public') return { title: `Public message${who}`, line: item.preview || '', net: n.name };
   if (item.kind === 'private') return { title: `Private message${who}`, line: 'Locked: only you can open it, in Chat.', net: n.name };
+  // OysBio Mail (0.10.21): never the sender, the subject or the text, here or in an alert; only the mailbox it came to
+  if (item.kind === 'mail') return { title: 'New email', line: boxOf(item) ? `For ${boxOf(item)}@oys.bio` : 'In your OysBio mailbox', net: n.name };
   if (item.kind === 'transfer') return { title: `Private transfer received: ${item.amount} ${n.symbol}`, line: item.from ? `From ${short(item.from)}, by its private address.` : 'In your private balance.', net: n.name };
   return { title: `A private transfer waits for you: ${item.amount} ${n.symbol}`, line: 'Open Private to make it yours.', net: n.name };
 }
@@ -105,11 +108,19 @@ const PRIVATE_ALERT = {
 export const alertOf = (item) => {
   const w = wordsOf(item);
   if (item.kind === 'public') return { title: w.title, message: `On ${w.net}. Open Chat in OysBio Wallet to read it.` };
+  if (item.kind === 'mail') return { title: 'New email', message: `${boxOf(item) ? `For ${boxOf(item)}@oys.bio. ` : ''}Open Email in OysBio Wallet to read it.` };
   const [title, line] = PRIVATE_ALERT[item.kind] || PRIVATE_ALERT.private;
   return { title, message: `${line} ${w.net}.` };
 };
 // several at one look: one alert
-export const alertOfMany = (items) => ({ title: `${items.length} new in OysBio Wallet`, message: 'Messages or private transfers. Open the wallet to see them.' });
+export const alertOfMany = (items) => {
+  if (items.length && items.every((i) => i && i.kind === 'mail')) {
+    const boxes = [...new Set(items.map(boxOf))];
+    return { title: `${items.length} new emails`, message: `${boxes.length === 1 && boxes[0] ? `For ${boxes[0]}@oys.bio. ` : ''}Open Email in OysBio Wallet to read them.` };
+  }
+  const words = items.some((i) => i && i.kind === 'mail') ? 'Messages, email or private transfers' : 'Messages or private transfers';
+  return { title: `${items.length} new in OysBio Wallet`, message: `${words}. Open the wallet to see them.` };
+};
 
 // a public text, shortened and without characters that turn the line around
 export const preview = (text) => {

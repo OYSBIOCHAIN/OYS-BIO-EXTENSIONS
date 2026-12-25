@@ -22,7 +22,8 @@ const read = async (base, path) => {
 };
 
 export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, notify = null }) {
-  const settings = async () => ({ watch: true, desktop: false, ...((await L.get(SETTINGS))[SETTINGS] || {}) });
+  // mail (0.10.21): the "New email" switch; on unless the user turned it off
+  const settings = async () => ({ watch: true, desktop: false, mail: true, ...((await L.get(SETTINGS))[SETTINGS] || {}) });
   async function show(list) {
     try {
       await chrome.action.setBadgeText({ text: badgeText(list) });
@@ -55,7 +56,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     await show(list);
     if ((await settings()).desktop && notify) {
       if (added.length === 1) notify(added[0].id, alertOf(added[0]));
-      else notify(`${added[0].chainId}:${added.every((i) => i.kind === 'public' || i.kind === 'private') ? 'chat' : 'transfer'}:many-${Date.now()}`, alertOfMany(added));
+      else notify(`${added[0].chainId}:${added.every((i) => i.kind === 'mail') ? 'mail' : added.every((i) => i.kind === 'public' || i.kind === 'private') ? 'chat' : 'transfer'}:many-${Date.now()}`, alertOfMany(added));
     }
   }
 
@@ -186,7 +187,10 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     async read(where) { const list = markRead((await S.get(LIST))[LIST] || [], where); await S.set({ [LIST]: list }); await show(list); return where && where.account !== undefined ? forAccount(list, where.account) : list; },
     async clear() { await S.set({ [LIST]: [] }); await show([]); },
     settings,
-    async set(next) { const now = { ...(await settings()), ...next }; await L.set({ [SETTINGS]: { watch: !!now.watch, desktop: !!now.desktop } }); if (!now.watch) await this.clear(); return now; },
+    async set(next) { const now = { ...(await settings()), ...next }; await L.set({ [SETTINGS]: { watch: !!now.watch, desktop: !!now.desktop, mail: now.mail !== false } }); if (!now.watch) await this.clear(); return now; },
     show,
+    // the mail of the wallet (mail-watch.js) puts its entries in the same list, with the same count and alerts
+    add: put,
+    saltOf,
   };
 }

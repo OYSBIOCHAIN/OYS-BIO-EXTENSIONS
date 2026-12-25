@@ -32,14 +32,19 @@ export const ownSeed = (account, text) => account.signMessage({ message: text })
 
 /**
  * True when a site's personal_sign is one of the fixed key texts for this very address, already accepted by
- * historyTextRequest (h) and chatTextRequest (ct) for the asking origin: the only off-chain signature an enrolled
- * address still gives a site. Anything else (other text, a claim, another address, a refused form) is false.
+ * historyTextRequest (h), chatTextRequest (ct) or mailTextRequest (mt) for the asking origin: the only off-chain signature
+ * an enrolled address still gives a site. Anything else (other text, a claim, another address, a refused form) is false.
+ * OysBio Mail (audit T-2, 25 Dec 2026): the mail key text is a seed like the chat text; the mailbox statement is checked off
+ * chain only (the key record, no contract) and background.js signs it only for this wallet's own mail key. Without them an
+ * enrolled address could neither create nor open its mailbox on email.oys.bio.
  */
-export function siteKeyTextOnly(h, ct, address) {
+export function siteKeyTextOnly(h, ct, address, mt = null) {
   const me = String(address || '').toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(me)) return false;
-  if (ct && !ct.refuse && ct.owner === me && !h) return true;
-  if (h && !h.refuse && !h.claim && h.owner === me && !ct) return true;
+  if ([h, ct, mt].filter(Boolean).length !== 1) return false;
+  if (ct && !ct.refuse && ct.owner === me) return true;
+  if (h && !h.refuse && !h.claim && h.owner === me) return true;
+  if (mt && !mt.refuse && mt.owner === me && (mt.kind === 'key' || mt.kind === 'create')) return true;
   return false;
 }
 

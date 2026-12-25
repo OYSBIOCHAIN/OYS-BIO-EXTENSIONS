@@ -24,6 +24,9 @@ import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE
 import MARKET from './core/market-assets.json';
 import { CHAT, chatKeyText, chatTextRequest, chatCall } from './core/chat-guard.js';
 import { makeWatch } from './watch.js';
+import { makeMailWatch } from './mail-watch.js';
+import { mailTextRequest } from './core/mail-guard.js';
+import { payTxOf } from './core/pay.js';
 import { PQ_NETWORKS, pqOn, pqGateOpen, pqKeyCache, PQ_LABEL, PQ_DETAIL, readPQAccount, pqView, enrolProblem, mustRefuseSignature, typedDecision, keyVersionOf, enrolText, rotateText, refusalText, safeText, statusLine, CLOSED_TEXT, IMPORTED_TEXT, NEVER_ENROL_TEXT, neverEnrol, about } from './core/pq-account.js';
 import { pqKey, ecdsaKey, signPQTx, addressOf, pqExtraGas, PQ_SIGNATURE_SIZE } from './core/pqtx.js';
 import { keysFrom } from './private/app/lib/chat-crypto.js';
@@ -469,8 +472,14 @@ function vaultProblem(n, to, coinOnly, value, token) {
   if (value !== undefined && BigInt(value) < PRIVATE_LIMITS.minDeposit) return `Less than ${formatAmount(PRIVATE_LIMITS.minDeposit)} ${n.symbol} sent to the private vault is credited to nobody and is lost. Nothing was sent.`;
   return '';
 }
-async function buildSend(n, from, { to, amount, token, nft, tokenId, kind }) {
+async function buildSend(n, from, { to, amount, token, nft, tokenId, kind, pay }) {
   if (!isAddress(String(to || ''))) throw new Error('Enter a valid 0x address.');
+  // Pay → oysbio.com (next release): OysBioPay.pay(ref, product) at the address pinned in core/pay.js for this network, and only
+  // there; the coin of the network only. The fee, nonce, signature (hybrid accounts too) are the ones of every send.
+  if (pay !== undefined) {
+    if (token || nft || !pay || typeof pay !== 'object') throw new Error('An oysbio.com payment is made in the coin of the network. Nothing was sent.');
+    return payTxOf(n.id, { to, amount, ref: pay.ref, product: pay.product });
+  }
   const coin = !token && !nft;
   const typed = String(amount ?? '').trim();
   const lost = vaultProblem(n, to, coin, coin && /^\d+(\.\d+)?$/.test(typed) ? parseEther(typed) : undefined, !coin);
@@ -2285,19 +2294,28 @@ const uiActions = {
   async inboxRead({ network, view }) {
     const { address } = await current();
     const n = network === 'testnet' ? NETWORKS.testnet : network === 'mainnet' ? NETWORKS.mainnet : null;
-    return { list: await watch.read({ chainId: n ? n.id : undefined, view: ['chat', 'private'].includes(view) ? view : 'all', account: address || null }) };
+    return { list: await watch.read({ chainId: n ? n.id : undefined, view: ['chat', 'private', 'mail'].includes(view) ? view : 'all', account: address || null }) };
   },
   async inboxClear() {
     await watch.clear();
     return { list: [] };
   },
   // watch: look for what comes in; desktop: alerts of the computer (the popup asks the browser for the permission first)
-  async alertsSet({ watch: on, desktop }) {
+  async alertsSet({ watch: on, desktop, mail: mailOn }) {
     const may = await alertsAllowed();
-    const now = await watch.set({ watch: on !== false, desktop: !!desktop && may });
+    const now = await watch.set({ watch: on !== false, desktop: !!desktop && may, ...(mailOn === undefined ? {} : { mail: mailOn !== false }) });
     hookAlerts();
     if (now.watch) watch.look().catch(() => {});
+    if (now.watch && now.mail !== false) mail.look().catch(() => {});
     return { settings: now };
+  },
+  // ---- the Email tab (0.10.21, mail-watch.js): read from the chain with the account's own mail keys; nothing is asked of email.oys.bio ----
+  async mailList({ start, refresh } = {}) {
+    return { mail: await mail.list({ start: start === true, refresh: refresh === true }) };
+  },
+  async mailOpen({ key } = {}) {
+    if (typeof key !== 'string' || !/^0x[0-9a-f]{64}:\d{1,6}$/.test(key)) throw new Error('This message is no longer here.');
+    return mail.open({ key });
   },
   async privateAddQuote(args) {
     const { n, address } = await privateContext(args, true);
@@ -2442,9 +2460,9 @@ const uiActions = {
         } else if ((p.kind === 'sign' || p.kind === 'typed' || p.kind === 'private' || p.kind === 'tx') && p.payload.who && p.payload.who !== address.toLowerCase()) {
           // asked while locked, or the user picked another account since: never sign with an account the site did not name
           out = E.internal(`This request is for account ${p.payload.who.slice(0, 6)}…${p.payload.who.slice(-4)}, not the account selected now. Nothing was signed.`);
-        } else if (((p.kind === 'typed' && !sitePoolUnlockOnly(p.payload.typed, p.origin)) || (p.kind === 'sign' && !siteKeyTextOnly(historyTextRequest(p.payload.data, p.origin), chatTextRequest(p.payload.data, p.origin), address))) && (await pqRefuses(account, netOf(l)))) {
+        } else if (((p.kind === 'typed' && !sitePoolUnlockOnly(p.payload.typed, p.origin)) || (p.kind === 'sign' && !siteKeyTextOnly(historyTextRequest(p.payload.data, p.origin), chatTextRequest(p.payload.data, p.origin), address, mailTextRequest(p.payload.data, p.origin)))) && (await pqRefuses(account, netOf(l)))) {
           // the address enrolled while the request waited: nothing is signed (section 8.9), except a fixed key text of
-          // the chat or the private balance for this address from its own site, or the private pool unlock (8.12)
+          // the chat, the private balance or OysBio Mail for this address from its own site, or the private pool unlock (8.12)
           out = rpcError(4100, 'This address uses hybrid signatures: the wallet does not sign off-chain messages or typed data for it. Nothing was signed.');
         } else if (p.kind === 'pqSafe') {
           if (!p.payload.who || p.payload.who !== address.toLowerCase()) throw new Error('This request is for another account. Nothing was sent.');
@@ -2455,8 +2473,12 @@ const uiActions = {
           const h = historyTextRequest(p.payload.data, p.origin);
           // the text of OysBio Chat likewise: app.oys.bio and the explorers only, and only for the account it names (0.10.0)
           const ct = chatTextRequest(p.payload.data, p.origin);
+          // the texts of OysBio Mail likewise: email.oys.bio only, for the account they name; a mailbox statement only for this wallet's own mail key (0.10.21)
+          const mt = mailTextRequest(p.payload.data, p.origin);
           if (h && (h.refuse || (!h.claim && h.owner !== address.toLowerCase()))) out = E.internal(h.refuse || 'This text is for another account. Nothing was signed.');
           else if (ct && (ct.refuse || ct.owner !== address.toLowerCase())) out = E.internal(ct.refuse || 'This text is for another account. Nothing was signed.');
+          else if (mt && (mt.refuse || mt.owner !== address.toLowerCase())) out = E.internal(mt.refuse || 'This text is for another account. Nothing was signed.');
+          else if (mt && mt.kind === 'create' && (await mail.ownHash(account, address)) !== mt.bundleHash) out = E.internal('This mailbox statement names a mail key that is not this account\'s own: whoever holds it could read your mail. Nothing was signed.');
           else {
             out = { result: await account.signMessage({ message: { raw: p.payload.data } }) };
             if (h && !h.claim) told = { secret: true };
@@ -2530,8 +2552,13 @@ const uiActions = {
       const marks = (await L.get('inboxSealed')).inboxSealed;
       let sealedMarks = null;
       if (marks) { try { sealedMarks = await sealWithKey(keyRaw, await openWithKey(oldKey, marks)); } catch { sealedMarks = null; } }
-      await L.set({ box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}) });
-      await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
+      // the Email tab's states too (0.10.21), in an activity turn with the new session key: a mail look checks the session key in its own
+      // turn before it writes (mail-watch.js commit), so none writes a state under the old key after this
+      await activityTurn(async () => {
+        const mails = await mail.resealed(oldKey, keyRaw);
+        await L.set({ box, ...(sealedMarks ? { inboxSealed: sealedMarks } : {}), ...mails });
+        await S.set({ vault: data, keyRaw, ...(Object.keys(notes).length ? { [PRIVATE_STORE]: await sealWithKey(keyRaw, notes) } : {}) });
+      });
       return {};
     });
   },
@@ -2595,6 +2622,8 @@ const uiActions = {
     await quantumLocked(() => activityTurn(async () => {
       const all = await L.get(null);
       const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k === QJ_LEGACY || k.startsWith(QJ_PREFIX)));
+      // the Email tab's sealed state goes with L.clear(); a mail look under way writes nothing after this (mail-watch.js commits in activityTurn)
+      mail.forget();
       await L.clear();
       await S.clear();
       quantumCache.clear();
@@ -2767,6 +2796,11 @@ async function handleRpc(msg, sender) {
       const ct = chatTextRequest(data, origin);
       if (ct && ct.refuse) return rpcError(4100, ct.refuse);
       if (ct && address && ct.owner !== address.toLowerCase()) return E.unauthorized();
+      // the texts of OysBio Mail (their signature opens all the account's mail, or ties a mailbox to a mail key): email.oys.bio only,
+      // word for word, for the account they name (0.10.21, core/mail-guard.js)
+      const mt = mailTextRequest(data, origin);
+      if (mt && mt.refuse) return rpcError(4100, mt.refuse);
+      if (mt && address && mt.owner !== address.toLowerCase()) return E.unauthorized();
       let text = null;
       let hidden = false;
       let raw = null; // what the bytes read as, also when they hold a control character (WC2: the sign-in check must still see it)
@@ -2780,12 +2814,12 @@ async function handleRpc(msg, sender) {
         text = null;
       }
       // a sign-in text of another site (0.9.2): refused for the sites of OysBio, said in red for the others
-      // an enrolled address signs nothing off chain for a site (8.9), except the fixed key texts of the chat and the private
-      // balance, word for word, for itself, from the sites allowed to ask for them (core/own-keys.js, 8.12)
-      if (address && !siteKeyTextOnly(h, ct, address) && (await pqRefuses({ address }, n))) return ask('pqRefused', origin, tabId, msg.id, { method, network: n.key, who: address.toLowerCase(), text: refusalText(origin.replace(/^https?:\/\//, '')) }, sender.documentId);
+      // an enrolled address signs nothing off chain for a site (8.9), except the fixed key texts of the chat, the private
+      // balance and OysBio Mail, word for word, for itself, from the sites allowed to ask for them (core/own-keys.js, 8.12)
+      if (address && !siteKeyTextOnly(h, ct, address, mt) && (await pqRefuses({ address }, n))) return ask('pqRefused', origin, tabId, msg.id, { method, network: n.key, who: address.toLowerCase(), text: refusalText(origin.replace(/^https?:\/\//, '')) }, sender.documentId);
       const signIn = signInProblem(text != null ? text : raw, origin);
       if (signIn && signIn.refuse) return rpcError(4100, signIn.refuse);
-      return ask('sign', origin, tabId, msg.id, { data, text, hidden, ...(signIn ? { signIn } : {}), who: h && !h.claim ? h.owner : ct && ct.owner ? ct.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
+      return ask('sign', origin, tabId, msg.id, { data, text, hidden, ...(signIn ? { signIn } : {}), who: h && !h.claim ? h.owner : ct && ct.owner ? ct.owner : mt && mt.owner ? mt.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
     }
     case 'eth_signTypedData_v4': {
       if (!connected) return E.unauthorized();
@@ -2853,6 +2887,8 @@ async function handleRpc(msg, sender) {
 }
 
 const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck']);
+// the Email tab's own polling while it reads the chain is no activity either (0.10.21); opening a message is
+PASSIVE.add('mailList');
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'oys-ui') {
@@ -2919,6 +2955,8 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   await watch.look().catch(() => {});
   // the receipts of what the wallet sent and the network has not confirmed yet (0.10.20): the same alarm, a few at a time
   await lookActivity().catch(() => {});
+  // new mail for the accounts whose Email tab was opened (0.10.21, mail-watch.js): unlocked only; one eth_call when nothing is new
+  await mail.look().catch(() => {});
 });
 
 // whether the browser allows alerts of the computer (the optional permission)
@@ -2929,6 +2967,8 @@ async function alertsAllowed() {
 // allowed it, alerts of the computer (an optional permission: nothing is asked at install or update) ----
 const watch = makeWatch({ L, S, current, local, sealWithKey, openWithKey, notify: (id, a) => { if (chrome.notifications) chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', title: a.title, message: a.message, priority: 0 }, () => void chrome.runtime.lastError); } });
 watch.list().then((list) => watch.show(list)).catch(() => {});
+// OysBio Mail (0.10.21): always OysBio Chain, through the RPC the user set for it
+const mail = makeMailWatch({ L, S, current, sealWithKey, openWithKey, activityTurn, watch, rpcUrl: async () => { const l = await local(); return (networkByKey('mainnet', l.customNetworks, l.rpcOverrides) || NETWORKS.mainnet).rpc; } });
 // an alert opens the wallet on the screen it speaks of, where the browser allows it (Chrome 127 and later)
 let hooked = false;
 function hookAlerts() {
@@ -2937,7 +2977,9 @@ function hookAlerts() {
   chrome.notifications.onClicked.addListener(async (id) => {
     const [chainId, kind] = id.split(':');
     const net = Number(chainId) === NETWORKS.testnet.id ? 'testnet' : 'mainnet';
-    await S.set({ inside: { view: kind === 'chat' ? 'chat' : 'private', net, at: Date.now() } });
+    // new email: the popup opens on its Email tab (0.10.21)
+    if (kind === 'mail') await S.set({ mailOpen: { at: Date.now() } });
+    else await S.set({ inside: { view: kind === 'chat' ? 'chat' : 'private', net, at: Date.now() } });
     chrome.notifications.clear(id);
     if (chrome.action.openPopup) chrome.action.openPopup().catch(() => {});
   });

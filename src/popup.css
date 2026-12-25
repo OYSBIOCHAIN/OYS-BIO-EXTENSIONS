@@ -1,4 +1,4 @@
-/* OysBio Wallet, the night look (0.9.0): the forest at night of oys.bio/buy, the explorer and the app, in the size of a
+/* OysBio Wallet, the night look (0.9.0): the forest at night of oys.bio, the explorer and the app, in the size of a
    popup. One ground from edge to edge, light from above, content in quiet glass windows. The two rings of the logo,
    one of metal and one of glass, hang as a chain behind the balance. The ivory button is the one thing to do on a
    screen; lime marks what is live and nothing else. */
@@ -978,3 +978,193 @@ button.balance.tot { min-height: 32px; }
 #pq-slot { align-self: stretch; min-width: 0; }
 .pq-line:has(> b) { flex-wrap: wrap; row-gap: 0; }
 .pq-line:has(> b) .pq-d { flex: none; }
+
+/* ---- Pay (next release): the home row with Pay, the scanner tab, oysbio.com plans, mail storage, the result; Receive with an amount ---- */
+#app[data-screen="home"] .actions.five { grid-template-columns: repeat(5, 1fr); padding: 14px 6px 12px; }
+#app[data-screen="home"] .actions.six { grid-template-columns: repeat(6, 1fr); padding: 14px 2px 12px; gap: 2px; }
+.actions.six .action { font-size: 11px; }
+.actions.six .action .fi { width: 44px; height: 44px; }
+.actions.six .adot { right: calc(50% - 25px); }
+a.nav-row { text-decoration: none; }
+.pay-set .nav-row .fi { background: rgba(169, 233, 201, .08); border-color: rgba(169, 233, 201, .16); color: var(--brand); }
+.pay-set .nav-row.static .fi { background: var(--soft); border-color: var(--line); color: var(--muted); }
+.pay-set .nav-row.static b { color: var(--t2); }
+.pay-set .tag { flex: none; }
+/* four rows, each line on one line: the hub keeps room for a warning without a scroll */
+.pay-set .nav-row { gap: 11px; padding-block: 10px; }
+.pay-set .nav-row .grow .small { font-size: 11.5px; }
+/* a warning on Pay or Receive takes the place of the fine print under it, so the warning is seen without a scroll */
+#app[data-screen="pay"] .pad:has(> .note) > .r-fine, #app[data-screen="receive"] .pad:has(> .note) > .r-fine { display: none; }
+.pay-link label { margin: 0 2px 6px; }
+.pl-row { display: flex; gap: 8px; }
+.pl-row input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; letter-spacing: -.01em; }
+.pl-row .btn { flex: none; padding: 10px 16px; }
+/* the scanner: the camera in a quiet window, four corners to aim with; the words under it say what to do next */
+.scan-box { position: relative; height: 212px; border-radius: 20px; overflow: hidden; display: grid; place-items: center; background: radial-gradient(240px 150px at 50% 40%, rgba(15, 56, 50, .9), rgba(2, 16, 14, .9)); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.scan-box video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-ic { position: relative; z-index: 1; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); border: 1px solid var(--line); color: var(--brand); }
+.scan-ic svg.ic { width: 21px; height: 21px; }
+.scan-box.warn .scan-ic { color: var(--warn); background: var(--warn-bg); }
+.scan-box.bad .scan-ic { color: var(--bad); background: var(--bad-bg); }
+.scan-frame { position: absolute; left: 50%; top: 50%; width: 156px; height: 156px; transform: translate(-50%, -50%); border-radius: 18px; pointer-events: none; }
+.scan-box.live .scan-frame { box-shadow: 0 0 0 999px rgba(3, 21, 19, .46); }
+.scan-frame i { position: absolute; width: 26px; height: 26px; border: 3px solid var(--brand); }
+.scan-frame i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 16px; }
+.scan-frame i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 16px; }
+.scan-frame i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 16px; }
+.scan-frame i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 16px; }
+.scan-box:not(.live) .scan-frame i { border-color: rgba(232, 246, 236, .16); }
+.scan-box.live .scan-frame::after { content: ""; position: absolute; left: 12px; right: 12px; top: 10%; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--brand), transparent); opacity: .75; animation: scan-sweep 2.4s var(--ease) infinite alternate; }
+@keyframes scan-sweep { from { top: 10%; } to { top: 88%; } }
+@media (prefers-reduced-motion: reduce) { .scan-box.live .scan-frame::after { animation: none; top: 50%; } }
+.scan-msg { margin: 6px 4px 0; min-height: 36px; font-size: 12.5px; line-height: 1.45; color: var(--t2); text-align: center; }
+.scan-msg.warn { color: var(--warn); }
+.scan-msg.bad { color: var(--bad); }
+/* oysbio.com: three plans as cards; the amount shows for Top-up only */
+.po-code input { font-size: 14px; letter-spacing: .02em; }
+.po-hint { margin: 7px 0 0; line-height: 1.4; }
+.plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.plan { position: relative; margin: 0; padding: 11px 10px 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow); color: var(--ink); cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.plan input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.plan b { display: block; font-size: 12.5px; font-weight: 600; color: var(--t2); }
+.plan .pp { display: block; margin-top: 4px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan .small { display: block; margin-top: 1px; font-size: 11px; }
+.plan:hover { border-color: rgba(232, 246, 236, .2); }
+.plan:has(input:checked) { border-color: rgba(169, 233, 201, .55); background: linear-gradient(180deg, rgba(169, 233, 201, .13), rgba(169, 233, 201, .05)); }
+.plan:has(input:checked) b { color: var(--brand); }
+.plan:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.po-amt { display: none; padding: 12px 16px; border-radius: 20px; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow); }
+form:has(.plan input[value="topup"]:checked) .po-amt, .po-link .po-amt { display: block; }
+.po-amt label { margin-bottom: 6px; }
+.po-amt .s-line { justify-content: stretch; align-items: center; gap: 10px; }
+.po-amt input { flex: 1; min-width: 0; font-size: 17px; font-variant-numeric: tabular-nums; }
+.po-link .po-amt { margin: 12px 0 8px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.po-link .kv, .mail-plan .kv { gap: 5px 12px; }
+/* mail storage: one plan, said once */
+.mp-top { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.mp-top .fi { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--plus-bg); color: var(--brand); }
+.mp-top .fi svg.ic { width: 19px; height: 19px; }
+.mp-top .grow { flex: 1; min-width: 0; }
+.mp-top .grow b { display: block; font-size: 22px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.mp-top .grow span { display: block; }
+.mp-price { flex: none; font-size: 13px; color: var(--t2); }
+.mp-price b { font-size: 20px; font-weight: 600; color: var(--ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+/* a code for another network: from, to, and the question */
+.pay-net { text-align: center; }
+.pn-flow { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 12px; }
+.pn-flow .nic { width: 40px; height: 40px; }
+.pn-flow > svg.ic { width: 16px; height: 16px; color: var(--muted); }
+.pay-net p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--t2); }
+.pay-net p b { color: var(--ink); }
+.pay-net p + p { margin-top: 8px; }
+.pay-net ~ .row .btn { padding-inline: 10px; white-space: nowrap; } /* "Switch and continue" on one line */
+.pay-rev .rev-sum { padding: 9px 16px 8px; }
+.pay-rev .rev-way .stop .nm-verified { margin-left: 2px; }
+/* the result */
+.pd-head { display: flex; align-items: center; gap: 12px; padding: 6px 2px 2px; min-height: 52px; }
+.pd-head h1 { margin: 0; }
+.pd-head p { margin: 1px 0 0; font-size: 12.5px; line-height: 1.4; }
+.pd-ic { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--plus-bg); color: var(--brand); border: 1px solid rgba(169, 233, 201, .2); }
+.pd-ic svg.ic { width: 19px; height: 19px; }
+.pd-head.confirmed .pd-ic { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
+.pd-head.failed .pd-ic { background: var(--bad-bg); color: var(--bad); border-color: rgba(255, 150, 150, .2); }
+.pd-head.slow .pd-ic { background: var(--warn-bg); color: var(--warn); border-color: rgba(243, 215, 155, .2); }
+.pd-card { padding: 0; overflow: hidden; }
+.pd-card .rev-sum { display: block; }
+.pd-card .kv { padding: 10px 16px 12px; gap: 5px 12px; border-top: 1px solid var(--line); }
+.pd-card .kv button.link { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding-block: 7px; margin-block: -7px; }
+.pd-card .kv button.link.mono { font-family: var(--mono); font-size: 12px; } /* font: inherit of button.link drew the hash in the text font, 0x as 0× */
+.pd-card .kv button.link svg.ic { width: 12px; height: 12px; }
+.pd-steps { margin: 0; padding: 0 4px 0 22px; font-size: 12.5px; line-height: 1.5; color: var(--t2); }
+.pd-steps li + li { margin-top: 3px; }
+.pd-steps li::marker { color: var(--brand); font-weight: 600; }
+/* Receive → Amount: the pill in the corner of the code, the request under it */
+.qr-card { position: relative; }
+.req-pill { position: absolute; top: 9px; right: 9px; display: inline-flex; align-items: center; gap: 4px; height: 25px; padding: 0 10px 0 8px; border-radius: 999px; border: 1px solid rgba(232, 246, 236, .14); background: var(--soft); color: var(--t2); font: inherit; font-size: 11.5px; font-weight: 550; cursor: pointer; transition: color .15s ease, border-color .15s ease, background-color .15s ease; }
+.req-pill svg.ic { width: 12px; height: 12px; }
+.req-pill::after { content: ""; position: absolute; inset: -4px -3px; border-radius: 999px; } /* a 33 px tall place to tap, the pill keeps its size */
+.req-pill:hover { color: var(--ink); border-color: rgba(232, 246, 236, .28); background: var(--soft-2); }
+.req-row { display: flex; gap: 8px; }
+.req-row input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.req-row select { flex: none; width: 96px; padding: 11px 28px 11px 12px; border-radius: 14px; border: 1px solid rgba(232, 246, 236, .12); background-color: var(--field); color: var(--ink); font: inherit; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9cfc4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 13px; }
+.req-row .btn { flex: none; padding: 10px 15px; }
+.r-req { margin: 0; text-align: center; line-height: 1.1; }
+.r-req b { font-size: 26px; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.r-req small { margin-left: 6px; font-size: 14px; font-weight: 500; color: var(--t2); }
+.r-to { margin: 2px 0 4px; font-size: 12.5px; color: var(--muted); }
+.r-to b { color: var(--ink); font-weight: 600; }
+.r-to b.oname { color: var(--brand); }
+
+/* ---- Email (0.10.21, popup-mail.js): a tab of the home on OysBio Chain, the list, one message as plain text ---- */
+#app[data-screen="home"] .tabs:has(> button:nth-child(5)) { gap: 15px; }
+.item.as-btn.mail-row { font-feature-settings: 'calt' 0; font-variant-ligatures: no-contextual; }
+.mail-row .grow { display: grid; gap: 1px; }
+.mail-row .grow > .mail-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 500; }
+.mail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
+.mail-row.new .mail-name { color: var(--ink); font-weight: 650; }
+.mail-row .grow > .mail-subj { font-size: 12px; }
+.mail-row.new .grow > .mail-subj { color: var(--t2); }
+.mail-subj svg.ic { width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+.mail-flag { flex: none; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 15px; letter-spacing: .01em; }
+/* the time over the unread dot, as in the Chat rows */
+.mail-row .chat-meta { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.mail-row .chat-meta .dot { margin: 0; }
+.av.mail-out-av { background: var(--soft-2); color: var(--t2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.mail-state { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 18px 14px 14px; text-align: center; text-wrap: balance; }
+.mail-state .fi { width: 40px; height: 40px; margin-bottom: 3px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); border: 1px solid var(--line); color: var(--t2); }
+.mail-state .fi svg.ic { width: 18px; height: 18px; }
+.mail-state b { font-size: 14px; font-weight: 600; }
+.mail-state .small { max-width: 270px; line-height: 1.45; }
+.mail-state .btn { margin-top: 7px; padding: 9px 18px; font-size: 13px; }
+.mail-bar { width: 168px; height: 4px; margin-top: 8px; border: 0; border-radius: 999px; overflow: hidden; background: var(--soft-2); appearance: none; }
+.mail-bar::-webkit-progress-bar { background: var(--soft-2); border-radius: 999px; }
+.mail-bar::-webkit-progress-value { background: var(--lime); border-radius: 999px; transition: width .4s var(--ease); }
+/* in the tab of the home the list is short: a smaller state, so its button and the Write line stay above the bottom bar */
+#list .mail-state { gap: 3px; padding: 10px 12px 6px; }
+#list .mail-state .fi { width: 32px; height: 32px; margin-bottom: 1px; }
+#list .mail-state .fi svg.ic { width: 15px; height: 15px; }
+#list .mail-state b { font-size: 13.5px; }
+#list .mail-state .small { max-width: 300px; line-height: 1.4; }
+#list .mail-state .btn { margin-top: 4px; padding: 7px 16px; }
+#list .mail-state .mail-bar { margin-top: 5px; }
+#list .mail-state + .list-foot { padding-top: 8px; }
+.mail-band { margin: 6px 0; padding: 7px 10px; border-radius: 12px; background: var(--soft); color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.mail-band.warn { background: var(--warn-bg); color: var(--warn); }
+.mail-foot { display: flex; justify-content: center; align-items: center; gap: 10px; }
+.mail-sep { color: var(--muted); }
+a.mail-link { color: var(--brand); font-weight: 550; text-decoration: none; padding-block: 8px; margin-block: -8px; }
+a.mail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+#app[data-screen="mail"] .pad, #app[data-screen="mailMsg"] .pad { overflow: hidden; }
+.mail-pad { font-feature-settings: 'calt' 0; font-variant-ligatures: no-contextual; } /* the font draws 0x as 0× before a digit: senders, subjects and mail text show addresses */
+.mail-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 2px 14px; }
+#app[data-screen="mailMsg"] .head > .grow { flex: 1; min-width: 0; }
+.mail-subject { font-size: 17px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mail-msg { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+/* the name and the date on one line, the address under both: a long address is not cut short by the date */
+.mail-from { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; align-items: center; min-width: 0; }
+.mail-from > :first-child { grid-row: 1 / 3; }
+.mail-from .grow { display: contents; }
+.mail-from b { grid-column: 2; grid-row: 1; align-self: end; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-addr { grid-column: 2 / 4; grid-row: 2; align-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
+.mail-date { grid-column: 3; grid-row: 1; align-self: end; padding-bottom: 1px; font-size: 11px; white-space: nowrap; }
+.mail-marks { display: flex; flex-wrap: wrap; gap: 5px; }
+.mail-mark { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--t2); font-size: 11px; font-weight: 600; line-height: 16px; }
+.mail-mark.out { border-color: var(--line-strong); color: var(--ink); }
+.mail-mark.ok { border-color: transparent; background: var(--plus-bg); color: var(--plus); }
+.mail-mark.warn { border-color: transparent; background: var(--warn-bg); color: var(--warn); }
+.mail-mark.bad { border-color: transparent; background: var(--bad-bg); color: var(--bad); }
+.mail-mark.quiet { color: var(--muted); }
+.mail-auth { margin: -3px 0 0; font-family: var(--mono); font-size: 11px; }
+.mail-text { flex: 1; min-height: 64px; margin: 0 -14px; padding: 10px 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--t2); user-select: text; }
+.mail-text:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.mail-text:last-child { border-bottom: 0; padding-bottom: 0; } /* no notes, no attachments: no empty strip under a line */
+.mail-msg > .mail-state:only-child { margin-block: auto; }
+.mail-note { margin: 0; font-size: 11.5px; }
+.mail-files { display: grid; gap: 5px; }
+.mail-files-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+.mail-file { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
+.mail-file svg.ic { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.mail-file .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-file .small { flex: none; }
+.mail-file.gone .grow { color: var(--muted); }
+.mail-more { margin: 0; }

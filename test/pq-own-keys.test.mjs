@@ -16,6 +16,8 @@ import { chatKeyText, chatTextRequest, CHAT_ORIGINS } from '../src/core/chat-gua
 import { historyTextRequest, shieldedKeyText, claimBackText, PRIVATE_ORIGIN } from '../src/core/private-guard.js';
 import { historyKeyText } from '../src/core/private-tx-core.js';
 import { ownPrivateText, ownChatText, ownSeed, siteKeyTextOnly } from '../src/core/own-keys.js';
+import { mailKeyText, createText, keysFrom as mailKeysFrom } from '../src/core/mail-crypto.js';
+import { mailTextRequest } from '../src/core/mail-guard.js';
 import { keysFrom as chatKeysFrom, keyText as pageChatText } from '../src/private/app/lib/chat-crypto.js';
 import { keysFrom as shieldedKeysFrom, keyText as pageShieldedText } from '../src/private/app/lib/shielded-core.js';
 
@@ -111,6 +113,24 @@ test('sites: only the fixed key texts for the address itself, from their own ori
   assert.equal(siteKeyTextOnly(null, { owner: me }, 'nope'), false);
 });
 
+// audit T-2 (25 Dec 2026): OysBio Mail for an enrolled address. The mail key text is a seed like the chat text; the mailbox statement is
+// checked off chain only and background.js signs it only for the wallet's own mail key. email.oys.bio gets both, for the address itself.
+test('sites: the texts of OysBio Mail, from email.oys.bio, for the address itself, pass as key texts', () => {
+  const keyHex = stringToHex(mailKeyText(me));
+  const createHex = stringToHex(createText({ name: 'arnold07', address: me, bundleHash: '0x' + '11'.repeat(32), issued: 1798000000, chainId: 69797 }));
+  const mailOnly = (hex, origin, who = ME) => siteKeyTextOnly(historyTextRequest(hex, origin), chatTextRequest(hex, origin), who, mailTextRequest(hex, origin));
+  assert.equal(mailOnly(keyHex, 'https://email.oys.bio'), true, 'the mail key text');
+  assert.equal(mailOnly(createHex, 'https://email.oys.bio'), true, 'the mailbox statement');
+  assert.equal(mailOnly(keyHex, 'https://app.oys.bio'), false, 'email.oys.bio only');
+  assert.equal(mailOnly(keyHex, 'https://shop.example'), false);
+  assert.equal(mailOnly(stringToHex(mailKeyText(OTHER)), 'https://email.oys.bio'), false, 'the text of another address');
+  assert.equal(mailOnly(stringToHex(mailKeyText(me) + ' '), 'https://email.oys.bio'), false, 'not word for word');
+  assert.equal(mailOnly('0xefbbbf' + keyHex.slice(2), 'https://email.oys.bio'), false, 'a byte order mark before the text');
+  assert.equal(siteKeyTextOnly(null, { owner: me }, ME, { owner: me, kind: 'key' }), false, 'never two at once');
+  assert.equal(siteKeyTextOnly(null, null, ME, { owner: me, kind: 'other' }), false, 'only the two kinds of mail-guard.js');
+  assert.equal(siteKeyTextOnly(null, null, ME, { refuse: 'no' }), false);
+});
+
 // ---- the background, address enrolled ----
 test('enrolled: the wallet\'s own Chat page gets the chat seed; the keys are those of before the enrolment', async () => {
   await clean();
@@ -173,6 +193,41 @@ test('enrolled: every other text from those sites, a claim, and typed data stay 
   assert.equal((await pend()).length, 0);
   assert.equal(shop.error.code, 4100, JSON.stringify(shop));
   assert.ok(oth.error, JSON.stringify(oth));
+  assert.equal(chain.sent.length, 0);
+});
+
+// audit T-2 (25 Dec 2026): before the fix an enrolled address got 'pqRefused' for both texts, so it could not create or open its mailbox
+test('enrolled: email.oys.bio gets the mail key text and a mailbox statement for its own mail key signed after the usual question', async () => {
+  await clean();
+  await page('c-email', 'eth_requestAccounts', [], { origin: 'https://email.oys.bio' });
+  await ui('resolve', { id: (await pend())[0][0], approve: true });
+  const own = mailKeysFrom(await REF.signMessage({ message: mailKeyText(me) }), me).hash;
+  const issued = Math.floor(Date.now() / 1000);
+  const good = createText({ name: 'arnold07', address: me, bundleHash: own, issued, chainId: 69797 });
+  for (const [id, text] of [['m-key', mailKeyText(me)], ['m-create', good]]) {
+    await clean();
+    await page(id, 'personal_sign', [stringToHex(text), ME], { origin: 'https://email.oys.bio' });
+    const list = await pend();
+    assert.deepEqual(list.map(([, p]) => p.kind), ['sign'], id);
+    await ui('resolve', { id: list[0][0], approve: true });
+    const [a] = answers(id);
+    assert.equal(a.result, await refSig(text), `${id}: ${JSON.stringify(a.error)}`);
+  }
+  // a statement that names a mail key that is not this wallet's own is still refused when it is approved
+  await clean();
+  const bad = createText({ name: 'arnold07', address: me, bundleHash: '0x' + 'ab'.repeat(32), issued, chainId: 69797 });
+  await page('m-bad', 'personal_sign', [stringToHex(bad), ME], { origin: 'https://email.oys.bio' });
+  const list = await pend();
+  assert.deepEqual(list.map(([, p]) => p.kind), ['sign']);
+  await ui('resolve', { id: list[0][0], approve: true });
+  const [a] = answers('m-bad');
+  assert.ok(a.error, JSON.stringify(a));
+  assert.equal(a.result, undefined);
+  // any other text from email.oys.bio stays refused for an enrolled address
+  await clean();
+  await page('m-hello', 'personal_sign', [stringToHex('hello'), ME], { origin: 'https://email.oys.bio' });
+  assert.deepEqual((await pend()).map(([, p]) => p.kind), ['pqRefused']);
+  await clean();
   assert.equal(chain.sent.length, 0);
 });
 

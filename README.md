@@ -65,6 +65,9 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Send a share of a balance (25%, 50%, 75%, Max) and check it on a page of its own before it goes: the whole address,
   the fee, the total, and whether this wallet has paid the address before. Receive with a QR code, and see incoming and
   outgoing activity. A transaction you send reads Pending until its network confirms it.
+- **Pay** on the home screen: scan a QR code (in a tab of the wallet, read on your computer) or paste a payment
+  link, take a wallet name, pay for mail storage or an oysbio.com plan. Every payment opens the same review as Send.
+  Receive can put an exact amount, of OYS or of a token, in its QR code.
 
 **Know what you sign**
 - Connects to web pages (EIP-1193 and EIP-6963). Every request is explained in words before you approve it: token
@@ -85,17 +88,24 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   OysBio explorer and checked against their SHA-256 before they are used.
 
 **OysBio Chat (OysBio Chain Mainnet and Testnet)**
-- **Chat** is a tab of the home (Tokens, NFTs, Chat, Activity): the newest messages, one row per writer, and a count of
-  the new ones. A row, or Open Chat, opens the chat in the wallet's own window: write to any address on OysBio Chain.
-  A public message is plain text that anyone can read on the chain. A private message is locked on your computer for
-  the receiver and for you: only those two wallets can open it. Before it is locked, the receiver's key is checked
-  against the chat contract through the wallet's own node. Every message stays on the chain.
+- **Chat** is a tab of the home (Tokens, NFTs, Chat, Activity; on Mainnet also Email): the newest messages, one row
+  per writer, and a count of the new ones. A row, or Open Chat, opens the chat in the wallet's own window: write to any
+  address on OysBio Chain. A public message is plain text that anyone can read on the chain. A private message is
+  locked on your computer for the receiver and for you: only those two wallets can open it. Before it is locked, the
+  receiver's key is checked against the chat contract through the wallet's own node. Every message stays on the chain.
 - Your chat key is published once, with one transaction. It is made from one signature of a fixed text, which the
   wallet signs for its own Chat page, app.oys.bio and the OysBio explorers only, word for word. The chat page may call
   two functions of the chat contract (publish the account's own key, send a message) and pay the private vault, and
   nothing else; each transaction is shown first, with its fee, and sent from the account it shows.
 - A private message without coins goes through the OysBio relay, so it costs you nothing and the chain names neither
   side. In a browser, the relay takes messages only from this wallet and the OysBio sites.
+
+**OysBio Mail (OysBio Chain Mainnet)**
+- **Email** is a tab of the home on Mainnet, next to Chat: the newest messages of the account's name@oys.bio
+  mailbox. While the wallet is unlocked it reads the mail from the chain through the RPC set for OysBio Chain and
+  opens it on your computer with keys made from one signature, which are never kept. A message is shown as plain
+  text only. Writing, replying and attachments open email.oys.bio. New mail is counted in the notifications without
+  the sender, the subject or the text.
 
 **Notifications**
 - Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
@@ -154,7 +164,7 @@ permissions scan and Swap are on OysBio Chain.
 
 | | |
 | :-- | :-- |
-| **Keys at rest** | Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived from your password with PBKDF2-SHA-256 (600,000 rounds) |
+| **Keys at rest** | Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived from your password with PBKDF2-SHA-256 (1,000,000 rounds) |
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
 | **Permissions** | `storage`, `alarms` and `sidePanel`; `notifications` only when you turn on alerts of the computer (Chrome asks you then). Host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |

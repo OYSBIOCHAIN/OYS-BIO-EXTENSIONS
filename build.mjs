@@ -17,6 +17,8 @@ const STORE = process.argv.includes('--store');
 const common = { bundle: true, minify: true, target: 'chrome111', legalComments: 'none', logLevel: 'warning', define: { __OYS_SOON__: STORE ? 'false' : 'true' } };
 await build({ ...common, entryPoints: [path.join(SRC, 'background.js'), path.join(SRC, 'popup.js')], outdir: OUT, format: 'esm' });
 await build({ ...common, entryPoints: [path.join(SRC, 'content.js'), path.join(SRC, 'inpage.js')], outdir: OUT, format: 'iife' });
+// Pay → Scan a QR code: the decoder is its own file, loaded by that screen alone (popup.js imports it only at run time)
+await build({ ...common, entryPoints: [path.join(SRC, 'qr-decode.js')], outdir: OUT, format: 'esm' });
 await buildPrivate(OUT, common);
 for (const f of ['manifest.json', 'popup.html', 'popup.css']) fs.copyFileSync(path.join(SRC, f), path.join(OUT, f));
 for (const f of fs.readdirSync(path.join(SRC, 'icons'))) fs.copyFileSync(path.join(SRC, 'icons', f), path.join(OUT, 'icons', f));
@@ -25,4 +27,4 @@ for (const f of fs.readdirSync(path.join(SRC, 'fonts'))) fs.copyFileSync(path.jo
 
 fs.writeFileSync(path.join(HERE, '.build.json'), JSON.stringify({ store: STORE, version: JSON.parse(fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8')).version, at: new Date().toISOString() }) + '\n');
 const size = (f) => `${f} ${(fs.statSync(path.join(OUT, f)).size / 1024).toFixed(0)} KB`;
-console.log(`wallet/dist: ${['background.js', 'popup.js', 'content.js', 'inpage.js', 'private.js', 'private.css', 'private-worker.js'].map(size).join(', ')}`);
+console.log(`wallet/dist: ${['background.js', 'popup.js', 'content.js', 'inpage.js', 'qr-decode.js', 'private.js', 'private.css', 'private-worker.js'].map(size).join(', ')}`);
