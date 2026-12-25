@@ -9,6 +9,7 @@ import { allViewNetworks } from './core/all-networks.js';
 import { combinedOys, planSend, maxSend } from './core/combined.js';
 import { swapRecipient } from './core/own-vault.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
+import { activityState, lookUp, withChanges } from './core/activity-status.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
 import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
@@ -151,9 +152,36 @@ async function viewState() {
   };
 }
 
-async function recordActivity(entry) {
-  const l = await local();
-  await L.set({ activity: [entry, ...l.activity].slice(0, MAX_ACTIVITY) });
+// The wallet's own list of what it sent, one write at a time: a look at the receipts never drops an entry written meanwhile.
+let activityQueue = Promise.resolve();
+function activityTurn(fn) {
+  const run = activityQueue.then(fn);
+  activityQueue = run.catch(() => {});
+  return run;
+}
+// written when the RPC takes the signed transaction, which is not yet the network taking it: pending until the receipt of
+// its network says more (0.10.20, core/activity-status.js)
+function recordActivity(entry) {
+  return activityTurn(async () => {
+    const l = await local();
+    await L.set({ activity: [{ ...entry, status: 'pending' }, ...l.activity].slice(0, MAX_ACTIVITY) });
+  });
+}
+// A look at the receipts of pending entries: an hour after each send, three at a time (core/activity-status.js), through the
+// RPC of the entry's own network, with a short wait and no retries. One look at a time; nothing else is read or sent.
+const RECEIPT_WAIT = 8000;
+let activityLook = null;
+function lookActivity(first) {
+  activityLook = activityLook || (async () => {
+    const l = await local();
+    const changes = await lookUp(l.activity, (e) => {
+      const n = networkByKey(e.network, l.customNetworks, l.rpcOverrides);
+      if (!n) throw new Error('This network is no longer in the wallet.');
+      return createPublicClient({ chain: chainOf(n), transport: http(n.rpc, { timeout: RECEIPT_WAIT, retryCount: 0 }) }).request({ method: 'eth_getTransactionReceipt', params: [e.hash] });
+    }, { first });
+    if (changes.size) await activityTurn(async () => L.set({ activity: withChanges((await local()).activity, changes) }));
+  })().finally(() => { activityLook = null; });
+  return activityLook;
 }
 
 // An RPC must answer, and with the chain id of the network it is set for, before the wallet uses it.
@@ -2292,6 +2320,17 @@ const uiActions = {
       return { rows: null, address };
     }
   },
+  // the receipts of the wallet's own pending entries (0.10.20): the popup asks a few times while it shows one; each look is
+  // bounded (core/activity-status.js) and passive (it does not keep the wallet unlocked). hash: the send the popup waits for.
+  async activityCheck({ hash } = {}) {
+    const { address } = await current();
+    if (!address) throw new Error('Unlock the wallet first.');
+    const want = typeof hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(hash) ? hash : undefined;
+    await lookActivity(want).catch(() => {});
+    const l = await local();
+    const e = want ? l.activity.find((a) => same(a.hash, want)) : null;
+    return { activity: l.activity.filter((a) => a.network === l.network), state: e ? activityState(e) : null };
+  },
   async nftMedia({ token, tokenId, kind }) {
     const { address, l } = await current();
     if (!address) throw new Error('Unlock the wallet first.');
@@ -2515,7 +2554,8 @@ const uiActions = {
     try {
       const p = await mainnetApi('/prices');
       if (!p || typeof p !== 'object' || !p.assets || typeof p.assets !== 'object' || !p.fiat || typeof p.fiat !== 'object') throw new Error('bad answer');
-      priceCache.body = { source: String(p.source || ''), stale: !!p.stale, updatedAt: Number(p.updatedAt) || null, readAt: t, fiat: p.fiat, assets: p.assets };
+      // fiatStale: the exchange rates were not refreshed for an hour (the dollar prices may still be fresh); continuous audit 25 Dec 2026
+      priceCache.body = { source: String(p.source || ''), stale: !!p.stale, fiatStale: p.fiatStale === true, updatedAt: Number(p.updatedAt) || null, readAt: t, fiat: p.fiat, assets: p.assets };
       priceCache.at = t;
     } catch (e) {
       if (!priceCache.body) throw new Error('Prices are not available right now.');
@@ -2549,7 +2589,10 @@ const uiActions = {
     // the quantum vault's journals stay (they hold no secret): restored with the same words, a one-time key that has
     // already signed a transfer still refuses to sign a different one. Inside quantumLocked: a vault transfer that is
     // being signed finishes its journal first.
-    await quantumLocked(async () => {
+    // Inside activityTurn too: a receipt look that is writing its result finishes first, so it cannot put the erased
+    // wallet's entries back afterwards (continuous audit 25 Dec 2026, round 2). Nested this way round: nothing that holds
+    // an activity turn waits for quantumLocked.
+    await quantumLocked(() => activityTurn(async () => {
       const all = await L.get(null);
       const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k === QJ_LEGACY || k.startsWith(QJ_PREFIX)));
       await L.clear();
@@ -2562,7 +2605,7 @@ const uiActions = {
       pqCache.clear();
       ownVaults = { key: '', map: null };
       if (Object.keys(keep).length) await L.set(keep);
-    });
+    }));
     await watch.show([]); // the list of what came in went with the session
     await broadcast('accountsChanged', null);
     return {};
@@ -2809,7 +2852,7 @@ async function handleRpc(msg, sender) {
   }
 }
 
-const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview']);
+const PASSIVE = new Set(['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck']);
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg || sender.id !== chrome.runtime.id) return false;
   if (msg.type === 'oys-ui') {
@@ -2874,6 +2917,8 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   if (idleTooLong(await local(), s)) await lock();
   // what came in for the account (0.10.0): with the same alarm, so the worker wakes no more often than before
   await watch.look().catch(() => {});
+  // the receipts of what the wallet sent and the network has not confirmed yet (0.10.20): the same alarm, a few at a time
+  await lookActivity().catch(() => {});
 });
 
 // whether the browser allows alerts of the computer (the optional permission)

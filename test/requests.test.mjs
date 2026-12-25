@@ -7,6 +7,7 @@ import { load, ui, page, L, S, ev, toTabs, chain, RPC, sleep, server } from './f
 import { showHidden, signInProblem, describeLocal } from '../src/core/requests.js';
 import { permitLines } from '../src/core/permits.js';
 import { fitsAsset } from '../src/core/bridge.js';
+import * as AS from '../src/core/activity-status.js';
 
 after(() => { server.close(); setTimeout(() => process.exit(), 50).unref(); });
 
@@ -22,7 +23,7 @@ await load('background.js', 'bg.mjs');
 await ui('create', { password: 'a-long-password-1' });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
 chrome.runtime.sendMessage = async (m) => ui(m.action, m.args);
-await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__t={approveScreen,describeHtml,set:(s)=>{st=s;}};', loader: 'js' })); } }]);
+await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__t={approveScreen,describeHtml,activityHtml,pxNote,set:(s)=>{st=s;},feed:(f)=>{feed=f;},px:(p)=>{px=p;}};', loader: 'js' })); } }]);
 const me = (await ui('state')).accounts[0].address;
 const pend = async () => Object.entries((await S.get('pending')).pending || {});
 const first = async () => (await pend())[0][0];
@@ -378,7 +379,7 @@ test('WC6: every order inside a Seaport BulkOrder gets words', () => {
 test('WC1/WC3/WC4/WC5: the approval window is no use of the wallet; a hash that decodes is still a hash; no Confirm without a fee limit', () => {
   const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
   const pop = fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8');
-  assert.match(bg, /new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview'\]\)/);
+  assert.match(bg, /new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck'\]\)/); // 0.10.20: reading receipts is passive too
   assert.match(pop, /call\(approveMode \? 'peek' : 'state'\)/);
   assert.match(pop, /const feeRead = \(id\) => \{[^}]*feeShown\.maxFee != null/);
   // the hash test: text that decodes only with U+FFFD is not readable text
@@ -526,4 +527,158 @@ test('E2 (audit 25 Dec 2026): a Safe approval asked on another network says so o
   assert.ok(!h.includes('id="moved"'), 'no moved note on the same network');
   assert.ok(h.includes(`id="pq-safe-net">${s.network.name}<`));
   await clean();
+});
+
+// ---- continuous audit 25 Dec 2026, round 2 (0.10.20): a transaction the RPC took is pending until the receipt of its network says more ----
+const TX = (n) => '0x' + String(n).padStart(64, 'b');
+const BLOCK = { blockHash: '0x' + '1'.repeat(64), blockNumber: '0x11' };
+const T0 = 1_800_000_000_000;
+
+test('activity (0.10.20): a pending entry becomes confirmed (status 1) or failed (status 0) by its receipt', async () => {
+  const list = [{ hash: TX(1), network: 'x', at: T0 - 1000, status: 'pending' }, { hash: TX(2), network: 'x', at: T0 - 2000, status: 'pending' }];
+  const rc = { [TX(1)]: { ...BLOCK, status: '0x1' }, [TX(2)]: { ...BLOCK, status: '0x0' } };
+  const out = AS.withChanges(list, await AS.lookUp(list, async (e) => rc[e.hash], { now: T0 }));
+  assert.deepEqual(out.map((e) => AS.activityState(e, T0)), ['confirmed', 'failed']);
+  assert.deepEqual(AS.dueEntries(out, T0), [], 'nothing is asked again');
+  assert.equal(AS.receiptState({ blockHash: null, blockNumber: null, status: null }), null, 'a receipt outside a block is no answer');
+});
+
+test('activity (0.10.20): without a receipt it stays pending for an hour, then reads "Not confirmed" (never "Failed"), after one last look', async () => {
+  const e = { hash: TX(3), network: 'x', at: T0 - 5 * 60_000, status: 'pending' };
+  let asked = 0;
+  const none = async () => { asked++; return null; };
+  let out = AS.withChanges([e], await AS.lookUp([e], none, { now: T0 }));
+  assert.deepEqual([AS.activityState(out[0], T0), asked, out[0].late], ['pending', 1, undefined]);
+  const later = e.at + AS.LOOK_FOR;
+  assert.equal(AS.activityState(out[0], later), 'unconfirmed');
+  out = AS.withChanges(out, await AS.lookUp(out, none, { now: later }));
+  assert.deepEqual([asked, out[0].late, out[0].status], [2, true, 'pending'], 'the last look is spent');
+  out = AS.withChanges(out, await AS.lookUp(out, none, { now: later + 3_600_000 }));
+  assert.equal(asked, 2, 'and it is not asked again and again');
+  assert.equal(AS.activityState(out[0], later + 3_600_000), 'unconfirmed');
+  // the last look still takes a receipt that came late
+  const f = { ...e, hash: TX(4) };
+  const got = AS.withChanges([f], await AS.lookUp([f], async () => ({ ...BLOCK, status: '0x1' }), { now: later }));
+  assert.equal(AS.activityState(got[0], later), 'confirmed');
+});
+
+test('activity (0.10.20): entries of older versions (no status) read as sent and are never looked up; a silent RPC leaves pending without throwing', async () => {
+  const old = { hash: TX(5), network: 'x', at: T0 - 1000, to, value: '1', data: false };
+  let asked = 0;
+  assert.equal(AS.activityState(old, T0), 'sent');
+  assert.equal(AS.activityState(old, T0 + 86_400_000), 'sent', 'never pending, never not confirmed');
+  assert.equal((await AS.lookUp([old], async () => { asked++; return null; }, { now: T0 })).size, 0);
+  assert.equal(asked, 0);
+  // five pending: three receipts per look, the one the popup waits for first; an RPC error changes nothing and throws nothing
+  const list = [0, 1, 2, 3, 4].map((i) => ({ hash: TX(10 + i), network: 'x', at: T0 - i * 1000, status: 'pending' }));
+  const seen = [];
+  const ch = await AS.lookUp(list, async (e) => { seen.push(e.hash); throw new Error('request timed out'); }, { now: T0, first: TX(14) });
+  assert.deepEqual([ch.size, seen.length, seen[0]], [0, AS.LOOKS_AT_ONCE, TX(14)]);
+  assert.deepEqual(AS.withChanges(list, ch), list);
+  // an entry written while a look was out is kept
+  const ok = await AS.lookUp(list, async () => ({ ...BLOCK, status: '0x1' }), { now: T0 });
+  const out = AS.withChanges([{ hash: TX(20), network: 'x', at: T0, status: 'pending' }, ...list], ok);
+  assert.deepEqual([out.length, out[0].status, out.filter((x) => x.status === 'confirmed').length], [6, 'pending', 3]);
+});
+
+test('activity (0.10.20): the background records a send as pending and reads its receipt through the RPC of its network', async () => {
+  await clean();
+  const prev = chain.answer;
+  const rc = new Map();
+  let reads = 0;
+  chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' ? (reads++, rc.has(m.params[0]) ? rc.get(m.params[0]) : null) : prev ? prev(m) : undefined);
+  chain.nonce = () => chain.sent.length; // a nonce of its own for every send, so every transaction has a hash of its own
+  try {
+    await L.set({ activity: [] });
+    const send = async (id) => { await pay(id); await ui('resolve', { id: await first(), approve: true }); return answers(id)[0].result; };
+    const h1 = await send('act1');
+    assert.equal(chain.sent.length, 1);
+    const at = async () => (await L.get('activity')).activity;
+    assert.deepEqual([(await at())[0].hash, (await at())[0].status], [h1, 'pending'], 'written pending when the RPC took it');
+    let r = await ui('activityCheck', { hash: h1 });
+    assert.deepEqual([r.ok, r.state, reads], [true, 'pending', 1], 'no receipt yet: still pending');
+    rc.set(h1, { ...BLOCK, status: '0x1', transactionHash: h1 });
+    r = await ui('activityCheck', { hash: h1 });
+    assert.equal(r.state, 'confirmed');
+    assert.equal(r.activity.find((t) => t.hash === h1).status, 'confirmed', 'the list the popup gets says so');
+    const h2 = await send('act2'); // no clean() in between: every send gets a hash of its own
+    rc.set(h2, { ...BLOCK, status: '0x0', transactionHash: h2 });
+    assert.equal((await ui('activityCheck', { hash: h2 })).state, 'failed');
+    // the RPC answers with an error: pending, and the popup gets an answer, not an error
+    const h3 = await send('act3');
+    assert.equal(new Set([h1, h2, h3]).size, 3);
+    chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' ? (reads++, { error: { code: -32000, message: 'busy' } }) : prev ? prev(m) : undefined);
+    r = await ui('activityCheck', { hash: h3 });
+    assert.deepEqual([r.ok, r.error, r.state], [true, undefined, 'pending']);
+    // an hour went by without a receipt: one last look, then "Not confirmed" and no more reads
+    chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' ? (reads++, null) : prev ? prev(m) : undefined);
+    await L.set({ activity: (await at()).map((t) => (t.hash === h3 ? { ...t, at: Date.now() - 2 * AS.LOOK_FOR } : t)) });
+    const before = reads;
+    assert.equal((await ui('activityCheck', { hash: h3 })).state, 'unconfirmed');
+    assert.equal(reads, before + 1);
+    await ui('activityCheck', { hash: h3 });
+    assert.equal(reads, before + 1, 'not read again');
+    // entries of older versions stay as they were
+    await L.set({ activity: [{ hash: TX(30), network: (await ui('state')).network.key, from: me, to, value: '1', at: Date.now(), data: false }] });
+    r = await ui('activityCheck', { hash: TX(30) });
+    assert.deepEqual([r.state, r.activity[0].status, reads], ['sent', undefined, before + 1]);
+  } finally { chain.answer = prev; chain.nonce = null; await L.set({ activity: [] }); await clean(); }
+});
+
+test('activity (0.10.20): the list says Pending, Failed and Not confirmed; older entries and confirmed ones read as before', async () => {
+  const s = await ui('state');
+  const row = (n, extra) => ({ hash: TX(n), network: s.network.key, from: me, to, value: '1000000000000000000', at: Date.now() - 60_000, data: false, ...extra });
+  __t.set({ ...s, activity: [row(40, { status: 'pending' }), row(41, { status: 'failed' }), row(42, { status: 'pending', at: Date.now() - 2 * AS.LOOK_FOR }), row(43, { status: 'confirmed' }), row(44, {})] });
+  __t.feed({ rows: null, address: me, local: true });
+  const html = __t.activityHtml();
+  const items = html.split('<a class="item"').slice(1).map((x) => words('<a' + x));
+  assert.equal(items.length, 5);
+  assert.match(items[0], /^Sent Pending to 0x0000…00AA/);
+  assert.match(items[1], /^Sent Failed /);
+  assert.match(items[2], /^Sent Not confirmed /);
+  assert.match(items[3], /^Sent to /);
+  assert.match(items[4], /^Sent to /);
+  assert.ok(!/Failed/.test(items[2]), 'not confirmed is never called failed');
+  assert.match(html.split('<a class="item"')[2], /class="fi failed"/);
+  assert.match(html, /class="tag st bad" title="In a block, but it failed: only the network fee was paid\.">Failed</);
+  // the same rows where the explorer is not reachable on OysBio Chain
+  __t.feed({ rows: null, address: me });
+  assert.match(words(__t.activityHtml()), /Sent Pending .*Sent Failed .*Sent Not confirmed/);
+});
+
+test('activity (0.10.20): the popup asks only a few times, passively, and the note after Send says what is known', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const pop = fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8');
+  assert.match(bg, /const PASSIVE = new Set\(\[[^\]]*'activityCheck'[^\]]*\]\);/, 'reading receipts does not keep the wallet unlocked');
+  assert.match(bg, /http\(n\.rpc, \{ timeout: RECEIPT_WAIT, retryCount: 0 \}\) \}\)\.request\(\{ method: 'eth_getTransactionReceipt'/, 'the RPC of its own network, one try');
+  assert.match(bg, /await watch\.look\(\)\.catch\(\(\) => \{\}\);\s*\/\/[^\n]*\n\s*await lookActivity\(\)\.catch\(\(\) => \{\}\);/, 'the alarm of the minute, no new timer');
+  assert.match(pop, /let actLooks = 12;/);
+  assert.match(pop, /setTimeout\(res, 5000\)/);
+  assert.doesNotMatch(pop, /text: `Sent\. Transaction \$\{short\(r\.hash\)\}`/, 'no longer "Sent." before the network took it');
+  assert.match(pop, /text: `Sent to the network\. Transaction \$\{short\(r\.hash\)\} is pending\.`, hash: r\.hash/);
+  assert.match(pop, /text: `Confirmed\. Transaction \$\{short\(want\)\}`/);
+  assert.match(pop, /The transaction failed on the network: only the network fee was paid\./);
+  assert.match(pop, /t\.status !== 'failed' && same\(t\.to, to\)/, 'a failed payment is not "Paid from this wallet"');
+});
+
+test('prices (continuous audit 25 Dec 2026): exchange rates not refreshed for an hour are passed on, and values in another currency say so', async () => {
+  const real = globalThis.fetch, realNow = Date.now;
+  const t0 = realNow();
+  Date.now = () => t0 + 120_000; // past the cache of a minute left by the tests above
+  globalThis.fetch = async (u, o) => (String(u).includes('/prices')
+    ? new Response(JSON.stringify({ source: 'market', stale: false, fiatStale: true, fiatUpdatedAt: 1, updatedAt: 1, fiat: { usd: 1, eur: 0.9 }, assets: { eth: { usd: 3000 } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    : real(u, o));
+  let p;
+  try { p = await ui('prices'); } finally { globalThis.fetch = real; Date.now = realNow; }
+  assert.deepEqual([p.stale, p.fiatStale], [false, true]);
+  const s = await ui('state');
+  __t.px(p);
+  __t.set({ ...s, fiat: 'eur' });
+  assert.equal(words(__t.pxNote()), 'Prices: market, exchange rates may be out of date');
+  __t.set({ ...s, fiat: 'usd' });
+  assert.equal(words(__t.pxNote()), 'Prices: market', 'values in dollars use no rate');
+  __t.px({ ...p, fiatStale: false });
+  __t.set({ ...s, fiat: 'eur' });
+  assert.equal(words(__t.pxNote()), 'Prices: market');
+  __t.px(null);
 });

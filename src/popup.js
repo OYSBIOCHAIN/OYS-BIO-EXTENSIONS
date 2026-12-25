@@ -1,11 +1,12 @@
 import qrcode from 'qrcode-generator';
 import MARKET from './core/market-assets.json';
-import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf } from './core/portfolio-core.js';
+import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf, ratesOld } from './core/portfolio-core.js';
 import { combineAll, sendAssetChoices } from './core/all-networks.js';
 import { passwordStrength } from './core/vault.js';
 import { permitLines } from './core/permits.js';
 import { normalizeName, isValidName, suggestionCandidates, minePow, nameDifficulty } from './core/names.js';
 import { statusWords, recipientKind, expiryWords, transferWarning, isPermanentExpiry } from './core/names-net.js';
+import { activityState } from './core/activity-status.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 
 const app = document.getElementById('app');
@@ -389,7 +390,9 @@ const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" t
 function pxNote() {
   if (!px) return '';
   const when = px.stale && px.readAt ? `, read ${new Date(px.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
-  return `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? `, may be out of date${esc(when)}` : ''}</span>`;
+  // values in another currency whose exchange rates were not refreshed for an hour say so too (continuous audit 25 Dec 2026)
+  const rates = !px.stale && ratesOld(px, st.fiat) ? ', exchange rates may be out of date' : '';
+  return `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? `, may be out of date${esc(when)}` : ''}${rates}</span>`;
 }
 function tokensHtml() {
   if (!pf) return '<div class="skeleton"></div><div class="skeleton"></div>';
@@ -405,13 +408,25 @@ function nftsHtml() {
   loadMedia(pf.nfts);
   return `<div class="grid">${pf.nfts.map((x, i) => `<button class="nft c${tone(x.token)}" data-act="nft" data-index="${i}" type="button">${nftArt(x)}<span class="nft-meta"><b>${esc((media.get(mediaKey(x)) || {}).name || x.name)}</b><span>#${esc(x.tokenId.length > 10 ? x.tokenId.slice(0, 8) + '…' : x.tokenId)}${x.kind === 'ERC-1155' && x.amount !== '1' ? ` · ×${esc(x.amount)}` : ''}</span></span></button>`).join('')}</div>`;
 }
+// the wallet's own entries, where no explorer list is read: what the receipt of its network said (0.10.20, core/activity-status.js);
+// entries of older versions, without a status, read as before
+const STATE_TAG = {
+  pending: ['', 'Pending', 'Sent to the network, not in a block yet.'],
+  failed: [' bad', 'Failed', 'In a block, but it failed: only the network fee was paid.'],
+  unconfirmed: ['', 'Not confirmed', 'No receipt within an hour: the network may have dropped it. Look before you send it again.'],
+};
+function localRow(t) {
+  const s = activityState(t);
+  const tag = STATE_TAG[s];
+  return `<a class="item" ${st.network.explorer ? `href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"` : ''}><span class="fi${s === 'failed' ? ' failed' : ''}">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}${tag ? ` <span class="tag st${tag[0]}" title="${tag[2]}">${tag[1]}</span>` : ''}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount${s === 'failed' ? ' muted' : ''}">-${esc(units(t.value))}</span></a>`;
+}
 function activityHtml() {
   const me = st.accounts[st.selected].address;
   if (feed === null) return '<div class="skeleton"></div><div class="skeleton"></div>';
   const rows = feed.rows;
   if (!rows) {
     if (!st.activity.length) return empty('clock', feed.local ? `What you send from this wallet on ${esc(st.network.name)} appears here.` : 'The explorer is not reachable right now.');
-    return st.activity.map((t) => `<a class="item" ${st.network.explorer ? `href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"` : ''}><span class="fi">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount">-${esc(units(t.value))}</span></a>`).join('');
+    return st.activity.map(localRow).join('');
   }
   if (!rows.length) return empty('clock', 'Your transactions appear here.');
   return rows.map((t) => {
@@ -499,7 +514,7 @@ function amountWorth(amount, token) {
 }
 // Only payments made by this wallet count as "sent before" and are offered again: the explorer's list is not asked,
 // because anybody can put a look-alike address into it (address poisoning).
-const sentBefore = (to) => (st.activity || []).find((t) => t.to && !t.data && same(t.to, to));
+const sentBefore = (to) => (st.activity || []).find((t) => t.to && !t.data && t.status !== 'failed' && same(t.to, to));
 function whoHtml(to, vault = false) {
   const v = String(to || '').trim();
   if (!v) return '';
@@ -2202,7 +2217,7 @@ function loadPqLine(key) {
 async function loadAssets(force) {
   if (allNow()) return loadAll(force);
   const key = `${st.network.key}:${st.selected}:${st.accounts[st.selected].address}`;
-  if (key !== pfKey) { pf = null; feed = null; tot = null; pqL = null; splitOpen = false; pfKey = key; } else if (!force && pf && feed) { if (!pqL) loadPqLine(key); return; }
+  if (key !== pfKey) { pf = null; feed = null; tot = null; pqL = null; splitOpen = false; pfKey = key; } else if (!force && pf && feed) { if (!pqL) loadPqLine(key); watchActivity(key); return; }
   let first = !pf;
   const paint = () => {
     if (key !== pfKey) return;
@@ -2230,7 +2245,45 @@ async function loadAssets(force) {
   if (st.network.oysbio) call('oysTotal').then((r) => { if (key === pfKey) { tot = { ...r, key }; paint(); } }).catch(() => { if (key === pfKey) { tot = null; paint(); } });
   // prices are the same for every network and account; a failure only leaves the values out
   if (!st.network.testnet) call('prices').then((r) => { px = r; paint(); }).catch(() => {});
-  call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); });
+  call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); }).then(() => watchActivity(key));
+}
+
+// What the wallet sent and the network has not confirmed yet (0.10.20): while the popup shows the account, the background reads
+// the receipts (three at a time, core/activity-status.js) every 5 s, at most 12 times after each send or opening; then the alarm
+// of the minute goes on. The list and the note of the send say what is known.
+let actLooks = 12;
+let actWatch = null;
+const actPending = () => (st.activity || []).some((t) => activityState(t) === 'pending');
+function paintActivity() {
+  const l = document.getElementById('list');
+  if (l && view.name === 'home' && tab === 'activity' && !allNow()) l.innerHTML = listHtml();
+}
+function watchActivity(key) {
+  if (actWatch || !actPending()) return;
+  actWatch = (async () => {
+    while (actLooks > 0 && key === pfKey && view.name === 'home' && st.unlocked && actPending()) {
+      actLooks--;
+      const was = new Map((st.activity || []).map((t) => [t.hash, activityState(t)]));
+      const want = note && note.hash;
+      const r = await call('activityCheck', want ? { hash: want } : {}).catch(() => null);
+      if (!r || key !== pfKey) break;
+      st.activity = r.activity;
+      const done = r.activity.some((t) => was.get(t.hash) === 'pending' && activityState(t) !== 'pending');
+      if (want && note && note.hash === want && (r.state === 'confirmed' || r.state === 'failed') && view.name === 'home' && !busy) {
+        note = r.state === 'failed'
+          ? { kind: 'bad', text: `The transaction failed on the network: only the network fee was paid. Transaction ${short(want)}` }
+          : { kind: 'ok', text: `Confirmed. Transaction ${short(want)}` };
+        // the balances and the list are read again now that the network took it (or not)
+        pf = null; feed = null; tot = null;
+        await render().catch(() => {});
+      } else {
+        // the explorer list (OysBio Chain) is read again once a send is in a block
+        if (done && feed && feed.rows) call('activityFeed').then((f) => { if (key === pfKey && f.rows) { feed = f; paintActivity(); } }).catch(() => {});
+        paintActivity();
+      }
+      if (actPending()) await new Promise((res) => setTimeout(res, 5000));
+    }
+  })().finally(() => { actWatch = null; });
 }
 
 // a request the wallet cannot draw can still be rejected, and never stands in the way of the others (0.9.2)
@@ -2742,10 +2795,14 @@ app.addEventListener('click', async (e) => {
       }
       // shown as hybrid only once oys_pqAccount says so (section 8.9): re-read for up to a minute
       await go('pqHybrid', { pqWait: r.hash });
-      note = { kind: 'ok', text: `Sent. Transaction ${short(r.hash)}. Waiting for the network…` };
+      note = { kind: 'ok', text: `Sent to the network. Transaction ${short(r.hash)} is pending.` };
       const want = view;
       for (let i = 0; i < 20 && view === want; i++) {
         await new Promise((res) => setTimeout(res, 3000));
+        // a transaction that failed in its block is said so at once (0.10.20); its receipt is read like any other
+        const chk = await call('activityCheck', { hash: r.hash }).catch(() => null);
+        if (view !== want) break;
+        if (chk && chk.state === 'failed') { view.pq = null; note = { kind: 'bad', text: `The transaction failed on the network: only the network fee was paid. Transaction ${short(r.hash)}` }; return render(); }
         const info = await call('pqInfo').catch(() => null);
         if (view !== want || !info) continue;
         const ok = act === 'pq-enrol' ? info.view === 'hybrid' : info.status && info.status !== (q.status || '');
@@ -3316,7 +3373,8 @@ app.addEventListener('submit', async (e) => {
           const hs = [r.vault && r.vault.hash ? `vault ${short(r.vault.hash)}` : '', r.account && r.account.hash ? `account ${short(r.account.hash)}` : ''].filter(Boolean).join(', ');
           note = r.stopped ? { kind: 'bad', text: `The vault part failed inside the vault (${short(r.vault.hash)}); its coins stayed there. The account part was not sent.` }
             : r.accountError ? { kind: 'bad', text: `The vault part was sent (${short(r.vault.hash)}). The account part was not: ${r.accountError}` }
-              : { kind: 'ok', text: `Sent. ${hs}` };
+              : { kind: 'ok', text: `Sent to the network, pending: ${hs}` };
+          actLooks = 12;
           return render();
         }
         try { r = await call('send', { from: shown(), ...args, network: view.net, maxFee: view.quote.maxFee }); } catch (e) { view.quote = null; throw e; }
@@ -3324,7 +3382,8 @@ app.addEventListener('submit', async (e) => {
         pf = null; feed = null; tot = null;
         tab = 'activity';
         await go('home');
-        note = { kind: 'ok', text: `Sent. Transaction ${short(r.hash)}` };
+        note = { kind: 'ok', text: `Sent to the network. Transaction ${short(r.hash)} is pending.`, hash: r.hash };
+        actLooks = 12;
         return render();
       }
     }
@@ -3365,6 +3424,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (was) note = { kind: 'bad', text: 'The network changed while you were reviewing. Check the network and review again.' };
     if (view.name === 'approvals') go('approvals').catch(() => {});
     else render().catch(() => {});
+  }
+  // the alarm of the minute read a receipt while the list is shown (0.10.20): the entry says so without a new screen
+  else if (area === 'local' && changes.activity && st && st.unlocked && st.network && !busy && view && view.name === 'home') {
+    st.activity = (changes.activity.newValue || []).filter((t) => t.network === st.network.key);
+    paintActivity();
   }
 });
 

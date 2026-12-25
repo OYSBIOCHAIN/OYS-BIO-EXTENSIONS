@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.20 — 2026-12-25
+
+- A transaction the wallet sends reads Pending until its network has put it in a block. The wallet reads the receipt through the RPC of that transaction's own network (no new host): the entry then reads Confirmed, or Failed (only the network fee was paid). Without a receipt after an hour it reads Not confirmed, never Failed. The note after Send, hybrid-account enrolment and key rotation use the same words. Entries written by older versions read as sent, as before, and a failed send is not counted as an earlier payment to that address.
+- When the chosen currency is not US dollars and its exchange rates are more than an hour old, the note under the total says that exchange rates may be out of date. Dollar values are not affected.
+- Erase this wallet waits for a receipt check that is still saving its result, so the activity of the erased wallet cannot come back afterwards.
+- No new permission.
+
 ## 0.10.19 — 2026-12-25
 
 - The line under the home buttons counts new messages again on networks without a Chat tab (other networks and All networks), where the wallet's icon still counts them; on OysBio networks it stays for private transfers.

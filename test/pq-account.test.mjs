@@ -141,6 +141,23 @@ test('E1 (audit 25 Dec 2026): "Erase this wallet" forgets the hybrid keys of the
   assert.match(reset, /ownVaults = \{ key: '', map: null \};/, 'and the vault addresses made from the erased phrases');
 });
 
+test('continuous audit 25 Dec 2026, round 2: "Erase this wallet" clears the storage inside the activity queue, so a receipt look cannot write the erased entries back', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const start = bg.indexOf('  async reset({ confirm }) {');
+  assert.ok(start > 0, 'the reset action is found');
+  const reset = bg.slice(start, bg.indexOf('\n  },\n', start));
+  assert.match(reset, /await quantumLocked\(\(\) => activityTurn\(async \(\) => \{[^]*await L\.clear\(\);[^]*\}\)\);/, 'the storage is cleared inside one activity turn');
+  // every write of the activity list goes through the same queue
+  const writes = bg.match(/L\.set\(\{ activity:/g) || [];
+  assert.equal(writes.length, 2, 'two writers of the activity list: recordActivity and the receipt look');
+  assert.match(bg, /function recordActivity\(entry\) \{\s+return activityTurn\(/, 'recordActivity writes in a turn');
+  assert.match(bg, /if \(changes\.size\) await activityTurn\(async \(\) => L\.set\(\{ activity: withChanges\(\(await local\(\)\)\.activity, changes\) \}\)\);/, 'the receipt look writes in a turn and reads the list again inside it');
+  // nothing that holds an activity turn waits for quantumLocked (no deadlock): the turn inside reset does not call it
+  const turn = reset.slice(reset.indexOf('activityTurn(async () => {'), reset.lastIndexOf('}));'));
+  assert.ok(turn.length > 0, 'the turn of reset is found');
+  assert.doesNotMatch(turn, /quantumLocked\(/, 'the turn of reset does not wait for quantumLocked');
+});
+
 test('the private pool unlock: only the request the wallet accepts for everyone, from app.oys.bio, word for word', () => {
   const ok = balanceTyped(69798);
   assert.ok(ok, 'the Testnet pool has a pinned entrypoint');

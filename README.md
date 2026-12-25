@@ -64,7 +64,7 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 - Copy the address of any account in the list without switching to it. Each account has its own mark.
 - Send a share of a balance (25%, 50%, 75%, Max) and check it on a page of its own before it goes: the whole address,
   the fee, the total, and whether this wallet has paid the address before. Receive with a QR code, and see incoming and
-  outgoing activity.
+  outgoing activity. A transaction you send reads Pending until its network confirms it.
 
 **Know what you sign**
 - Connects to web pages (EIP-1193 and EIP-6963). Every request is explained in words before you approve it: token

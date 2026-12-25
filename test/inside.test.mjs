@@ -246,7 +246,7 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
 // ---- internal review of 21 December 2026 (0.10.2) ----
 test('an open Chat or Private page does not keep the wallet unlocked, and the chat sends from the account it showed', () => {
   const bg = read(SRC, 'background.js');
-  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview'\]\);/); // WL1 (22 Dec evening): the page's own looks do not keep the wallet open
+  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck'\]\);/); // WL1 (22 Dec evening): the page's own looks do not keep the wallet open
   assert.match(bg, /function boxTurn\(fn\)/); // WL2: one write of the box at a time
   assert.match(bg, /function saveVault\(vault\) \{\s*return boxTurn\(/);
   // G1: unlock opens the box and sets the session key in the same turn
