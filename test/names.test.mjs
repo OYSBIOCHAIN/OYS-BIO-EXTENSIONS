@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeFunctionData, encodeFunctionResult, recoverTypedDataAddress, getAddress, parseTransaction, parseEther } from 'viem';
 import { load, ui, L, chain, RPC, server } from './fake-chrome.mjs';
-import { NAMES, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning, commitWorkOf, MAX_COMMIT_BITS, namesV15, namesV16, REMINT_SAME_BLOCK, isRemintSameBlock, RELAY_TRIES } from '../src/core/names-net.js';
+import { NAMES, NAMES_ORIGINS, namesOf, namesTyped, NAMES_READ_ABI, NAMES_WRITE_ABI, recipientKind, statusWords, expiryWords, shownExpiry, nameOfTokenId, nameCallNote, transferWarning, commitWorkOf, MAX_COMMIT_BITS, namesV15, namesV16, REMINT_SAME_BLOCK, isRemintSameBlock, RELAY_TRIES } from '../src/core/names-net.js';
 import { namesTypedData, nameCommitment, nameTokenId, NAME_PERMANENT, commitPowHash, powOk } from '../src/core/names.js';
 import { describeLocal } from '../src/core/requests.js';
 import { encodeFunctionData, parseAbi } from 'viem';
@@ -294,9 +294,23 @@ test('names (sites): only the OysBio sites may ask for a names signature, for th
   assert.equal(namesTyped(rel(), 'https://app.oys.bio', now).ok, true);
   assert.match(namesTyped(rel(), 'https://evil.example', now).refuse, /^Only app\.oys\.bio/);
   // a page on this computer (a copy of the site served locally) is not an OysBio site: the wallet window that asks always
-  // shows the origin Chrome reports, and for names messages only these three ever reach it
+  // shows the origin Chrome reports, and for names messages only these four ever reach it
   for (const o of ['http://localhost:5173', 'http://127.0.0.1:4100', 'http://explorer-testnet.oys.bio', 'null']) assert.match(namesTyped(rel(), o, now).refuse, /^Only /, o);
   assert.match(namesTyped(rel(), 'https://explorer-testnet.oys.bio.evil.example', now).refuse, /^Only /);
+  // E3 (audit 25 Dec 2026): email.oys.bio registers names for OysBio Mail through the same free relay (Commit, then Register,
+  // an hour ahead): one more exact https origin, nothing around it
+  assert.deepEqual(NAMES_ORIGINS, ['https://app.oys.bio', 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio', 'https://email.oys.bio']);
+  const owner = '0x' + '22'.repeat(20);
+  for (const net of [{ chainId: 69797, contract: NAMES.mainnet.contract }, { chainId: 69798, contract: NAMES.testnet.contract }]) {
+    const commit = namesTypedData('commit', { ...net, commitment: '0x' + '0a'.repeat(32), owner, deadline: now + 3600 });
+    const register = namesTypedData('register', { ...net, name: 'arnold07', owner, secret: '0x' + '0b'.repeat(32), powNonce: 7n, nonce: 0n, deadline: now + 3600 });
+    assert.deepEqual(namesTyped(commit, 'https://email.oys.bio', now), { ok: true, kind: 'Commit' }, `commit ${net.chainId}`);
+    assert.deepEqual(namesTyped(register, 'https://email.oys.bio', now), { ok: true, kind: 'Register' }, `register ${net.chainId}`);
+  }
+  for (const o of ['http://email.oys.bio', 'https://email.oys.bio.evil.example', 'https://x.email.oys.bio', 'https://email.oys.bio:8443', 'https://mail.oys.bio']) assert.match(namesTyped(rel(), o, now).refuse, /^Only app\.oys\.bio, explorer\.oys\.bio and email\.oys\.bio /, o);
+  // the other bounds hold for it too: the built-in contract only, at most a day ahead
+  assert.match(namesTyped(rel({ contract: '0x' + '33'.repeat(20) }), 'https://email.oys.bio', now).refuse, /not for the names contract/);
+  assert.match(namesTyped(rel({ deadline: now + 2 * 86400 }), 'https://email.oys.bio', now).refuse, /longer than a day/);
   // the same message under another domain name is still caught by the contract address
   const renamed = { ...rel(), domain: { ...rel().domain, name: 'Totally Not Names' } };
   assert.match(namesTyped(renamed, 'https://evil.example', now).refuse, /^Only /);

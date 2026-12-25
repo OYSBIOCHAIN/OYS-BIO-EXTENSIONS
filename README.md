@@ -100,8 +100,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
 **Notifications**
 - Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
   messages, and (every two minutes) private transfers. The Chat tab counts new messages; Private counts private
-  transfers and the home shows a short line for them; the wallet's icon shows a number. A message opens its
-  conversation in the wallet.
+  transfers and the home shows a short line for them (on networks without a Chat tab the line counts new messages
+  too); the wallet's icon shows a number. A message opens its conversation in the wallet.
 - Messages that the relay carried and private transfers are found only while the wallet is unlocked, with the
   account's own keys. While it is locked the wallet still sees what the chain addresses to the account by name: public
   messages, private messages sent from a wallet (counted, never opened) and coins that wait in the private vault. The

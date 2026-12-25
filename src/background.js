@@ -2556,6 +2556,11 @@ const uiActions = {
       await S.clear();
       quantumCache.clear();
       priv.clear();
+      // what lock() forgets goes here too: the BIP-39 seeds and ML-DSA keys of the erased phrases (audit 25 Dec 2026, E1),
+      // and the hybrid-account answers and own vault addresses that belonged to them
+      pqKeys.clear();
+      pqCache.clear();
+      ownVaults = { key: '', map: null };
       if (Object.keys(keep).length) await L.set(keep);
     });
     await watch.show([]); // the list of what came in went with the session

@@ -170,7 +170,9 @@ export function expiryWords(expiry, now = Date.now()) {
 // useful to the OysBio pages. So only the OysBio sites may ask, only for the built-in contract of the chain named in the
 // message, and only for a request that runs out within a day (internal security review 24 Dec 2026, NAMES-05).
 // Returns null for any other typed data, else { refuse } or { ok: true, kind }.
-export const NAMES_ORIGINS = ['https://app.oys.bio', 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio'];
+// email.oys.bio registers names for OysBio Mail with the same free relay (Commit and Register signatures, an hour ahead):
+// added as one more exact https origin, no wildcard (audit 25 Dec 2026, E3).
+export const NAMES_ORIGINS = ['https://app.oys.bio', 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio', 'https://email.oys.bio'];
 const CHAIN_KEY = { 69797: 'mainnet', 69798: 'testnet' };
 const squash = (s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
 export function namesTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
@@ -178,7 +180,7 @@ export function namesTyped(t, origin, now = Math.floor(Date.now() / 1000)) {
   const vc = String(d.verifyingContract || '').toLowerCase();
   const ours = Object.values(NAMES).some((x) => x.contract && x.contract.toLowerCase() === vc);
   if (!ours && squash(d.name) !== 'oysbionames') return null;
-  if (!NAMES_ORIGINS.includes(origin)) return { refuse: 'Only app.oys.bio and explorer.oys.bio may ask for an OysBio Names signature: with it a site could free your name and let somebody else take it. Nothing was signed.' };
+  if (!NAMES_ORIGINS.includes(origin)) return { refuse: 'Only app.oys.bio, explorer.oys.bio and email.oys.bio may ask for an OysBio Names signature: with it a site could free your name and let somebody else take it. Nothing was signed.' };
   const c = NAMES[CHAIN_KEY[Number(d.chainId)]];
   if (!c || !c.contract || c.contract.toLowerCase() !== vc) return { refuse: 'This OysBio Names request is not for the names contract of this network. Nothing was signed.' };
   const deadline = Number(t.message && t.message.deadline);

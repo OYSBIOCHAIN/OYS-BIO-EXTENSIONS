@@ -565,11 +565,14 @@ const CHAT_KINDS = ['public', 'private'], MONEY_KINDS = ['transfer', 'waiting'];
 const dotHtml = () => { const n = unreadOf(MONEY_KINDS); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
 const NET_KEY = { 69797: 'mainnet', 69798: 'testnet' };
 const NET_WORD = { 69797: 'OysBio Chain', 69798: 'Testnet' };
-// the band under the buttons: private transfers only (messages have their count on the Chat tab)
+// the band under the buttons: private transfers; messages only where the home has no Chat tab to count them (other networks and
+// All networks, where the toolbar badge still counts them: without this the badge had nothing to point at in the popup)
 function inboxBandHtml() {
-  const n = unreadOf(MONEY_KINDS);
-  if (!n) return '';
-  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${n} private transfer${n > 1 ? 's' : ''}</span><span class="small">View</span>${ic('next')}</button>`;
+  const tabbed = !allNow() && !!(st && st.network && st.network.oysbio);
+  const money = unreadOf(MONEY_KINDS), chats = tabbed ? 0 : unreadOf(CHAT_KINDS);
+  if (!money && !chats) return '';
+  const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
 }
 // Chat (0.10.18): a tab of the home list on OysBio networks, after NFTs. It lists the messages that came in while Chat was closed (watch.js),
 // one row per writer, newest first; a row opens Chat at that conversation. Nothing is opened here: a private message shows no text.
@@ -1852,8 +1855,9 @@ const screens = {
     const a = st.accounts[st.selected];
     const more = st.pending.length > 1 ? `<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
     // a transaction or token request belongs to the network the site asked on (OYS-217): it is shown with that
-    // network, and if the wallet has moved to another one since, it can only be rejected
-    const bound = p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private';
+    // network, and if the wallet has moved to another one since, it can only be rejected. The on-chain Safe approval of
+    // a hybrid account is bound the same way in the background (resolve), so it says so here too (audit 25 Dec 2026, E2)
+    const bound = p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private' || p.kind === 'pqSafe';
     const rn = (bound && st.networks.find((x) => x.key === p.payload.network)) || st.network;
     const moved = bound && p.payload.network !== st.network.key;
     const movedNote = moved ? `<div class="note bad" id="moved">The wallet is now on ${esc(st.network.name)}, but this request was made on ${esc(rn.name)}. It cannot be confirmed here: reject it and ask again from the site.</div>` : '';
@@ -1866,7 +1870,7 @@ const screens = {
     } else if (p.kind === 'pqSafe') {
       const t = p.payload.text;
       title = t ? t.title : 'Approve this Safe transaction on chain';
-      body = t ? `<div class="card"><p id="pq-safe">${esc(t.body)}</p></div><dl class="card kv"><dt>Safe</dt><dd class="mono">${esc(p.payload.safe)}</dd><dt>Transaction hash</dt><dd class="mono">${esc(short(p.payload.safeTxHash))}</dd></dl>${p.payload.shown ? `<pre class="msg" id="pq-safe-tx">${esc(JSON.stringify(p.payload.shown, null, 2))}</pre>${String(p.payload.shown.operation) === '1' ? '<div class="note bad">This Safe transaction is a delegate call: it runs other code with the full power of the Safe. Approve it only if you know exactly why.</div>' : ''}` : ''}` : '<div class="note bad">The network fee of the on-chain approval could not be estimated. Nothing was signed: ask again from the site.</div>';
+      body = t ? `<div class="card"><p id="pq-safe">${esc(t.body)}</p></div><dl class="card kv"><dt>Network</dt><dd id="pq-safe-net">${esc(rn.name)}</dd><dt>Safe</dt><dd class="mono">${esc(p.payload.safe)}</dd><dt>Transaction hash</dt><dd class="mono">${esc(short(p.payload.safeTxHash))}</dd></dl>${p.payload.shown ? `<pre class="msg" id="pq-safe-tx">${esc(JSON.stringify(p.payload.shown, null, 2))}</pre>${String(p.payload.shown.operation) === '1' ? '<div class="note bad">This Safe transaction is a delegate call: it runs other code with the full power of the Safe. Approve it only if you know exactly why.</div>' : ''}` : ''}` : '<div class="note bad">The network fee of the on-chain approval could not be estimated. Nothing was signed: ask again from the site.</div>';
       if (t) { feeShown = { id: p.id, maxFee: p.payload.fee }; yes = t.yes; }
       buttons = `<button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${esc(t ? t.no : 'Cancel')}</button>${t ? `<button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${esc(yes)}</button>` : ''}`;
     } else if (p.kind === 'connect') {

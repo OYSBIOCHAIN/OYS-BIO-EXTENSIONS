@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.19 — 2026-12-25
+
+- The line under the home buttons counts new messages again on networks without a Chat tab (other networks and All networks), where the wallet's icon still counts them; on OysBio networks it stays for private transfers.
+- Erase this wallet now also clears the seeds and ML-DSA-44 keys made from the erased recovery phrases, as locking does, with the hybrid-account answers and vault addresses that belonged to them.
+- The Safe approval of a hybrid account shows the network of the request, and says so when the wallet has moved to another network since; Approve then stays disabled, as for a transaction.
+- OysBio Names: https://email.oys.bio may ask for the Commit and Register signatures of a free name, as app.oys.bio and the explorers do (one exact https origin, the built-in contract only, at most one day ahead, every request shown in the approval window).
+- No new permission.
+
 ## 0.10.18 — 2026-12-24
 
 - Home: four buttons on OysBio networks (Send, Receive, Swap, Private) and three on other networks and in All networks (Send, Receive, Swap).

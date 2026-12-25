@@ -503,3 +503,27 @@ test('OYS-910: a token transfer always shows the token contract, also when its s
   }
   assert.match(words(__t.describeHtml({ action: 'transfer', token: { symbol: 'USDC', decimals: 6 }, tokenAddress: TOK, to, amount: '1000000' })), /Send 1 USDC .*token 0x7{40}/);
 });
+
+test('E2 (audit 25 Dec 2026): a Safe approval asked on another network says so on screen and cannot be confirmed', async () => {
+  await clean();
+  const s = await ui('state');
+  const other = s.networks.find((n) => (n.key === 'mainnet' || n.key === 'testnet') && n.key !== s.network.key);
+  assert.ok(other, 'the other OysBio network is listed');
+  const text = { title: 'Approve this Safe transaction on chain', body: 'b', yes: 'Approve on chain', no: 'Cancel' };
+  const safe = (reqId, network) => ({ kind: 'pqSafe', origin: SITE, tabId: 7, documentId: 'doc1', reqId, payload: { network, who: me.toLowerCase(), safe: '0x' + '5'.repeat(40), safeTxHash: '0x' + '6'.repeat(64), data: '0x', shown: null, fee: '0.001', text }, at: 1 });
+  // asked on the other network: the note that locks Approve, and the network it was asked on
+  await S.set({ pending: { e2a: safe('e2-away', other.key) } });
+  let h = await screen();
+  assert.ok(h.includes('id="moved"'), 'the moved note is shown (it keeps Approve disabled)');
+  assert.ok(words(h).includes(`this request was made on ${other.name}`), words(h));
+  assert.ok(h.includes(`id="pq-safe-net">${other.name}<`), 'the Safe screen names the network of the request');
+  await ui('resolve', { id: 'e2a', approve: true, maxFee: '0.001' });
+  assert.match(answers('e2-away')[0].error.message, /changed network after this request/);
+  assert.equal(chain.sent.length, 0, 'nothing was sent');
+  // asked on the network the wallet is on: no note, and the network is shown
+  await S.set({ pending: { e2b: safe('e2-here', s.network.key) } });
+  h = await screen();
+  assert.ok(!h.includes('id="moved"'), 'no moved note on the same network');
+  assert.ok(h.includes(`id="pq-safe-net">${s.network.name}<`));
+  await clean();
+});

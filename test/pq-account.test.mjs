@@ -131,6 +131,16 @@ test('the keys made from the phrase are kept per unlock: a second send makes non
   assert.match(bg, /async function lock\(\) \{[^}]*pqKeys\.clear\(\)/, 'locking the wallet forgets the keys');
 });
 
+test('E1 (audit 25 Dec 2026): "Erase this wallet" forgets the hybrid keys of the erased phrases, as locking does', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  const start = bg.indexOf('  async reset({ confirm }) {');
+  assert.ok(start > 0, 'the reset action is found');
+  const reset = bg.slice(start, bg.indexOf('\n  },\n', start));
+  assert.match(reset, /await S\.clear\(\);[^]*pqKeys\.clear\(\);/, 'the seeds and ML-DSA keys go with the session');
+  assert.match(reset, /pqCache\.clear\(\);/, 'the hybrid-account answers of the erased addresses go too');
+  assert.match(reset, /ownVaults = \{ key: '', map: null \};/, 'and the vault addresses made from the erased phrases');
+});
+
 test('the private pool unlock: only the request the wallet accepts for everyone, from app.oys.bio, word for word', () => {
   const ok = balanceTyped(69798);
   assert.ok(ok, 'the Testnet pool has a pinned entrypoint');
