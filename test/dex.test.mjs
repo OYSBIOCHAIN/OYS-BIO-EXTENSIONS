@@ -63,21 +63,21 @@ test('token list: listed flags kept, outside pictures dropped, sizes capped', as
   assert.equal(fake.logo, null, 'a picture from another host is not loaded');
 });
 
-test('coin -> token: swapExactETHForTokens with the reviewed minimum, the coin as value, no approval', () => {
+test('coin -> token: swapExactETHForTokensSupportingFeeOnTransferTokens with the reviewed minimum, the coin as value, no approval', () => {
   const q = { kind: 'swap', from: NATIVE, to: USDC, amountIn: '100000000000000000000', minOut: '29750000', path: [T.dex.woys, USDC], needsApproval: false };
   const txs = swapTxs(T, ME, q, 1234n);
   assert.equal(txs.length, 1);
   assert.equal(txs[0].to.toLowerCase(), T.dex.router);
   assert.equal(txs[0].value, 100n * 10n ** 18n);
   const d = decodeFunctionData({ abi: ROUTER_ABI, data: txs[0].data });
-  assert.equal(d.functionName, 'swapExactETHForTokens');
+  assert.equal(d.functionName, 'swapExactETHForTokensSupportingFeeOnTransferTokens', 'the minimum is checked on what really arrives (AK-3)');
   assert.equal(d.args[0], 29750000n);
   assert.equal(d.args[2].toLowerCase(), ME);
   assert.equal(d.args[3], 1234n);
   assert.equal(txs[0].gas, SWAP_GAS.base + SWAP_GAS.hop);
 });
 
-test('token -> token through WOYS: an approval of exactly the amount first, then swapExactTokensForTokens', () => {
+test('token -> token through WOYS: an approval of exactly the amount first, then swapExactTokensForTokensSupportingFeeOnTransferTokens', () => {
   const q = { kind: 'swap', from: USDC, to: ETH, amountIn: '20000000', minOut: '6000000000000000', path: [USDC, T.dex.woys, ETH], needsApproval: true };
   const [ap, sw] = swapTxs(T, ME, q, 99n);
   assert.equal(ap.approval, true);
@@ -87,15 +87,15 @@ test('token -> token through WOYS: an approval of exactly the amount first, then
   assert.equal(a.args[0].toLowerCase(), T.dex.router);
   assert.equal(a.args[1], 20000000n, 'never an unlimited approval');
   const d = decodeFunctionData({ abi: ROUTER_ABI, data: sw.data });
-  assert.equal(d.functionName, 'swapExactTokensForTokens');
+  assert.equal(d.functionName, 'swapExactTokensForTokensSupportingFeeOnTransferTokens');
   assert.deepEqual(d.args[2].map((x) => x.toLowerCase()), [USDC, T.dex.woys, ETH]);
   assert.equal(sw.value, 0n);
   assert.equal(sw.gas, SWAP_GAS.base + 2n * SWAP_GAS.hop);
 });
 
-test('token -> coin uses swapExactTokensForETH; wrap and unwrap go to WOYS directly', () => {
+test('token -> coin uses swapExactTokensForETHSupportingFeeOnTransferTokens; wrap and unwrap go to WOYS directly', () => {
   const q = { kind: 'swap', from: USDC, to: NATIVE, amountIn: '5', minOut: '1', path: [USDC, T.dex.woys], needsApproval: false };
-  assert.equal(decodeFunctionData({ abi: ROUTER_ABI, data: swapTxs(T, ME, q, 1n)[0].data }).functionName, 'swapExactTokensForETH');
+  assert.equal(decodeFunctionData({ abi: ROUTER_ABI, data: swapTxs(T, ME, q, 1n)[0].data }).functionName, 'swapExactTokensForETHSupportingFeeOnTransferTokens');
   const w = swapTxs(T, ME, { kind: 'wrap', amountIn: '7' }, 1n)[0];
   assert.equal(w.to.toLowerCase(), T.dex.woys);
   assert.equal(w.value, 7n);

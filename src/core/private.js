@@ -24,7 +24,8 @@ export async function privateInfo(n, fetchImpl = fetch) {
   if (p && p.available && RE_ADDR.test(String(p.pool || ''))) {
     out.enabled = true;
     out.symbol = clean(p.asset && p.asset !== 'native' ? p.assetSymbol : p.symbol || n.symbol, 12) || n.symbol;
-    out.feeBps = p.relayer && Number.isInteger(p.relayer.feeBPS) ? p.relayer.feeBPS : null;
+    // OYS-134: the pool's deposit fee plus the relay fee (on the testnet 5% + 0 since the deposit fee went live)
+    out.feeBps = p.relayer && Number.isInteger(p.relayer.feeBPS) ? p.relayer.feeBPS + (Number.isInteger(p.vettingFeeBPS) ? p.vettingFeeBPS : 0) : null;
     if (p.relayer && !p.relayer.available) out.reason = 'The relayer is resting right now; adding funds still works.';
     if (i && i.enabled && i.bridge && i.bridge.name) {
       out.into = clean(i.bridge.name, 24);

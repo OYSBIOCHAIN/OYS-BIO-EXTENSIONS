@@ -93,6 +93,9 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   address on OysBio Chain. A public message is plain text that anyone can read on the chain. A private message is
   locked on your computer for the receiver and for you: only those two wallets can open it. Before it is locked, the
   receiver's key is checked against the chat contract through the wallet's own node. Every message stays on the chain.
+- The chat window works like a phone chat app: search, pinned and archived chats, mute, unread counts, reply, copy and
+  message info, and each message shows only its true state (sending, on chain, failed). These choices stay in this
+  browser only and are never sent anywhere.
 - Your chat key is published once, with one transaction. It is made from one signature of a fixed text, which the
   wallet signs for its own Chat page, app.oys.bio and the OysBio explorers only, word for word. The chat page may call
   two functions of the chat contract (publish the account's own key, send a message) and pay the private vault, and

@@ -319,7 +319,7 @@ test('the review of an oysbio.com link without a typed code warns that the refer
   const s = read('src', 'popup.js');
   const review = s.slice(s.indexOf('function payReview()'), s.indexOf('const paidWatch'));
   assert.ok(review.length > 100, 'payReview found');
-  assert.match(review, /\$\{!mail && !p\.code \? '<div class="note warn" data-test="pay-ref-note">The reference decides which oysbio\.com balance gets this payment/);
+  assert.match(review, /\$\{!mail && !p\.code \? html`<div class="note warn" data-test="pay-ref-note">The reference decides which oysbio\.com balance gets this payment/);
   assert.match(review, /Pay only a code that oysbio\.com showed you while signed in to your own account\./);
 });
 

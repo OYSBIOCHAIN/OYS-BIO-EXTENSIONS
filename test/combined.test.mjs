@@ -212,7 +212,7 @@ test('QR7: site transactions, bridges and sends use the one cached own-vault lis
   const chk = prep.indexOf('ownVaultBridgeProblem(recipient');
   assert.ok(chk > 0 && chk < prep.indexOf('await bridgePrepare('), 'checked before any quote is asked for');
   // the wallet's own swap pays only the account itself
-  assert.match(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'dex.js'), 'utf8'), /args: \[minOut, path, me, deadline\]/);
+  assert.match(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'dex.js'), 'utf8'), /swapCall\(\{ from: q\.from, to: q\.to, exactOut: false, amountIn, minOut, path, recipient: me, deadline \}\)/);
 });
 
 // 0.10.11 (owner, 23 Dec): one place for the vault. The home screen shows one balance (the total) and no separate

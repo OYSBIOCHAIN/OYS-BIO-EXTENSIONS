@@ -184,7 +184,7 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
   assert.match(p, /No yearly fee, never expires\./);
   assert.match(p, /const forever = \(nm\) => !!\(nm && \(nm\.permanent \|\| isPermanentExpiry\(nm\.expiry\)\)\);/);
   assert.match(p, /const bought = forever\(nm\), grace = !bought && !!nm\.grace, mine = nm\.renews !== false, open = !bought && mine && renewOpen\(h\);/);
-  assert.match(p, /\$\{open \? `<button class="btn ghost" data-act="nm-renew"/, 'Renew free only for a free name whose free renewal is open');
+  assert.match(p, /\$\{open \? html`<button class="btn ghost" data-act="nm-renew"/, 'Renew free only for a free name whose free renewal is open');
   assert.match(p, /free renewal opens on \$\{dayOf\(h\.freeRenewalFrom\)\}/);
   assert.match(p, /isPermanentExpiry\(view\.expiry\) \? 'Never expires/);
   assert.doesNotMatch(p, /or pay|renews for|a year, paid/i, 'no paid renewal text');
@@ -645,7 +645,7 @@ test('names 1.6.0 (background): only the registrant renews a free name free; a r
   const p = src('popup.js');
   assert.match(p, /data-act="nm-keep" data-name="\$\{esc\(nm\.name\)\}" type="button"\$\{busy \? ' disabled' : ''\} title="Keep forever: \$\{esc\(coinsOf\(h\.fee, h\.symbol\)\)\} once">Keep forever<\/button>/, 'the button: Keep forever; its line gives the fee, once');
   assert.match(p, /const keep = nm\.keep \?/, 'shown only where the background says so');
-  assert.match(p, /q\.action === 'permanent' \? `Keep <b>/, 'the fee is shown before anything is sent');
+  assert.match(p, /q\.action === 'permanent' \? html`Keep <b>/, 'the fee is shown before anything is sent');
 });
 
 test('names 1.6.0 (background): RemintSameBlock answered once is asked again from the next block; other errors are not', async () => {
@@ -706,7 +706,7 @@ test('names (review NR3-02/03): cancel unused signatures and the 1.5.0 texts onl
     assert.equal(h5.v16, true);
   } finally { version = '1.6.0'; }
   const p = src('popup.js');
-  assert.match(p, /\$\{h\.v15 \? `<button class="link small" data-act="nm-sigs"/, 'the button shows only on 1.5.0');
+  assert.match(p, /\$\{h\.v15 \? html`<button class="link small" data-act="nm-sigs"/, 'the button shows only on 1.5.0');
   assert.match(p, /if \(act === 'nm-sigs'\) \{\s+\/\/[^\n]*\n\s+if \(!h \|\| !h\.v15\) return;/, 'and the action runs only there');
   assert.match(p, /const price = h\.v15 \? `Once a name is primary, a further name costs/, 'the 1.5.0 price rule only on 1.5.0');
   assert.match(p, /: Number\(h\.registrationFee\) > 0 \? `A further name costs/, 'on 1.4.0 what the contract asks now');

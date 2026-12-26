@@ -17,6 +17,7 @@ import { historyTextRequest } from '../src/core/private-guard.js';
 import { mailTextRequest, MAIL_ORIGINS } from '../src/core/mail-guard.js';
 import { mailKeyText, createText, keysFrom } from '../src/core/mail-crypto.js';
 import { siteKeyTextOnly } from '../src/core/own-keys.js';
+import { stateText } from '../src/core/mail-sync.js';
 
 after(() => { server.close(); setTimeout(() => process.exit(), 50).unref(); });
 
@@ -131,5 +132,65 @@ test('enrolled: any other text from email.oys.bio, and the mail texts elsewhere 
   assert.equal((await pend()).length, 0);
   assert.equal(app.error.code, 4100, JSON.stringify(app));
   assert.ok(oth.error, JSON.stringify(oth));
+  assert.equal(chain.sent.length, 0);
+});
+
+// ---- audit AJ-1 (26 Dec 2026): the state text of the Email tab (core/mail-sync.js stateText) ----
+// The wallet signs it by itself for the sync with email.oys.bio; the server takes any good signature of it. Signed for a site, it would
+// give that site the chain keys of all the account's mail (query) or move up to 500 letters to Trash (update). No site may ask for it,
+// email.oys.bio included, word for word or a lookalike, and on every account (enrolled or not).
+const STATE_TS = 1798200000, STATE_NONCE = 'ab'.repeat(16), STATE_ID = `0x${'12'.repeat(32)}:3`;
+test('AJ-1: the OysBio Mail state text is refused for every site, email.oys.bio included, word for word or a lookalike', () => {
+  const query = stateText({ address: me, ts: STATE_TS, nonce: STATE_NONCE, kind: 'query' });
+  const texts = [
+    query,
+    stateText({ address: me, ts: STATE_TS, nonce: STATE_NONCE, kind: 'update', action: 'trash', ids: [STATE_ID] }),
+    stateText({ address: OTHER, ts: STATE_TS, nonce: STATE_NONCE, kind: 'query' }),
+    query.replace('OysBio Mail state', 'OysBio  Mail\u00a0STATE'),
+    query.replace('OysBio', 'OysBi\u043e'), // a Cyrillic o
+    `Hello\n${query}`,
+  ];
+  for (const origin of [MAIL, 'https://app.oys.bio', 'https://shop.example']) {
+    for (const t of texts) {
+      for (const data of [stringToHex(t), t]) {
+        const r = mailTextRequest(data, origin);
+        assert.ok(r && r.refuse, `${origin}: ${JSON.stringify(t.slice(0, 40))}`);
+        assert.match(r.refuse, /signs the OysBio Mail state text by itself/);
+        assert.equal(r.owner, undefined);
+      }
+      assert.equal(siteKeyTextOnly(...reads(t, origin)), false);
+    }
+  }
+  // the two texts a site may ask for read as before
+  assert.deepEqual(mailTextRequest(stringToHex(mailKeyText(me)), MAIL), { owner: me, kind: 'key' });
+  assert.equal(mailTextRequest(stringToHex('hello'), MAIL), null);
+  assert.equal(mailTextRequest(stringToHex('OysBio Mail statement of account'), MAIL).refuse.length > 0, true, 'a lookalike start is refused too');
+});
+
+test('AJ-1: through the background, no site gets the state text signed, also on an account that did not enrol', async () => {
+  await clean();
+  await ui('addAccount', {});
+  for (const origin of [MAIL, 'https://shop.example']) {
+    await clean();
+    await page(`aj-c-${origin}`, 'eth_requestAccounts', [], { origin });
+    for (const [id, p] of await pend()) if (p.kind === 'connect') await ui('resolve', { id, approve: true });
+    const [a1] = (await page(`aj-a-${origin}`, 'eth_accounts', [], { origin })).result || [];
+    assert.ok(a1 && a1.toLowerCase() !== me, 'the second account is selected and connected');
+    const who = a1.toLowerCase();
+    // the account did not enrol: a plain text gets the usual question, so a refusal below comes from the state text alone
+    await page(`aj-h-${origin}`, 'personal_sign', [stringToHex('hello'), a1], { origin });
+    assert.deepEqual((await pend()).map(([, p]) => p.kind), ['sign'], origin);
+    await clean();
+    for (const [n, text] of [
+      ['query', stateText({ address: who, ts: Math.floor(Date.now() / 1000), nonce: 'cd'.repeat(16), kind: 'query' })],
+      ['update', stateText({ address: who, ts: Math.floor(Date.now() / 1000), nonce: 'ef'.repeat(16), kind: 'update', action: 'trash', ids: [STATE_ID] })],
+    ]) {
+      const r = await page(`aj-s-${n}-${origin}`, 'personal_sign', [stringToHex(text), a1], { origin });
+      assert.equal((await pend()).length, 0, `${origin} ${n}: no question is shown`);
+      assert.equal(r.error && r.error.code, 4100, JSON.stringify(r));
+      assert.match(r.error.message, /signs the OysBio Mail state text by itself/);
+      assert.equal(r.result, undefined);
+    }
+  }
   assert.equal(chain.sent.length, 0);
 });

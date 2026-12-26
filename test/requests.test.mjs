@@ -5,9 +5,12 @@ import fs from 'node:fs';
 import { hashTypedData, recoverAddress, encodeFunctionData, parseAbi, parseTransaction, encodeAbiParameters } from 'viem';
 import { load, ui, page, L, S, ev, toTabs, chain, RPC, sleep, server } from './fake-chrome.mjs';
 import { showHidden, signInProblem, describeLocal } from '../src/core/requests.js';
-import { permitLines } from '../src/core/permits.js';
+import { permitLines as permitHtml } from '../src/core/permits.js';
 import { fitsAsset } from '../src/core/bridge.js';
 import * as AS from '../src/core/activity-status.js';
+
+// the lines are html`` results (core/safe-html.js); the tests read their text
+const permitLines = (t, most) => { const r = permitHtml(t, most); return { ...r, lines: r.lines.map(String) }; };
 
 after(() => { server.close(); setTimeout(() => process.exit(), 50).unref(); });
 
@@ -23,7 +26,7 @@ await load('background.js', 'bg.mjs');
 await ui('create', { password: 'a-long-password-1' });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
 chrome.runtime.sendMessage = async (m) => ui(m.action, m.args);
-await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__t={approveScreen,describeHtml,activityHtml,pxNote,set:(s)=>{st=s;},feed:(f)=>{feed=f;},px:(p)=>{px=p;}};', loader: 'js' })); } }]);
+await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';const __s=(f)=>(...a)=>String(f(...a));globalThis.__t={approveScreen:__s(approveScreen),describeHtml:__s(describeHtml),activityHtml:__s(activityHtml),pxNote:__s(pxNote),set:(s)=>{st=s;},feed:(f)=>{feed=f;},px:(p)=>{px=p;}};', loader: 'js' })); } }]);
 const me = (await ui('state')).accounts[0].address;
 const pend = async () => Object.entries((await S.get('pending')).pending || {});
 const first = async () => (await pend())[0][0];
@@ -492,7 +495,7 @@ test('OYS-909: after an approval, the bridge transfer is bounded by its own show
   assert.match(conf, /if \(!SHOWN_FEE\.test\(String\(transferCap \?\? ''\)\)\) throw/);
   assert.match(conf, /value: BigInt\(p\.tx\.value\) \}, transferCap, saved\.priceAt\)/);
   assert.doesNotMatch(conf, /ofApprove \? undefined/, 'no transfer without a cap');
-  assert.match(fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8'), /fee\.transferMaxFee \? ` for the approval, then at most/);
+  assert.match(fs.readFileSync(new URL('../src/popup.js', import.meta.url), 'utf8'), /fee\.transferMaxFee \? html` for the approval, then at most/);
 });
 
 test('OYS-910: a token transfer always shows the token contract, also when its symbol was read', async () => {

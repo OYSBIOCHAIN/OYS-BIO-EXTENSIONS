@@ -12,6 +12,7 @@
 // (just under 100 billion of an 18-decimal token). test/qr-logo.test.mjs draws these SVGs to pixels and reads them
 // back with the wallet's own decoder (src/qr-decode.js).
 import qrcode from 'qrcode-generator';
+import { html } from './safe-html.js';
 
 export const QR_PAD = 4;
 export const QR_INK = '#0b2b26';
@@ -41,7 +42,6 @@ const FOREST = '#072e2b';
 const TEAL = '#0c5f5a';
 
 const num = (v) => String(Math.round(v * 1000) / 1000);
-const attr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function make(text, ecc) {
   try {
@@ -134,12 +134,16 @@ export function qrPath(m) {
 
 function markSvg(b) {
   const { x, y, w } = b.mark;
-  return `<g transform="translate(${num(x)} ${num(y)}) scale(${(w / MARK_W).toFixed(5)})"><path d="${MARK_RINGS}" fill="${FOREST}"/><path d="${MARK_DIAMOND}" fill="${TEAL}"/></g>`;
+  return html`<g transform="translate(${num(x)} ${num(y)}) scale(${(w / MARK_W).toFixed(5)})"><path d="${MARK_RINGS}" fill="${FOREST}"/><path d="${MARK_DIAMOND}" fill="${TEAL}"/></g>`;
 }
 
-// Same name and arguments as the popup's earlier qrSvg: every caller keeps working.
-export function qrSvg(text, label = 'QR code of your address', opts = {}) {
+// The code as html`` for the popup (core/safe-html.js escapes the label); qrSvg below is the same drawing as a string.
+export function qrHtml(text, label = 'QR code of your address', opts = {}) {
   const m = qrModel(text, opts);
   const s = m.size;
-  return `<svg class="qr${m.badge ? ' qr-mark' : ''}" viewBox="0 0 ${s} ${s}" role="img" aria-label="${attr(label)}"><rect width="${s}" height="${s}" fill="#ffffff"/><path d="${qrPath(m)}" fill="${QR_INK}"/>${m.badge ? markSvg(m.badge) : ''}</svg>`;
+  return html`<svg class="qr${m.badge ? ' qr-mark' : ''}" viewBox="0 0 ${s} ${s}" role="img" aria-label="${label}"><rect width="${s}" height="${s}" fill="#ffffff"/><path d="${qrPath(m)}" fill="${QR_INK}"/>${m.badge ? markSvg(m.badge) : ''}</svg>`;
+}
+// Same name and arguments as the popup's earlier qrSvg: the drawing as text, for the tests and tools that read it.
+export function qrSvg(text, label, opts) {
+  return String(qrHtml(text, label, opts));
 }

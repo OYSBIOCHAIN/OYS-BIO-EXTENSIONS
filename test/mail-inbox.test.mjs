@@ -15,6 +15,7 @@ import * as mi from '../src/core/mail-inbox.js';
 import { MAIL_ORIGINS, mailTextRequest } from '../src/core/mail-guard.js';
 import { KINDS, alertOf, alertOfMany, wordsOf, markRead, badgeText, markOf } from '../src/core/inbox.js';
 import * as ref from './ref/mail-crypto.mjs';
+import { html, text, isSafeHTML } from '../src/core/safe-html.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), SRC = path.join(HERE, '..', 'src');
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8').replace(/\r/g, '');
@@ -281,7 +282,7 @@ test('what is shown is plain text: HTML becomes text without scripts, styles or 
   mi.htmlToText('<a href="https://x.example/">x</a><div>'.repeat(20000) + '<a href="https://x.example/">' + 'y'.repeat(100000));
   assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
   // text is escaped whole; control and direction characters go; long text is cut
-  const esc = mi.textHtml('<img src=x onerror="alert(1)"> & \' ` =');
+  const esc = String(mi.textHtml('<img src=x onerror="alert(1)"> & \' ` ='));
   assert.ok(!/[<>"'`]/.test(esc.replace(/&(amp|lt|gt|quot|#39|#96|#61);/g, '')), esc);
   assert.equal(esc, '&lt;img src&#61;x onerror&#61;&quot;alert(1)&quot;&gt; &amp; &#39; &#96; &#61;');
   assert.equal(mi.cleanText('a\u202eb\u200bc\u0007d\r\n\r\n\r\n\r\ne').text, 'abcd\n\ne');
@@ -693,10 +694,12 @@ test('the popup: the Email tab, its screens and its switch are wired; nothing of
   assert.ok(!/<img|<iframe|srcdoc|DOMParser|insertAdjacentHTML|document\.write|\bon[a-z]+=/i.test(ui));
   assert.deepEqual([...new Set(ui.match(/href="[^"]*"/g))], ['href="${MAIL_SITE}/"']);
   assert.equal(mi.MAIL_SITE, 'https://email.oys.bio');
-  for (const set of ui.match(/innerHTML = [^;]+;/g)) assert.match(set, /innerHTML = (homeHtml|listBodyHtml|tabHtml)\(\);/);
+  assert.ok(!/innerHTML|outerHTML/.test(ui), 'drawn only through setHTML (core/safe-html.js)');
+  for (const set of ui.match(/setHTML\([^;]+;/g)) assert.match(set, /setHTML\(\w+, (homeHtml|listBodyHtml|tabHtml)\(\)\);/);
   // and so it draws: every word of a message escaped, a message from outside marked
   const { makeMailUi } = await import('../src/popup-mail.js');
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const esc = text;
+  const asText = (o) => new Proxy(o, { get: (t, k) => (typeof t[k] === 'function' ? (...a) => { const v = t[k](...a); return isSafeHTML(v) ? String(v) : v; } : t[k]) });
   const me = person('arnold07').low;
   const evil = '"><img src=x onerror=alert(1)><a href="https://evil.example">x</a>';
   const row = { k: '0x' + 'a'.repeat(64) + ':0', d: NOW, out: true, fa: null, fm: `${evil}@evil.example`, fn: evil, s: evil, sig: 'gateway', nm: false, auth: { spf: evil, dkim: 'pass', dmarc: 'pass' }, read: false, att: 1 };
@@ -706,11 +709,11 @@ test('the popup: the Email tab, its screens and its switch are wired; nothing of
   globalThis.document = { getElementById: () => null, querySelector: () => null };
   const h = {
     esc, call: async (action, args) => { calls.push([action, args]); return { mail: state }; },
-    ic: (n) => `[${n}]`, rings: () => '', avatar: () => '', head: (t, s) => `<h1>${t}</h1>${s}`, top: () => '', noteHtml: () => '',
+    ic: (n) => html`[${n}]`, rings: () => '', avatar: () => '', head: (t, s) => html`<h1>${t}</h1>${s}`, top: () => '', noteHtml: () => '',
     unreadOf: () => 0, nameOf: () => null, loadInbox: () => {}, go: () => {}, render: () => {},
     st: () => ({ unlocked: true, selected: 0, accounts: [{ address: me }], network: { key: 'mainnet' } }), view: () => view, tab: () => 'mail', allNow: () => false,
   };
-  const m = makeMailUi(h);
+  const m = asText(makeMailUi(h));
   assert.equal(m.tabbed(), true);
   m.after('home');
   await new Promise((r) => setTimeout(r, 20));
@@ -737,4 +740,32 @@ test('the popup: the Email tab, its screens and its switch are wired; nothing of
   assert.match(m.homeHtml(), /data-test="mail-nobox"[\s\S]*Get name@oys\.bio/);
   m.forget();
   delete globalThis.document;
+});
+
+// audit AJ-2 (26 Dec 2026): the display name of outside mail is free text its sender types. One that reads as an address or names OysBio
+// never stands as the sender's name in the list or the message: the real address comes first and the claim second ("Says ..."), the way
+// an unconfirmed name of wallet mail is shown (T-1). An @oys.bio From line from outside is marked unless the gateway saw DMARC pass.
+test('senders: an outside display name that reads as an address or names OysBio is shown as a claim, after the real address', () => {
+  for (const fn of ['kirana21@oys.bio', 'KIRANA21@OYS.BIO', 'kirana21\uff20\uff4f\uff59\uff53.\uff42\uff49\uff4f', 'OysBio Support', 'Oys Bio Wallet team', 'help@example.org']) {
+    const s = mi.senderOf({ out: true, fn, fm: 'stranger1@example.com' });
+    assert.equal(s.name, 'stranger1@example.com', fn);
+    assert.equal(s.address, `Says ${mi.oneLine(fn, 80)}`, fn);
+    assert.deepEqual(s.marks.map((x) => x.text), ['From outside OysBio', 'Name not confirmed'], fn);
+  }
+  // a plain name, or the sender's own address as the name, reads as before
+  const plain = mi.senderOf({ out: true, fn: 'Weekly news', fm: 'news@example.com', auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' } });
+  assert.equal(plain.name, 'Weekly news'); assert.equal(plain.address, 'news@example.com');
+  assert.deepEqual(plain.marks.map((x) => x.text), ['From outside OysBio']);
+  const same = mi.senderOf({ out: true, fn: 'news@example.com', fm: 'News@Example.com' });
+  assert.equal(same.name, 'news@example.com'); assert.deepEqual(same.marks.map((x) => x.text), ['From outside OysBio']);
+  // an @oys.bio From line from outside: marked, unless DMARC passed for it at the gateway
+  for (const auth of [undefined, { dmarc: 'none' }, { dmarc: 'fail' }, { dmarc: '<b>pass</b>' }]) {
+    const s = mi.senderOf({ out: true, fn: '', fm: 'arnold07@oys.bio', auth });
+    assert.equal(s.name, 'arnold07@oys.bio');
+    assert.ok(s.marks.some((x) => x.text === 'Claims an @oys.bio address' && x.tone === 'bad'), JSON.stringify(auth));
+  }
+  assert.ok(!mi.senderOf({ out: true, fn: '', fm: 'arnold07@oys.bio', auth: { dmarc: 'pass' } }).marks.some((x) => x.text === 'Claims an @oys.bio address'));
+  // wallet mail is not touched
+  const fa = person('kirana21').low;
+  assert.equal(mi.senderOf({ out: false, fa, fm: 'kirana21@oys.bio', nm: true, sig: 'wallet' }).name, 'kirana21@oys.bio');
 });

@@ -1,4 +1,5 @@
-import { qrSvg } from './core/qr.js';
+import { qrHtml } from './core/qr.js';
+import { html, joinHtml, setHTML, appendHTML, replaceWithHTML, text as escText, httpUrl, imageUrl } from './core/safe-html.js';
 import MARKET from './core/market-assets.json';
 import { toAmount, priceKeyOf, valueOf, summarize, money, moneyChange, pct, fiatOf, ratesOld } from './core/portfolio-core.js';
 import { combineAll, sendAssetChoices } from './core/all-networks.js';
@@ -25,7 +26,8 @@ if (canPanel) chrome.windows.getCurrent().then((w) => { panelWindow = w.id; }).c
 const SOON = typeof __OYS_SOON__ === 'undefined' ? true : __OYS_SOON__;
 // hybrid signatures (ECDSA + ML-DSA-44), 0.10.15: in every build, shown only when the background's runtime gate is open (the
 // OysBio Testnet or Mainnet, the pinned genesis, the fork active); the texts come from core/pq-account.js
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// a value as text (core/safe-html.js); every screen is an html`` template, which escapes what it is given as well
+const esc = escText;
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 const trim = (v, d = 6) => {
@@ -113,13 +115,13 @@ const PATHS = {
   read: 'M4 10.5 12 4.5l8 6v9H4zM4.5 11l7.5 5.5 7.5-5.5',
   restore: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
 };
-const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
-// qrSvg(text, label): the QR code with the OysBio Chain mark in its centre, in src/core/qr.js.
+const ic = (n) => html`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
+// qrHtml(text, label): the QR code with the OysBio Chain mark in its centre, in src/core/qr.js.
 const media = new Map();
 const mediaKey = (x) => `${st ? st.network.key : ''}:${x.token.toLowerCase()}:${x.tokenId}`;
 const nftArt = (x, cls = 'nft-art') => {
   const m = media.get(mediaKey(x));
-  return m && m.image ? `<span class="${cls} has-img"><img src="${esc(m.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : `<span class="${cls}">${esc((x.symbol || x.name).slice(0, 4).toUpperCase())}</span>`;
+  return m && imageUrl(m.image) ? html`<span class="${cls} has-img"><img src="${esc(imageUrl(m.image))}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : html`<span class="${cls}">${esc((x.symbol || x.name).slice(0, 4).toUpperCase())}</span>`;
 };
 function loadMedia(list) {
   for (const x of list.slice(0, 24)) {
@@ -129,7 +131,7 @@ function loadMedia(list) {
     call('nftMedia', { token: x.token, tokenId: x.tokenId, kind: x.kind }).then((m) => {
       media.set(k, m);
       if (m && (m.image || m.name)) {
-        if (view.name === 'home' && tab === 'nfts') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
+        if (view.name === 'home' && tab === 'nfts') { const l = document.getElementById('list'); if (l) setHTML(l, listHtml()); }
         else if (view.name === 'nft' && view.nft && mediaKey(view.nft) === k && !busy) render();
       }
     }).catch(() => {});
@@ -191,20 +193,20 @@ function askName(name) {
     call('nameResolve', { name }).then((r) => ({ address: r.address }), (e) => ({ error: e.message })).then((hit) => {
       nameHits.set(key, { ...hit, at: Date.now() });
       const to = document.getElementById('to'), el = document.getElementById('to-who');
-      if (to && el && recipientKind(to.value).name === name) el.innerHTML = whoHtml(to.value, view.name === 'quantumSend');
+      if (to && el && recipientKind(to.value).name === name) setHTML(el, whoHtml(to.value, view.name === 'quantumSend'));
     });
   }, 300);
 }
 const withVault = () => (tot && st.network.oysbio && tot.key === pfKey && tot.network === st.network.key && tot.hasVault && tot.total != null ? tot : null);
 // the coin balance the home card shows: the total with the vault, else the account
 const coinShown = () => { const t = withVault(); return t ? t.total : pf ? pf.balance : null; };
-const coinPic = (vault) => `<span class="mini-coin${vault ? ' locked' : ''}"><img src="icons/coin.svg" alt="">${vault ? ic('lock') : ''}</span>`;
+const coinPic = (vault) => html`<span class="mini-coin${vault ? ' locked' : ''}"><img src="icons/coin.svg" alt="">${vault ? ic('lock') : ''}</span>`;
 function splitHtml() {
   const t = withVault();
   if (!t) return '';
-  if (t.unavailable) return `<div class="split" id="split">${coinPic(false)}<span>${esc(st.network.symbol)} in the account</span><span class="muted">· vault balance unavailable</span></div>`;
+  if (t.unavailable) return html`<div class="split" id="split">${coinPic(false)}<span>${esc(st.network.symbol)} in the account</span><span class="muted">· vault balance unavailable</span></div>`;
   if (!splitOpen) return '';
-  return `<div class="split" id="split">${coinPic(false)}<span>Account ${esc(units(t.account, 18, 4))}</span><span class="muted">·</span><button class="split-q" data-act="go" data-view="quantum" type="button" title="Open the quantum vault">${coinPic(true)}<span>Quantum vault ${esc(units(t.vault, 18, 4))}${t.trial ? ' <span class="muted">(Trial)</span>' : ''}</span></button></div>`;
+  return html`<div class="split" id="split">${coinPic(false)}<span>Account ${esc(units(t.account, 18, 4))}</span><span class="muted">·</span><button class="split-q" data-act="go" data-view="quantum" type="button" title="Open the quantum vault">${coinPic(true)}<span>Quantum vault ${esc(units(t.vault, 18, 4))}${t.trial ? html` <span class="muted">(Trial)</span>` : ''}</span></button></div>`;
 }
 let px = null; // market prices (GET /api/prices of the OysBio explorer), for the value of balances (0.7.0)
 // "All networks" (0.10.7): the home page lists every network at once. Display only: the wallet keeps a real network for
@@ -230,7 +232,7 @@ const moveTone = (x) => (x == null ? '' : x > 0 ? ' up' : x < 0 ? ' down' : '');
 function valueLine(raw, decimals, token) {
   const v = px ? valueOf(toAmount(raw, decimals), priceKey(token), px, st.fiat) : null;
   if (!v) return '';
-  return `<span class="val">${esc(money(v.value, fiatNow()))}${v.change24h != null ? ` <span class="chg${moveTone(v.change24h)}">${esc(pct(v.change24h))}</span>` : ''}</span>`;
+  return html`<span class="val">${esc(money(v.value, fiatNow()))}${v.change24h != null ? html` <span class="chg${moveTone(v.change24h)}">${esc(pct(v.change24h))}</span>` : ''}</span>`;
 }
 // the network's total in money under the coin balance on the home card, with its 24-hour move
 function fiatTotalHtml() {
@@ -238,18 +240,18 @@ function fiatTotalHtml() {
   const rows = [{ amount: toAmount(coinShown(), 18), price: priceKey(null) }, ...pf.tokens.map((t) => ({ amount: toAmount(t.balance, t.decimals), price: priceKey(t.address) }))];
   const s = summarize(rows, px, st.fiat);
   const priced = rows.some((r) => r.amount > 0 && valueOf(r.amount, r.price, px, st.fiat));
-  if (!priced && rows.some((r) => r.amount > 0)) return '<div class="fiat muted-band">No market price yet</div>';
-  return `<div class="fiat" id="fiat"><span>${esc(money(s.total, fiatNow()))}</span>${s.change24h ? `<span class="chg${moveTone(s.change24h.value)}">${esc(moneyChange(s.change24h.value, fiatNow()))} (${esc(pct(s.change24h.pct))}) today</span>` : ''}</div>`;
+  if (!priced && rows.some((r) => r.amount > 0)) return html`<div class="fiat muted-band">No market price yet</div>`;
+  return html`<div class="fiat" id="fiat"><span>${esc(money(s.total, fiatNow()))}</span>${s.change24h ? html`<span class="chg${moveTone(s.change24h.value)}">${esc(moneyChange(s.change24h.value, fiatNow()))} (${esc(pct(s.change24h.pct))}) today</span>` : ''}</div>`;
 }
 
 // The OYS BIO CHAIN logo (horizontal, on-dark) heads every screen; screens without the network controls also name
 // the product. Welcome and unlock show the stacked logo instead (hero below).
-const top = (withControls) => `
+const top = (withControls) => html`
   <header class="top">
-    <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : '<span class="product">Wallet</span>'}</div>
-    ${withControls ? `
-      ${allNow() ? `<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: all networks. Change network" title="Change network">${allIcon('mini')}<span class="nm">All networks</span>${ic('down')}</button>` : `<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: ${esc(st.network.name)}. Change network" title="Change network">${netIcon(st.network, 'mini')}<span class="nm">${esc(st.network.oysbio && st.network.testnet ? 'Testnet' : st.network.short || st.network.name)}</span>${ic('down')}</button>`}
-      ${canPanel ? `<button class="pill icon" data-act="to-side" type="button" aria-label="Open the wallet in the side panel" title="Open in the side panel: it stays open while you use other tabs">${ic('side')}</button>` : ''}
+    <div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN">${withControls ? '' : html`<span class="product">Wallet</span>`}</div>
+    ${withControls ? html`
+      ${allNow() ? html`<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: all networks. Change network" title="Change network">${allIcon('mini')}<span class="nm">All networks</span>${ic('down')}</button>` : html`<button class="pill net-pill" data-act="net-open" type="button" aria-haspopup="dialog" aria-label="Network: ${esc(st.network.name)}. Change network" title="Change network">${netIcon(st.network, 'mini')}<span class="nm">${esc(st.network.oysbio && st.network.testnet ? 'Testnet' : st.network.short || st.network.name)}</span>${ic('down')}</button>`}
+      ${canPanel ? html`<button class="pill icon" data-act="to-side" type="button" aria-label="Open the wallet in the side panel" title="Open in the side panel: it stays open while you use other tabs">${ic('side')}</button>` : ''}
       <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
   </header>`;
 
@@ -260,12 +262,12 @@ const top = (withControls) => `
 // web: img-src 'self' data:); OysBio shows its coin; added networks a tone from their name.
 const LOGO = new Set(['ethereum', 'base', 'arbitrum', 'optimism', 'bsc', 'robinhood']);
 function netIcon(n, cls = '') {
-  if (n.oysbio) return `<span class="nic coin ${cls}${n.testnet ? ' test' : ''}" aria-hidden="true"><img src="icons/coin.svg" alt=""></span>`;
-  if (LOGO.has(n.key)) return `<span class="nic logo ${cls}" aria-hidden="true"><img src="icons/chain-${n.key}.png" alt=""></span>`;
+  if (n.oysbio) return html`<span class="nic coin ${cls}${n.testnet ? ' test' : ''}" aria-hidden="true"><img src="icons/coin.svg" alt=""></span>`;
+  if (LOGO.has(n.key)) return html`<span class="nic logo ${cls}" aria-hidden="true"><img src="icons/chain-${n.key}.png" alt=""></span>`;
   const t = String(n.name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
-  return `<span class="nic c${tone(n.name)} ${cls}" aria-hidden="true">${esc(t)}</span>`;
+  return html`<span class="nic c${tone(n.name)} ${cls}" aria-hidden="true">${esc(t)}</span>`;
 }
-const allIcon = (cls = '') => `<span class="nic all ${cls}" aria-hidden="true">${ic('globe')}</span>`;
+const allIcon = (cls = '') => html`<span class="nic all ${cls}" aria-hidden="true">${ic('globe')}</span>`;
 let netSheet = null; // { q: search text, menu: key of the network whose menu is open }
 let showTest = (() => { try { return localStorage.getItem('oys_show_test') !== '0'; } catch { return true; } })();
 function netRows() {
@@ -277,32 +279,32 @@ function netRows() {
     const open = netSheet.menu === n.key;
     // only an https explorer becomes a link (the background accepts no other; this is a second guard)
     const explorer = /^https:\/\/[^\s"'<>]+$/i.test(String(n.explorer || '')) ? n.explorer : '';
-    return `<div class="nrow${on ? ' on' : ''}${open ? ' open' : ''}">
-      <button class="nrow-main" type="button" data-act="net-pick" data-key="${esc(n.key)}"${on ? ' aria-current="true"' : ''}>${netIcon(n)}<span class="grow"><b>${esc(n.name)}</b><span class="small muted">${esc(n.symbol)} · Chain ID ${esc(n.id)}${n.rpcCustom ? ' · your RPC' : ''}</span></span>${on ? `<span class="ncheck" aria-label="In use">${ic('check')}</span>` : ''}</button>
+    return html`<div class="nrow${on ? ' on' : ''}${open ? ' open' : ''}">
+      <button class="nrow-main" type="button" data-act="net-pick" data-key="${esc(n.key)}"${on ? html` aria-current="true"` : ''}>${netIcon(n)}<span class="grow"><b>${esc(n.name)}</b><span class="small muted">${esc(n.symbol)} · Chain ID ${esc(n.id)}${n.rpcCustom ? ' · your RPC' : ''}</span></span>${on ? html`<span class="ncheck" aria-label="In use">${ic('check')}</span>` : ''}</button>
       <button class="nmore" type="button" data-act="net-menu" data-key="${esc(n.key)}" aria-label="More for ${esc(n.name)}" aria-expanded="${open}" aria-haspopup="menu">${ic('more')}</button>
-      ${open ? `<div class="nmenu" role="menu">
+      ${open ? html`<div class="nmenu" role="menu">
         <button role="menuitem" type="button" data-act="net-edit" data-key="${esc(n.key)}">${ic('edit')}Edit RPC</button>
-        ${explorer ? `<a role="menuitem" href="${esc(explorer)}" target="_blank" rel="noreferrer">${ic('globe')}Open block explorer</a>` : ''}
-        ${n.custom ? `<button role="menuitem" class="danger" type="button" data-act="net-remove" data-key="${esc(n.key)}">${ic('trash')}Remove network</button>` : ''}
+        ${explorer ? html`<a role="menuitem" href="${esc(httpUrl(explorer))}" target="_blank" rel="noreferrer">${ic('globe')}Open block explorer</a>` : ''}
+        ${n.custom ? html`<button role="menuitem" class="danger" type="button" data-act="net-remove" data-key="${esc(n.key)}">${ic('trash')}Remove network</button>` : ''}
       </div>` : ''}
     </div>`;
   };
-  const sec = (title, list) => (list.length ? `<h3 class="nsec">${title}</h3>${list.map(row).join('')}` : '');
+  const sec = (title, list) => (list.length ? html`<h3 class="nsec">${title}</h3>${list.map(row)}` : '');
   const main = st.networks.filter((n) => !n.testnet && !n.custom && hit(n));
   const custom = st.networks.filter((n) => n.custom && hit(n));
   const test = st.networks.filter((n) => n.testnet && hit(n));
   // on a test network the switch stays on: the network in use is never hidden
   const forced = !!st.network.testnet;
   const showT = showTest || forced || !!q;
-  const toggle = `<label class="ntoggle"><span class="grow"><b>Show test networks</b><span class="small muted">${forced ? 'On while the wallet is on a test network' : 'Coins on test networks have no value'}</span></span><input id="net-test" type="checkbox" role="switch" data-change="net-test"${showTest || forced ? ' checked' : ''}${forced ? ' disabled' : ''}><i aria-hidden="true"></i></label>`;
-  const all = !q || 'all networks'.includes(q) ? `<div class="nrow${allOn ? ' on' : ''}"><button class="nrow-main" type="button" data-act="net-pick" data-key="__all"${allOn ? ' aria-current="true"' : ''}>${allIcon()}<span class="grow"><b>All networks</b><span class="small muted">Every balance in one list</span></span>${allOn ? `<span class="ncheck" aria-label="In use">${ic('check')}</span>` : ''}</button></div>` : '';
+  const toggle = html`<label class="ntoggle"><span class="grow"><b>Show test networks</b><span class="small muted">${forced ? 'On while the wallet is on a test network' : 'Coins on test networks have no value'}</span></span><input id="net-test" type="checkbox" role="switch" data-change="net-test"${showTest || forced ? ' checked' : ''}${forced ? ' disabled' : ''}><i aria-hidden="true"></i></label>`;
+  const all = !q || 'all networks'.includes(q) ? html`<div class="nrow${allOn ? ' on' : ''}"><button class="nrow-main" type="button" data-act="net-pick" data-key="__all"${allOn ? html` aria-current="true"` : ''}>${allIcon()}<span class="grow"><b>All networks</b><span class="small muted">Every balance in one list</span></span>${allOn ? html`<span class="ncheck" aria-label="In use">${ic('check')}</span>` : ''}</button></div>` : '';
   const none = !all && !main.length && !custom.length && !test.length;
-  return `${none ? `<p class="nnone">No network matches “${esc(netSheet.q.trim())}”. Add it as a custom network below.</p>` : ''}
+  return html`${none ? html`<p class="nnone">No network matches “${esc(netSheet.q.trim())}”. Add it as a custom network below.</p>` : ''}
     ${all}${sec('Networks', main)}${sec('Custom networks', custom)}
     ${q ? '' : toggle}
     ${showT ? sec('Test networks', test) : ''}`;
 }
-const netSheetHtml = () => `<div class="sheet-wrap" id="net-sheet">
+const netSheetHtml = () => html`<div class="sheet-wrap" id="net-sheet">
   <button class="scrim" type="button" data-act="net-close" aria-label="Close" tabindex="-1"></button>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="net-h">
     <div class="sheet-head"><h2 id="net-h">Select a network</h2><button class="sheet-x" type="button" data-act="net-close" aria-label="Close">${ic('close')}</button></div>
@@ -311,10 +313,10 @@ const netSheetHtml = () => `<div class="sheet-wrap" id="net-sheet">
     <div class="sheet-foot"><button class="btn ghost add-net" type="button" data-act="net-add">${ic('plus')}Add a custom network</button></div>
   </section>
 </div>`;
-const paintNets = () => { const l = document.getElementById('net-list'); if (l && netSheet) l.innerHTML = netRows(); };
+const paintNets = () => { const l = document.getElementById('net-list'); if (l && netSheet) setHTML(l, netRows()); };
 function openNets() {
   netSheet = { q: '', menu: null };
-  app.insertAdjacentHTML('beforeend', netSheetHtml());
+  appendHTML(app, netSheetHtml(), 'beforeend');
   const on = app.querySelector('#net-list .nrow.on');
   if (on) on.scrollIntoView({ block: 'nearest' });
   const i = document.getElementById('net-q');
@@ -330,16 +332,16 @@ function closeNets() {
 // From the all view, Send, Receive, Swap and Bridge first ask which network (0.10.7): a short list, test networks only
 // when they are shown.
 const PICK_TITLE = { send: 'Send on', receive: 'Receive on', swap: 'Swap on', bridge: 'Bridge from' };
-const pickSheetHtml = () => `<div class="sheet-wrap" id="pick-sheet">
+const pickSheetHtml = () => html`<div class="sheet-wrap" id="pick-sheet">
   <button class="scrim" type="button" data-act="pick-close" aria-label="Close" tabindex="-1"></button>
   <section class="sheet short" role="dialog" aria-modal="true" aria-labelledby="pick-h">
     <div class="sheet-head"><h2 id="pick-h">${esc(PICK_TITLE[pickSheet.then] || 'Choose a network')}</h2><button class="sheet-x" type="button" data-act="pick-close" aria-label="Close">${ic('close')}</button></div>
-    <div class="sheet-body">${st.networks.filter((n) => showTest || !n.testnet).map((n) => `<div class="nrow"><button class="nrow-main" type="button" data-act="pick-net" data-key="${esc(n.key)}">${netIcon(n)}<span class="grow"><b>${esc(n.name)}</b><span class="small muted">${esc(n.symbol)}</span></span></button></div>`).join('')}</div>
+    <div class="sheet-body">${st.networks.filter((n) => showTest || !n.testnet).map((n) => html`<div class="nrow"><button class="nrow-main" type="button" data-act="pick-net" data-key="${esc(n.key)}">${netIcon(n)}<span class="grow"><b>${esc(n.name)}</b><span class="small muted">${esc(n.symbol)}</span></span></button></div>`)}</div>
   </section>
 </div>`;
 function openPick(then) {
   pickSheet = { then };
-  app.insertAdjacentHTML('beforeend', pickSheetHtml());
+  appendHTML(app, pickSheetHtml(), 'beforeend');
   const f = app.querySelector('#pick-sheet .nrow-main');
   if (f) f.focus();
 }
@@ -355,11 +357,11 @@ async function leaveAll(key, then, args) {
   pf = null; feed = null; pickSheet = null; netSheet = null; tab = 'tokens';
   return go(then, args);
 }
-const hero = (title, rest) => `<div class="hero"><div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN"><span class="product">Wallet</span></div><h1>${title} <span>${rest}</span></h1></div>`;
+const hero = (title, rest) => html`<div class="hero"><div class="brand"><img class="lockup" src="icons/logo-horizontal.svg" alt="OYS BIO CHAIN"><span class="product">Wallet</span></div><h1>${title} <span>${rest}</span></h1></div>`;
 // the size of a number by its length, so that a long balance stays on one line
 const sizeOf = (text) => (text.length <= 7 ? 'l' : text.length <= 11 ? 'm' : text.length <= 14 ? 's' : 'xs');
 // a whole address with its first and last characters set off: the parts a person compares
-const whole = (a) => `<i>${esc(String(a).slice(0, 6))}</i>${esc(String(a).slice(6, -4))}<i>${esc(String(a).slice(-4))}</i>`;
+const whole = (a) => html`<i>${esc(String(a).slice(0, 6))}</i>${esc(String(a).slice(6, -4))}<i>${esc(String(a).slice(-4))}</i>`;
 // An account's own mark: the two linked rings of the logo in two colours and at an angle that its address decides.
 // The same address always gives the same mark, in every browser.
 const RINGS = ['#f3f7ee', '#a9e9c9', '#4fc3a1', '#f0d9a3', '#8fd0e6', '#e7a98c', '#c9d98a', '#b7c4f2'];
@@ -368,26 +370,26 @@ const rings = (address, extra = '') => {
   const n = (i) => parseInt(h.slice(i, i + 4), 16) || 0;
   const a = n(0) % RINGS.length, b = (a + 1 + (n(4) % (RINGS.length - 1))) % RINGS.length;
   const turn = (n(8) % 12) * 30;
-  return `<svg class="av rg ${extra}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="18" fill="#0f4a43"/><g transform="rotate(${turn} 18 18)" fill="none" stroke-width="2.9"><circle cx="13.6" cy="18" r="6.6" stroke="${RINGS[a]}"/><circle cx="22.4" cy="18" r="6.6" stroke="${RINGS[b]}"/><path d="M18 13.1A6.6 6.6 0 0 1 20.2 18" stroke="${RINGS[a]}"/></g></svg>`;
+  return html`<svg class="av rg ${extra}" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="18" fill="#0f4a43"/><g transform="rotate(${turn} 18 18)" fill="none" stroke-width="2.9"><circle cx="13.6" cy="18" r="6.6" stroke="${RINGS[a]}"/><circle cx="22.4" cy="18" r="6.6" stroke="${RINGS[b]}"/><path d="M18 13.1A6.6 6.6 0 0 1 20.2 18" stroke="${RINGS[a]}"/></g></svg>`;
 };
-const noteHtml = () => (note ? `<div class="note ${note.kind}" role="${note.kind === 'bad' ? 'alert' : 'status'}">${esc(note.text)}</div>` : '');
+const noteHtml = () => (note ? html`<div class="note ${note.kind}" role="${note.kind === 'bad' ? 'alert' : 'status'}">${esc(note.text)}</div>` : '');
 const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ''); } };
-const backBtn = (label = 'Back') => `<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
-const head = (title, sub = '', back = 'home') => `<div class="head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></div>`;
+const backBtn = (label = 'Back') => html`<button class="btn ghost" data-act="go" data-view="home" type="button">${label}</button>`;
+const head = (title, sub = '', back = 'home') => html`<div class="head"><button class="pill back" data-act="go" data-view="${back}" type="button" aria-label="Back">${ic('back')}</button><div><h1>${title}</h1>${sub ? html`<p class="muted">${sub}</p>` : ''}</div></div>`;
 // Swap and Bridge are one screen with a switch at the top. Each half stays its own view (data-view="swap" | "bridge"), so every way
 // into the bridge lands on its half; the half on view has no data-act, so tapping it again keeps what was typed.
-const tradeHead = (on, sub) => `<div class="head trade-head"><button class="pill back" data-act="go" data-view="home" type="button" aria-label="Back">${ic('back')}</button>
-      <h1 class="sr-only">${on === 'swap' ? 'Swap' : 'Bridge'}</h1><div class="seg" role="tablist" aria-label="Swap or Bridge">${[['swap', 'Swap'], ['bridge', 'Bridge']].map(([k, l]) => `<button class="seg-b" type="button" role="tab" aria-selected="${k === on}"${k === on ? '' : ` data-act="go" data-view="${k}"`}>${ic(k)}${l}</button>`).join('')}</div></div>
+const tradeHead = (on, sub) => html`<div class="head trade-head"><button class="pill back" data-act="go" data-view="home" type="button" aria-label="Back">${ic('back')}</button>
+      <h1 class="sr-only">${on === 'swap' ? 'Swap' : 'Bridge'}</h1><div class="seg" role="tablist" aria-label="Swap or Bridge">${[['swap', 'Swap'], ['bridge', 'Bridge']].map(([k, l]) => html`<button class="seg-b" type="button" role="tab" aria-selected="${k === on}"${k === on ? '' : html` data-act="go" data-view="${k}"`}>${ic(k)}${l}</button>`)}</div></div>
       <p class="small muted trade-sub">${sub}</p>`;
 const walletName = (a) => (a.type === 'hd' ? ((st.wallets || []).find((w) => w.id === (a.wallet || 0)) || { name: 'Wallet 1' }).name : 'Imported');
-const words = (m) => `<ol class="words">${m.split(' ').map((w) => `<li>${esc(w)}</li>`).join('')}</ol>`;
-const avatar = (text, extra = '') => `<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
-const empty = (icon, text) => `<div class="empty"><div class="fi">${ic(icon)}</div>${text}</div>`;
-const newPasswordFields = (label = 'New password (at least 8 characters)') => `<div><label for="pw">${label}</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"><div class="pw-meter" id="pw-meter" aria-live="polite"><span class="pw-bar"><i></i></span><span class="small muted pw-label"></span></div></div>
+const words = (m) => html`<ol class="words">${m.split(' ').map((w) => html`<li>${esc(w)}</li>`)}</ol>`;
+const avatar = (text, extra = '') => html`<span class="av c${tone(text)} ${extra}">${esc(String(text).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?')}</span>`;
+const empty = (icon, text) => html`<div class="empty"><div class="fi">${ic(icon)}</div>${text}</div>`;
+const newPasswordFields = (label = 'New password (at least 8 characters)') => html`<div><label for="pw">${label}</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"><div class="pw-meter" id="pw-meter" aria-live="polite"><span class="pw-bar"><i></i></span><span class="small muted pw-label"></span></div></div>
       <div><label for="pw2">Repeat the password</label><input id="pw2" name="again" type="password" autocomplete="new-password" required></div>`;
 // keystore file: a file picker (read in the change handler "keyfile") or the file's text pasted
-const keyfileField = (tabView) => `<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
-      <div class="file-alt"><details class="paste"><summary class="small">Or paste the text of the file</summary><textarea id="kt" name="json" autocomplete="off" spellcheck="false" placeholder="{&quot;version&quot;:3,&quot;crypto&quot;:…}"></textarea></details>${inTab ? '' : `<a class="small" href="popup.html?view=${tabView}" target="_blank" rel="noopener" title="Use this if the popup closes when you pick the file">Open in a tab</a>`}</div>`;
+const keyfileField = (tabView) => html`<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
+      <div class="file-alt"><details class="paste"><summary class="small">Or paste the text of the file</summary><textarea id="kt" name="json" autocomplete="off" spellcheck="false" placeholder="{&quot;version&quot;:3,&quot;crypto&quot;:…}"></textarea></details>${inTab ? '' : html`<a class="small" href="popup.html?view=${tabView}" target="_blank" rel="noopener" title="Use this if the popup closes when you pick the file">Open in a tab</a>`}</div>`;
 
 // OYS-908: prices that may be old say so, with the time they were read
 function pxNote() {
@@ -395,21 +397,21 @@ function pxNote() {
   const when = px.stale && px.readAt ? `, read ${new Date(px.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
   // values in another currency whose exchange rates were not refreshed for an hour say so too (continuous audit 25 Dec 2026)
   const rates = !px.stale && ratesOld(px, st.fiat) ? ', exchange rates may be out of date' : '';
-  return `<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? `, may be out of date${esc(when)}` : ''}${rates}</span>`;
+  return html`<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? html`, may be out of date${esc(when)}` : ''}${rates}</span>`;
 }
 function tokensHtml() {
-  if (!pf) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!pf) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
   // the coin of the network carries the network's own icon (as in the network picker)
-  const native = `<button class="item as-btn" data-act="send-asset" data-asset="" type="button">${st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(st.network)}<span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${withVault() && withVault().vault && withVault().vault !== '0' ? `In the account · +${esc(units(withVault().vault, 18, 4))} in vault` : esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}${valueLine(pf.balance, 18, null)}</span></button>`;
+  const native = html`<button class="item as-btn" data-act="send-asset" data-asset="" type="button">${st.network.oysbio ? html`<img class="av coin" src="icons/coin.svg" alt="">` : netIcon(st.network)}<span class="grow"><span>${esc(st.network.symbol)}</span><span class="small muted">${withVault() && withVault().vault && withVault().vault !== '0' ? html`In the account · +${esc(units(withVault().vault, 18, 4))} in vault` : esc(st.network.name)}</span></span><span class="amount">${esc(units(pf.balance))}${valueLine(pf.balance, 18, null)}</span></button>`;
   // A token's own picture (on-chain contractURI, as the explorer reports it) when it has one, else its letters.
-  const rows = pf.tokens.map((t) => `<button class="item as-btn" data-act="send-asset" data-asset="${esc(t.address)}" type="button">${t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span><span class="amount">${esc(units(t.balance, t.decimals))}${valueLine(t.balance, t.decimals, t.address)}</span></button>`).join('');
-  return `${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : '<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>'}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button>${px && !st.network.testnet ? pxNote() : ''}</div>`;
+  const rows = joinHtml(pf.tokens.map((t) => html`<button class="item as-btn" data-act="send-asset" data-asset="${esc(t.address)}" type="button">${imageUrl(t.logo) ? html`<img class="av coin" src="${esc(imageUrl(t.logo))}" alt="">` : avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span><span class="amount">${esc(units(t.balance, t.decimals))}${valueLine(t.balance, t.decimals, t.address)}</span></button>`), '');
+  return html`${native}${rows}<div class="list-foot">${pf.explorerOk ? '' : html`<span class="small muted">The explorer is not reachable: showing saved tokens only. </span>`}<button class="link" data-act="go" data-view="addToken" type="button">+ Add a token</button>${px && !st.network.testnet ? pxNote() : ''}</div>`;
 }
 function nftsHtml() {
-  if (!pf) return '<div class="skeleton tall"></div>';
+  if (!pf) return html`<div class="skeleton tall"></div>`;
   if (!pf.nfts.length) return empty('image', 'NFTs you receive on this network appear here.');
   loadMedia(pf.nfts);
-  return `<div class="grid">${pf.nfts.map((x, i) => `<button class="nft c${tone(x.token)}" data-act="nft" data-index="${i}" type="button">${nftArt(x)}<span class="nft-meta"><b>${esc((media.get(mediaKey(x)) || {}).name || x.name)}</b><span>#${esc(x.tokenId.length > 10 ? x.tokenId.slice(0, 8) + '…' : x.tokenId)}${x.kind === 'ERC-1155' && x.amount !== '1' ? ` · ×${esc(x.amount)}` : ''}</span></span></button>`).join('')}</div>`;
+  return html`<div class="grid">${pf.nfts.map((x, i) => html`<button class="nft c${tone(x.token)}" data-act="nft" data-index="${i}" type="button">${nftArt(x)}<span class="nft-meta"><b>${esc((media.get(mediaKey(x)) || {}).name || x.name)}</b><span>#${esc(x.tokenId.length > 10 ? x.tokenId.slice(0, 8) + '…' : x.tokenId)}${x.kind === 'ERC-1155' && x.amount !== '1' ? html` · ×${esc(x.amount)}` : ''}</span></span></button>`)}</div>`;
 }
 // the wallet's own entries, where no explorer list is read: what the receipt of its network said (0.10.20, core/activity-status.js);
 // entries of older versions, without a status, read as before
@@ -421,30 +423,30 @@ const STATE_TAG = {
 function localRow(t) {
   const s = activityState(t);
   const tag = STATE_TAG[s];
-  return `<a class="item" ${st.network.explorer ? `href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"` : ''}><span class="fi${s === 'failed' ? ' failed' : ''}">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}${tag ? ` <span class="tag st${tag[0]}" title="${tag[2]}">${tag[1]}</span>` : ''}</span><span class="small muted">${t.to ? 'to ' + esc(short(t.to)) : ''} · ${esc(ago(t.at))}</span></span><span class="amount${s === 'failed' ? ' muted' : ''}">-${esc(units(t.value))}</span></a>`;
+  return html`<a class="item" ${st.network.explorer ? html`href="${esc(httpUrl(`${st.network.explorer}/tx/${t.hash}`))}" target="_blank" rel="noreferrer"` : ''}><span class="fi${s === 'failed' ? ' failed' : ''}">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}${tag ? html` <span class="tag st${tag[0]}" title="${tag[2]}">${tag[1]}</span>` : ''}</span><span class="small muted">${t.to ? html`to ${esc(short(t.to))}` : ''} · ${esc(ago(t.at))}</span></span><span class="amount${s === 'failed' ? ' muted' : ''}">-${esc(units(t.value))}</span></a>`;
 }
 function activityHtml() {
   const me = st.accounts[st.selected].address;
-  if (feed === null) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (feed === null) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
   const rows = feed.rows;
   if (!rows) {
-    if (!st.activity.length) return empty('clock', feed.local ? `What you send from this wallet on ${esc(st.network.name)} appears here.` : 'The explorer is not reachable right now.');
-    return st.activity.map(localRow).join('');
+    if (!st.activity.length) return empty('clock', feed.local ? html`What you send from this wallet on ${esc(st.network.name)} appears here.` : 'The explorer is not reachable right now.');
+    return joinHtml(st.activity.map(localRow), '');
   }
   if (!rows.length) return empty('clock', 'Your transactions appear here.');
-  return rows.map((t) => {
+  return joinHtml(rows.map((t) => {
     const out = same(t.from, me);
     const other = out ? t.to : t.from;
     let title, amount;
     if (t.kind === 'token') {
-      title = t.nft ? `${out ? 'Sent' : 'Received'} NFT` : out ? `Sent ${esc(t.symbol)}` : `Received ${esc(t.symbol)}`;
-      amount = t.nft ? `#${esc(String(t.tokenId).slice(0, 8))}` : `${out ? '-' : '+'}${esc(units(t.value, t.decimals))} ${esc(t.symbol)}`;
+      title = t.nft ? `${out ? 'Sent' : 'Received'} NFT` : out ? html`Sent ${esc(t.symbol)}` : html`Received ${esc(t.symbol)}`;
+      amount = t.nft ? html`#${esc(String(t.tokenId).slice(0, 8))}` : html`${out ? '-' : '+'}${esc(units(t.value, t.decimals))} ${esc(t.symbol)}`;
     } else {
       title = t.created ? 'Contract created' : t.method ? esc(t.method) : out ? 'Sent' : 'Received';
-      amount = BigInt(t.value) === 0n ? '' : `${out ? '-' : '+'}${esc(units(t.value))} ${esc(st.network.symbol)}`;
+      amount = BigInt(t.value) === 0n ? '' : html`${out ? '-' : '+'}${esc(units(t.value))} ${esc(st.network.symbol)}`;
     }
-    return `<a class="item" href="${esc(st.network.explorer)}/tx/${esc(t.hash)}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? (out ? 'to ' : 'from ') + esc(short(other)) + ' · ' : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
-  }).join('');
+    return html`<a class="item" href="${esc(httpUrl(`${st.network.explorer}/tx/${t.hash}`))}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? html`${out ? 'to ' : 'from '}${esc(short(other))} · ` : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
+  }), '');
 }
 const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'chat' && st.network.oysbio ? chatTabHtml() : tab === 'mail' && mailUi.tabbed() ? mailUi.homeHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
 
@@ -453,46 +455,46 @@ const allCombined = () => (pfAll ? combineAll(pfAll.parts, { market: MARKET, pri
 function allListHtml() {
   if (tab !== 'tokens') return empty('clock', 'Pick a network to see activity.');
   const c = allCombined();
-  if (!c) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!c) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
   const netBy = new Map(st.networks.map((n) => [n.key, n]));
-  const rows = c.rows.map((r) => {
+  const rows = joinHtml(c.rows.map((r) => {
     const n = netBy.get(r.net);
     if (!n) return '';
-    const pic = r.asset ? `<span class="av-wrap">${r.logo ? `<img class="av coin" src="${esc(r.logo)}" alt="">` : avatar(r.symbol)}${netIcon(n, 'badge')}</span>` : n.oysbio ? `<span class="av-wrap"><img class="av coin" src="icons/coin.svg" alt="">${n.testnet ? netIcon(n, 'badge') : ''}</span>` : netIcon(n);
-    const val = r.value != null ? `<span class="val">${esc(money(r.value, fiatNow()))}${r.change24h != null ? ` <span class="chg${moveTone(r.change24h)}">${esc(pct(r.change24h))}</span>` : ''}</span>` : '';
-    return `<button class="item as-btn" data-act="all-row" data-net="${esc(r.net)}" data-asset="${esc(r.asset)}" type="button">${pic}<span class="grow"><span>${esc(r.symbol)}</span><span class="small muted">${esc(n.short || n.name)}${r.vault ? ' · with vault' : r.vaultUnavailable ? ' · vault balance unavailable' : ''}</span></span><span class="amount">${esc(units(r.balance, r.decimals))}${val}</span></button>`;
-  }).join('');
-  const missed = c.failed ? `<span class="small muted">${c.failed} network${c.failed === 1 ? '' : 's'} did not answer</span>` : '';
-  if (!rows) return `${empty('coins', 'No balance on any network.')}${missed ? `<div class="list-foot">${missed}</div>` : ''}`;
-  return `${rows}<div class="list-foot">${missed}${pxNote()}</div>`;
+    const pic = r.asset ? html`<span class="av-wrap">${imageUrl(r.logo) ? html`<img class="av coin" src="${esc(imageUrl(r.logo))}" alt="">` : avatar(r.symbol)}${netIcon(n, 'badge')}</span>` : n.oysbio ? html`<span class="av-wrap"><img class="av coin" src="icons/coin.svg" alt="">${n.testnet ? netIcon(n, 'badge') : ''}</span>` : netIcon(n);
+    const val = r.value != null ? html`<span class="val">${esc(money(r.value, fiatNow()))}${r.change24h != null ? html` <span class="chg${moveTone(r.change24h)}">${esc(pct(r.change24h))}</span>` : ''}</span>` : '';
+    return html`<button class="item as-btn" data-act="all-row" data-net="${esc(r.net)}" data-asset="${esc(r.asset)}" type="button">${pic}<span class="grow"><span>${esc(r.symbol)}</span><span class="small muted">${esc(n.short || n.name)}${r.vault ? ' · with vault' : r.vaultUnavailable ? ' · vault balance unavailable' : ''}</span></span><span class="amount">${esc(units(r.balance, r.decimals))}${val}</span></button>`;
+  }), '');
+  const missed = c.failed ? html`<span class="small muted">${c.failed} network${c.failed === 1 ? '' : 's'} did not answer</span>` : '';
+  if (!rows) return html`${empty('coins', 'No balance on any network.')}${missed ? html`<div class="list-foot">${missed}</div>` : ''}`;
+  return html`${rows}<div class="list-foot">${missed}${pxNote()}</div>`;
 }
 // the total of every network in money on the home card
 function allTotalHtml() {
   const c = allCombined();
   if (!c || !px) return '';
-  if (!c.priced) return c.rows.length ? '<div class="fiat muted-band">No market price yet</div>' : '';
-  return c.change24h ? `<div class="fiat" id="fiat"><span class="chg${moveTone(c.change24h.value)}">${esc(moneyChange(c.change24h.value, fiatNow()))} (${esc(pct(c.change24h.pct))}) today</span></div>` : '';
+  if (!c.priced) return c.rows.length ? html`<div class="fiat muted-band">No market price yet</div>` : '';
+  return c.change24h ? html`<div class="fiat" id="fiat"><span class="chg${moveTone(c.change24h.value)}">${esc(moneyChange(c.change24h.value, fiatNow()))} (${esc(pct(c.change24h.pct))}) today</span></div>` : '';
 }
 const allBalance = () => { const c = allCombined(); return c && px && c.priced ? money(c.total, fiatNow()) : c ? `${c.rows.length} asset${c.rows.length === 1 ? '' : 's'}` : '…'; };
 function homeAll() {
   const a = st.accounts[st.selected];
   const bal = allBalance();
   if (tab === 'nfts' || tab === 'chat' || tab === 'mail') tab = 'tokens';
-  return `${top(true)}<div class="pad">
+  return html`${top(true)}<div class="pad">
       <section class="wallet-card">
-        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
+        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? html`<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${esc(a.name)}${ic('down')}</button>
         <div class="balance"><span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small>All networks</small></div>
         <div id="fiat-slot">${allTotalHtml()}</div>
         <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button></div>
       </section>
       <div class="actions three">
-        ${[['send', 'Send'], ['receive', 'Receive'], ['swap', 'Swap']].map(([k, l]) => `<button class="action" data-act="all-go" data-then="${k}" type="button" aria-haspopup="dialog"><span class="fi">${ic(k)}</span>${l}</button>`).join('')}
+        ${[['send', 'Send'], ['receive', 'Receive'], ['swap', 'Swap']].map(([k, l]) => html`<button class="action" data-act="all-go" data-then="${k}" type="button" aria-haspopup="dialog"><span class="fi">${ic(k)}</span>${l}</button>`)}
       </div>
       <div id="inbox-slot">${inboxBandHtml()}</div>
       ${noteHtml()}
       <section class="holdings">
       <div class="tabs" role="tablist">
-        ${[['tokens', 'Tokens'], ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}</button>`).join('')}
+        ${[['tokens', 'Tokens'], ['activity', 'Activity']].map(([k, l]) => html`<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button">${l}</button>`)}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
@@ -504,8 +506,8 @@ function assetOptions(selected) {
   // a token picked in the all view keeps its label (read there) until this network's balances arrive
   const part = pfAll && (pfAll.parts || []).find((p) => p.net && p.net.key === st.network.key);
   const known = (part && part.pf && part.pf.tokens) || [];
-  return sendAssetChoices({ symbol: st.network.symbol, coinBalance: pf ? pf.balance : null, tokens: pf ? pf.tokens : null, selected, known })
-    .map((o) => `<option value="${esc(o.value)}"${o.selected ? ' selected' : ''}>${esc(o.label)}${o.balance != null ? ` · ${esc(units(o.balance, o.decimals))}` : ''}</option>`).join('');
+  return joinHtml(sendAssetChoices({ symbol: st.network.symbol, coinBalance: pf ? pf.balance : null, tokens: pf ? pf.tokens : null, selected, known })
+    .map((o) => html`<option value="${esc(o.value)}"${o.selected ? ' selected' : ''}>${esc(o.label)}${o.balance != null ? html` · ${esc(units(o.balance, o.decimals))}` : ''}</option>`), '');
 }
 
 // ---- Send (0.9.0): what an amount is worth, and who an address is ----
@@ -513,7 +515,7 @@ const plainNumber = (v) => { const s = String(v || '').trim(); return /^\d*\.?\d
 function amountWorth(amount, token) {
   const n = plainNumber(amount);
   const v = px && n > 0 ? valueOf(n, priceKey(token || null), px, st.fiat) : null;
-  return v ? `<span class="val">about ${esc(money(v.value, fiatNow()))}</span>` : '';
+  return v ? html`<span class="val">about ${esc(money(v.value, fiatNow()))}</span>` : '';
 }
 // Only payments made by this wallet count as "sent before" and are offered again: the explorer's list is not asked,
 // because anybody can put a look-alike address into it (address poisoning).
@@ -523,22 +525,22 @@ function whoHtml(to, vault = false) {
   if (!v) return '';
   const rk = /^0x/i.test(v) ? { kind: 'none' } : recipientKind(v);
   if (rk.kind === 'name' && nmOn()) return whoNameHtml(rk.name, vault);
-  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return nmOn() && !/^0x/i.test(v) ? (v.length < 5 ? '' : `<p class="s-who bad">${ic('alert')}Not an address (0x…) or a wallet name (5 to 10 letters or digits).</p>`) : v.length < 42 && /^(0(x[0-9a-fA-F]*)?)?$/.test(v) ? '' : `<p class="s-who bad">${ic('alert')}Not an address: 0x and 40 characters.</p>`;
-  if (!vault && same(v, st.accounts[st.selected].address)) return `<p class="s-who bad">${ic('alert')}This is the account you are sending from.</p>`;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) return nmOn() && !/^0x/i.test(v) ? (v.length < 5 ? '' : html`<p class="s-who bad">${ic('alert')}Not an address (0x…) or a wallet name (5 to 10 letters or digits).</p>`) : v.length < 42 && /^(0(x[0-9a-fA-F]*)?)?$/.test(v) ? '' : html`<p class="s-who bad">${ic('alert')}Not an address: 0x and 40 characters.</p>`;
+  if (!vault && same(v, st.accounts[st.selected].address)) return html`<p class="s-who bad">${ic('alert')}This is the account you are sending from.</p>`;
   const own = st.accounts.find((x) => same(x.address, v));
-  if (own) return `<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>`;
+  if (own) return html`<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>`;
   const last = sentBefore(v);
-  return last ? `<p class="s-who good">${ic('check')}Paid from this wallet, ${esc(ago(last.at))}</p>` : '<p class="s-who">First payment to this address from this wallet.</p>';
+  return last ? html`<p class="s-who good">${ic('check')}Paid from this wallet, ${esc(ago(last.at))}</p>` : html`<p class="s-who">First payment to this address from this wallet.</p>`;
 }
 // a name on Send: the address the chain gives for it, always shown, with "name verified on chain"; known names carry a check mark
 function whoNameHtml(name, vault = false) {
   const hit = nameHits.get(`${st.network.key}:${name}`);
-  if (!hit || Date.now() - hit.at > 60_000) { askName(name); return `<p class="s-who">Looking up ${esc(name)} on the chain…</p>`; }
-  if (hit.error) return `<p class="s-who bad">${ic('alert')}${esc(hit.error)}</p>`;
-  if (!vault && same(hit.address, st.accounts[st.selected].address)) return `<p class="s-who bad">${ic('alert')}${esc(name)} is the account you are sending from.</p>`;
+  if (!hit || Date.now() - hit.at > 60_000) { askName(name); return html`<p class="s-who">Looking up ${esc(name)} on the chain…</p>`; }
+  if (hit.error) return html`<p class="s-who bad">${ic('alert')}${esc(hit.error)}</p>`;
+  if (!vault && same(hit.address, st.accounts[st.selected].address)) return html`<p class="s-who bad">${ic('alert')}${esc(name)} is the account you are sending from.</p>`;
   const own = st.accounts.find((x) => same(x.address, hit.address));
   const last = sentBefore(hit.address);
-  return `<p class="s-who good nm-ok">${ic('check')}<b>${esc(name)}</b><span class="mono">${esc(short(hit.address))}</span><span>name verified on chain</span></p>${own ? `<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>` : last ? `<p class="s-who good">${ic('check')}Known: paid from this wallet, ${esc(ago(last.at))}</p>` : `<p class="s-who warn">First time sending to ${esc(name)}. Check the address above.</p>`}`;
+  return html`<p class="s-who good nm-ok">${ic('check')}<b>${esc(name)}</b><span class="mono">${esc(short(hit.address))}</span><span>name verified on chain</span></p>${own ? html`<p class="s-who good">${ic('check')}${esc(own.name)}, your own account</p>` : last ? html`<p class="s-who good">${ic('check')}Known: paid from this wallet, ${esc(ago(last.at))}</p>` : html`<p class="s-who warn">First time sending to ${esc(name)}. Check the address above.</p>`}`;
 }
 // the other accounts of this wallet, and the addresses it paid last
 function picksHtml() {
@@ -547,7 +549,7 @@ function picksHtml() {
   const seen = [];
   for (const t of st.activity || []) if (t.to && !t.data && !same(t.to, me) && !st.accounts.some((a) => same(a.address, t.to)) && !seen.some((x) => same(x, t.to)) && seen.length < 3) seen.push(t.to);
   if (!own.length && !seen.length) return '';
-  return `<div class="s-pick" role="group" aria-label="Addresses you know">${own.map((a) => `<button data-act="send-to" data-to="${esc(a.address)}" type="button" title="${esc(a.address)}">${rings(a.address, 'tiny')}${esc(nameOf(a.address) ? nameOf(a.address).name : a.name)}</button>`).join('')}${seen.map((a) => `<button data-act="send-to" data-to="${esc(a)}" type="button" title="${esc(a)}">${rings(a, 'tiny')}<span class="mono">${esc(short(a))}</span></button>`).join('')}</div>`;
+  return html`<div class="s-pick" role="group" aria-label="Addresses you know">${own.map((a) => html`<button data-act="send-to" data-to="${esc(a.address)}" type="button" title="${esc(a.address)}">${rings(a.address, 'tiny')}${esc(nameOf(a.address) ? nameOf(a.address).name : a.name)}</button>`)}${seen.map((a) => html`<button data-act="send-to" data-to="${esc(a)}" type="button" title="${esc(a)}">${rings(a, 'tiny')}<span class="mono">${esc(short(a))}</span></button>`)}</div>`;
 }
 // what is typed on Send, kept when the screen is drawn again
 function sendKeep(extra = {}) {
@@ -561,10 +563,10 @@ const marks = new WeakMap();
 function copied(b) {
   const old = marks.get(b);
   if (old) clearTimeout(old.timer);
-  const html = old ? old.html : b.innerHTML;
+  const nodes = old ? old.nodes : [...b.childNodes];
   b.classList.add('done');
-  b.innerHTML = b.classList.contains('btn') ? esc(b.dataset.done || 'Address copied') : `${ic('check')}${esc(b.dataset.done || 'Copied')}`;
-  marks.set(b, { html, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.innerHTML = html; }, 2000) });
+  setHTML(b, b.classList.contains('btn') ? esc(b.dataset.done || 'Address copied') : html`${ic('check')}${esc(b.dataset.done || 'Copied')}`);
+  marks.set(b, { nodes, timer: setTimeout(() => { marks.delete(b); b.classList.remove('done'); b.replaceChildren(...nodes); }, 2000) });
 }
 
 // ---- Private, Chat and what came in (0.10.0) ----
@@ -580,15 +582,15 @@ let inbox = null;
 const unreadOf = (kinds) => (inbox ? inbox.list.filter((i) => !i.read && kinds.includes(i.kind)).length : 0);
 const CHAT_KINDS = ['public', 'private'], MONEY_KINDS = ['transfer', 'waiting'];
 // the count of private transfers that came in, on the Private button of the home
-const dotHtml = () => { const n = unreadOf(MONEY_KINDS); return n ? `<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
+const dotHtml = () => { const n = unreadOf(MONEY_KINDS); return n ? html`<span class="adot" aria-label="${n} new">${n > 9 ? '9+' : n}</span>` : ''; };
 // the buttons of the home, one row: Send, Receive, Pay, Swap (+ Private on OysBio networks). The row takes 3 to 6 buttons and sizes
 // itself by their count (popup.css .actions.three/.five/.six), so one more entry (Email) fits without another layout.
 function homeActions() {
   const acts = [
-    { act: 'send-asset', attrs: 'data-asset=""', icon: 'send', label: 'Send' },
-    { act: 'go', attrs: 'data-view="receive"', icon: 'receive', label: 'Receive' },
-    { act: 'go', attrs: 'data-view="pay"', icon: 'pay', label: 'Pay', title: 'Scan a QR code, names, mail storage, oysbio.com' },
-    { act: 'go', attrs: 'data-view="swap"', icon: 'swap', label: 'Swap', title: 'Swap and Bridge' },
+    { act: 'send-asset', attrs: html`data-asset=""`, icon: 'send', label: 'Send' },
+    { act: 'go', attrs: html`data-view="receive"`, icon: 'receive', label: 'Receive' },
+    { act: 'go', attrs: html`data-view="pay"`, icon: 'pay', label: 'Pay', title: 'Scan a QR code, names, mail storage, oysbio.com' },
+    { act: 'go', attrs: html`data-view="swap"`, icon: 'swap', label: 'Swap', title: 'Swap and Bridge' },
   ];
   if (st.network.oysbio) acts.push({ act: 'private-page', attrs: '', icon: 'veil', label: 'Private', extra: dotHtml() });
   return acts;
@@ -596,8 +598,8 @@ function homeActions() {
 function homeActionsHtml() {
   const acts = homeActions().slice(0, 6);
   const size = { 3: ' three', 5: ' five', 6: ' six' }[acts.length] || '';
-  return `<div class="actions${size}" data-count="${acts.length}">${acts.map((x) => `
-        <button class="action" data-act="${x.act}" ${x.attrs} type="button"${x.title ? ` title="${esc(x.title)}"` : ''}><span class="fi">${ic(x.icon)}</span>${esc(x.label)}${x.extra || ''}</button>`).join('')}
+  return html`<div class="actions${size}" data-count="${acts.length}">${acts.map((x) => html`
+        <button class="action" data-act="${x.act}" ${x.attrs} type="button"${x.title ? html` title="${esc(x.title)}"` : ''}><span class="fi">${ic(x.icon)}</span>${esc(x.label)}${x.extra || ''}</button>`)}
       </div>`;
 }
 const NET_KEY = { 69797: 'mainnet', 69798: 'testnet' };
@@ -609,17 +611,17 @@ function inboxBandHtml() {
   const money = unreadOf(MONEY_KINDS), chats = tabbed ? 0 : unreadOf(CHAT_KINDS), mails = mailUi.tabbed() ? 0 : unreadOf(['mail']); // email: counted on its tab on OysBio Chain
   if (!money && !chats && !mails) return '';
   const words = [chats ? `${chats} new message${chats > 1 ? 's' : ''}` : '', mails ? `${mails} new email${mails > 1 ? 's' : ''}` : '', money ? `${money} private transfer${money > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
-  return `<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
+  return html`<button class="inbox-band" data-act="go" data-view="inbox" type="button" data-test="inbox-band"><span class="fi">${ic('bell')}</span><span class="grow">${esc(words)}</span><span class="small">View</span>${ic('next')}</button>`;
 }
 // Chat (0.10.18): a tab of the home list on OysBio networks, after NFTs. It lists the messages that came in while Chat was closed (watch.js),
 // one row per writer, newest first; a row opens Chat at that conversation. Nothing is opened here: a private message shows no text.
 const chatUnread = () => unreadOf(CHAT_KINDS);
 const chatTabLabel = () => { const n = chatUnread(); return n ? `Chat, ${n} new` : 'Chat'; };
-const chatCountHtml = () => { const n = chatUnread(); return n ? ` <span class="count new">${n > 99 ? '99+' : n}</span>` : ''; };
+const chatCountHtml = () => { const n = chatUnread(); return n ? html` <span class="count new">${n > 99 ? '99+' : n}</span>` : ''; };
 function chatTabHtml() {
-  const foot = '<div class="list-foot"><button class="link" data-act="chat-page" type="button" data-test="chat-open">Open Chat</button></div>';
-  if (!inbox) return '<div class="skeleton"></div><div class="skeleton"></div>';
-  if (!inbox.settings.watch) return `<p class="chat-none">Notifications are off in Settings.</p>${foot}`;
+  const foot = html`<div class="list-foot"><button class="link" data-act="chat-page" type="button" data-test="chat-open">Open Chat</button></div>`;
+  if (!inbox) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
+  if (!inbox.settings.watch) return html`<p class="chat-none">Notifications are off in Settings.</p>${foot}`;
   const by = new Map();
   for (const i of inbox.list) {
     if (!CHAT_KINDS.includes(i.kind)) continue;
@@ -627,14 +629,14 @@ function chatTabHtml() {
     if (c) c.unread += i.read ? 0 : 1;
     else by.set(k, { i, from, unread: i.read ? 0 : 1 }); // the list is newest first: the first of a writer is the last word
   }
-  if (!by.size) return `<p class="chat-none">No new messages</p>${foot}`;
-  return [...by.values()].slice(0, 6).map(({ i, from, unread }) => {
+  if (!by.size) return html`<p class="chat-none">No new messages</p>${foot}`;
+  return html`${[...by.values()].slice(0, 6).map(({ i, from, unread }) => {
     const here = NET_KEY[i.chainId] === st.network.key, nm = here && from ? nameOf(from) : null;
     const own = from ? st.accounts.find((a) => a.address.toLowerCase() === from) : null;
-    const who = nm ? `<b class="oname">${esc(nm.name)}</b>` : own ? esc(own.name) : from ? esc(short(from)) : 'Unknown writer';
-    const what = i.kind === 'private' ? `${ic('lock')}Private message` : i.preview ? esc(`“${i.preview}”`) : 'Public message';
-    return `<button class="item as-btn chat-row${unread ? ' new' : ''}" data-act="inbox-open" data-to="chat" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}" type="button" data-test="chat-row">${from ? rings(from) : avatar('?')}<span class="grow"><span>${who}</span><span class="small muted">${here ? '' : `${esc(NET_WORD[i.chainId] || '')} · `}${what}</span></span><span class="chat-meta"><span class="small muted">${esc(ago(i.found))}</span>${unread ? `<span class="dot" aria-label="${unread} new"></span>` : ''}</span></button>`;
-  }).join('') + foot;
+    const who = nm ? html`<b class="oname">${esc(nm.name)}</b>` : own ? esc(own.name) : from ? esc(short(from)) : 'Unknown writer';
+    const what = i.kind === 'private' ? html`${ic('lock')}Private message` : i.preview ? esc(`“${i.preview}”`) : 'Public message';
+    return html`<button class="item as-btn chat-row${unread ? ' new' : ''}" data-act="inbox-open" data-to="chat" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}" type="button" data-test="chat-row">${from ? rings(from) : avatar('?')}<span class="grow"><span>${who}</span><span class="small muted">${here ? '' : html`${esc(NET_WORD[i.chainId] || '')} · `}${what}</span></span><span class="chat-meta"><span class="small muted">${esc(ago(i.found))}</span>${unread ? html`<span class="dot" aria-label="${unread} new"></span>` : ''}</span></button>`;
+  })}${foot}`;
 }
 function itemWords(i) {
   const who = i.from ? ` from ${short(i.from)}` : '', sym = i.chainId === 69798 ? 'tOYS' : 'OYS';
@@ -646,15 +648,15 @@ function itemWords(i) {
   return { icon: 'clock', title: `Waits for you: ${i.amount} ${sym}`, line: 'Open Private to make it yours' };
 }
 function inboxListHtml() {
-  if (!inbox) return '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!inbox) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
   if (!inbox.settings.watch) return empty('bell', 'The wallet does not look for new messages and private transfers. Turn it on under Settings, Notifications.');
   if (!inbox.list.length) return empty('bell', 'Nothing new. Messages and private transfers that come in while Chat and Private are closed show here.');
-  return inbox.list.map((i) => {
+  return joinHtml(inbox.list.map((i) => {
     const w = itemWords(i), to = ['public', 'private'].includes(i.kind) ? 'chat' : 'private', from = to === 'chat' && /^0x[0-9a-f]{40}$/.test(i.from || '') ? i.from : '';
-    const opens = i.kind === 'mail' ? 'data-act="go" data-view="mail"' : `data-act="inbox-open" data-to="${to}" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}"`; // email opens the Email screen
-    return `<button class="item inbox-item${i.read ? '' : ' new'}" ${opens} type="button" data-test="inbox-item">
-      <span class="fi">${ic(w.icon)}</span><span class="grow"><b>${esc(w.title)}</b><span class="small muted">${esc(w.line)}</span><span class="small muted">${esc(NET_WORD[i.chainId] || '')} · ${esc(ago(i.found))}</span></span>${i.read ? '' : '<span class="dot" aria-label="New"></span>'}</button>`;
-  }).join('');
+    const opens = i.kind === 'mail' ? html`data-act="go" data-view="mail"` : html`data-act="inbox-open" data-to="${to}" data-from="${from}" data-net="${NET_KEY[i.chainId] || 'mainnet'}"`; // email opens the Email screen
+    return html`<button class="item inbox-item${i.read ? '' : ' new'}" ${opens} type="button" data-test="inbox-item">
+      <span class="fi">${ic(w.icon)}</span><span class="grow"><b>${esc(w.title)}</b><span class="small muted">${esc(w.line)}</span><span class="small muted">${esc(NET_WORD[i.chainId] || '')} · ${esc(ago(i.found))}</span></span>${i.read ? '' : html`<span class="dot" aria-label="New"></span>`}</button>`;
+  }), '');
 }
 async function loadInbox() {
   try {
@@ -662,15 +664,15 @@ async function loadInbox() {
     inbox = await call('inboxList');
     if (JSON.stringify(inbox) === was) return;
     const slot = document.getElementById('inbox-slot');
-    if (slot) slot.innerHTML = inboxBandHtml();
+    if (slot) setHTML(slot, inboxBandHtml());
     const pv = document.querySelector('.action[data-act="private-page"]');
-    if (pv) { pv.querySelector('.adot')?.remove(); pv.insertAdjacentHTML('beforeend', dotHtml()); }
+    if (pv) { pv.querySelector('.adot')?.remove(); appendHTML(pv, dotHtml(), 'beforeend'); }
     const ct = document.querySelector('[data-tab="chat"]');
-    if (ct) { ct.innerHTML = `Chat${chatCountHtml()}`; ct.setAttribute('aria-label', chatTabLabel()); }
-    if (ct && tab === 'chat' && view.name === 'home') { const l = document.getElementById('list'); if (l) l.innerHTML = listHtml(); }
+    if (ct) { setHTML(ct, html`Chat${chatCountHtml()}`); ct.setAttribute('aria-label', chatTabLabel()); }
+    if (ct && tab === 'chat' && view.name === 'home') { const l = document.getElementById('list'); if (l) setHTML(l, listHtml()); }
     mailUi.inboxChanged();
     const list = document.getElementById('inbox-list');
-    if (list) list.innerHTML = inboxListHtml();
+    if (list) setHTML(list, inboxListHtml());
     if (['alerts', 'inbox'].includes(view.name) && !list) render().catch(() => {});
   } catch { /* the list stays as it was */ }
 }
@@ -684,8 +686,8 @@ const mailUi = makeMailUi({
 function nameCardHtml() {
   if (!nmOn() || !st.accounts || !st.accounts[st.selected]) return '';
   const a = st.accounts[st.selected], nm = nameOf(a.address);
-  if (!nm) return `<button class="card nav-row nm-add" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Add a wallet name</b><span class="small muted">Optional; the first one is free</span></span>${ic('next')}</button>`;
-  return `<section class="card nm-card" aria-label="Wallet name of ${esc(a.name)}"><span class="grow"><b class="oname nm-big">${esc(nm.name)}</b><span class="small muted">${esc(expiryWords(nm.expiry))}</span></span>
+  if (!nm) return html`<button class="card nav-row nm-add" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Add a wallet name</b><span class="small muted">Optional; the first one is free</span></span>${ic('next')}</button>`;
+  return html`<section class="card nm-card" aria-label="Wallet name of ${esc(a.name)}"><span class="grow"><b class="oname nm-big">${esc(nm.name)}</b><span class="small muted">${esc(expiryWords(nm.expiry))}</span></span>
     <span class="nm-acts"><button class="btn ghost" data-act="names" type="button"${busy ? ' disabled' : ''}>Manage names</button></span></section>`;
 }
 // 1.4.0: every name the account holds. A bought name never expires (no renewal, no yearly fee); a free one renews free,
@@ -699,9 +701,9 @@ const dayOf = (sec) => new Date(Number(sec) * 1000).toISOString().slice(0, 10);
 function heldRowHtml(h, nm) {
   const bought = forever(nm), grace = !bought && !!nm.grace, mine = nm.renews !== false, open = !bought && mine && renewOpen(h);
   const more = bought ? 'bought once, no yearly fee' : !mine ? (nm.keep ? `received: does not renew free; keep it forever for ${coinsOf(h.fee, h.symbol)} once` : 'received: does not renew free') : open ? 'renews free' : `free renewal opens on ${dayOf(h.freeRenewalFrom)}`;
-  const keep = nm.keep ? `<button class="btn ghost" data-act="nm-keep" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''} title="Keep forever: ${esc(coinsOf(h.fee, h.symbol))} once">Keep forever</button>` : '';
-  return `<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? ' <span class="nm-tag ok">Primary</span>' : ''}${grace ? ` <span class="nm-tag warn">${open ? 'Renew now' : 'Ran out'}</span>` : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · ${esc(more)}</span>
-    <span class="nm-acts">${open ? `<button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew free</button>` : ''}${keep}${nm.primary || grace ? '' : `<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${grace ? '' : `<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
+  const keep = nm.keep ? html`<button class="btn ghost" data-act="nm-keep" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''} title="Keep forever: ${esc(coinsOf(h.fee, h.symbol))} once">Keep forever</button>` : '';
+  return html`<div class="item nm-row"><span class="grow"><span><b class="oname">${esc(nm.name)}</b>${nm.primary ? html` <span class="nm-tag ok">Primary</span>` : ''}${grace ? html` <span class="nm-tag warn">${open ? 'Renew now' : 'Ran out'}</span>` : ''}</span><span class="small muted">${esc(expiryWords(nm.expiry))} · ${esc(more)}</span>
+    <span class="nm-acts">${open ? html`<button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew free</button>` : ''}${keep}${nm.primary || grace ? '' : html`<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${grace ? '' : html`<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
 }
 // the primary name ran out (in its grace period) or is gone while the account holds a bought name: offer the bought one.
 // Contract 1.5.0 (review IR-1): a name received by transfer or bought on the market never becomes primary on its own; while
@@ -717,8 +719,8 @@ function primaryHintHtml(h) {
       : 'This account has no primary name in use.';
   const price = h.v15 ? `Once a name is primary, a further name costs ${coinsOf(h.fee, h.symbol)}.`
     : Number(h.registrationFee) > 0 ? `A further name costs ${coinsOf(h.registrationFee, h.symbol)} once.` : '';
-  const what = forever(pick) ? `<b>${esc(pick.name)}</b> was bought and never expires.` : `<b>${esc(pick.name)}</b> is a free name: it renews free from the date shown.`;
-  return `<div class="note warn" id="nm-primary-hint">${esc(why)} ${what}${price ? ` ${esc(price)}` : ''}<div class="row"><button class="btn" data-act="nm-primary" data-name="${esc(pick.name)}" type="button"${busy ? ' disabled' : ''}>Make ${esc(pick.name)} primary</button></div></div>`;
+  const what = forever(pick) ? html`<b>${esc(pick.name)}</b> was bought and never expires.` : html`<b>${esc(pick.name)}</b> is a free name: it renews free from the date shown.`;
+  return html`<div class="note warn" id="nm-primary-hint">${esc(why)} ${what}${price ? html` ${esc(price)}` : ''}<div class="row"><button class="btn" data-act="nm-primary" data-name="${esc(pick.name)}" type="button"${busy ? ' disabled' : ''}>Make ${esc(pick.name)} primary</button></div></div>`;
 }
 // what the account will pay, shown before anything is signed (a new primary name: only the network fee)
 function nameAskHtml(h) {
@@ -727,20 +729,20 @@ function nameAskHtml(h) {
   // contract 1.5.0 (review IR-4): useNonce voids every name signature of this account that is not used yet
   // SR-04: a name received by a transfer in its current period is renewed by the account itself (no fee, the network fee only)
   const what = q.action === 'cancel' ? 'Cancel every name signature of this account that is not used yet (a reservation stays and can be finished again)'
-    : q.action === 'permanent' ? `Keep <b>${esc(q.name)}</b> forever: it never expires afterwards. Pay <b>${esc(coinsOf(q.price, h.symbol))} once</b> (to the fee vault)`
-    : q.action === 'renew' && q.direct ? `Renew <b>${esc(q.name)}</b> from this account (hybrid signatures), free of any fee`
-    : q.action === 'release' ? `Release <b>${esc(q.name)}</b> from this account (hybrid signatures): anyone can take it afterwards`
-    : q.action === 'renew' ? `The free relay does not renew <b>${esc(q.name)}</b>: it came to this account by a transfer in its current period. Renew it from this account, free of any fee`
-      : `Make <b>${esc(q.name)}</b> the primary name of this account`;
-  return `<div class="note warn" id="nm-ask">${what}, plus a network fee of at most ${esc(coinsOf(q.maxFee, h.symbol))}.${q.enough === false ? ' <b>Not enough coins in this account.</b>' : ''}<div class="row"><button class="btn ghost" data-act="nm-cancel" type="button">Cancel</button><button class="btn" data-act="nm-ok" type="button"${busy || q.enough === false ? ' disabled' : ''}>Confirm</button></div></div>`;
+    : q.action === 'permanent' ? html`Keep <b>${esc(q.name)}</b> forever: it never expires afterwards. Pay <b>${esc(coinsOf(q.price, h.symbol))} once</b> (to the fee vault)`
+    : q.action === 'renew' && q.direct ? html`Renew <b>${esc(q.name)}</b> from this account (hybrid signatures), free of any fee`
+    : q.action === 'release' ? html`Release <b>${esc(q.name)}</b> from this account (hybrid signatures): anyone can take it afterwards`
+    : q.action === 'renew' ? html`The free relay does not renew <b>${esc(q.name)}</b>: it came to this account by a transfer in its current period. Renew it from this account, free of any fee`
+      : html`Make <b>${esc(q.name)}</b> the primary name of this account`;
+  return html`<div class="note warn" id="nm-ask">${what}, plus a network fee of at most ${esc(coinsOf(q.maxFee, h.symbol))}.${q.enough === false ? html` <b>Not enough coins in this account.</b>` : ''}<div class="row"><button class="btn ghost" data-act="nm-cancel" type="button">Cancel</button><button class="btn" data-act="nm-ok" type="button"${busy || q.enough === false ? ' disabled' : ''}>Confirm</button></div></div>`;
 }
 function nameLineHtml(p) {
-  if (!p.q) return '<p class="s-who" id="nm-line">5 to 10 letters (a-z) or digits (0-9), nothing else.</p>';
-  if (!p.status) return isValidName(normalizeName(p.q)) ? '<p class="s-who" id="nm-line">Checking…</p>' : `<p class="s-who warn" id="nm-line">${ic('alert')}${esc(statusWords({ status: 'invalid' }, p.q).text)}</p>`;
+  if (!p.q) return html`<p class="s-who" id="nm-line">5 to 10 letters (a-z) or digits (0-9), nothing else.</p>`;
+  if (!p.status) return isValidName(normalizeName(p.q)) ? html`<p class="s-who" id="nm-line">Checking…</p>` : html`<p class="s-who warn" id="nm-line">${ic('alert')}${esc(statusWords({ status: 'invalid' }, p.q).text)}</p>`;
   const w = statusWords(p.status, p.status.name);
-  return `<p class="s-who ${w.tone}" id="nm-line">${ic(w.tone === 'good' ? 'check' : 'alert')}${esc(w.text)}</p>`;
+  return html`<p class="s-who ${w.tone}" id="nm-line">${ic(w.tone === 'good' ? 'check' : 'alert')}${esc(w.text)}</p>`;
 }
-const nameAltsHtml = (p) => (p.alts && p.alts.length ? `<div class="chips nm-alts" id="nm-alts" role="group" aria-label="Free names"><span class="small muted">Free:</span>${p.alts.map((n) => `<button class="chip" data-act="name-alt" data-name="${esc(n)}" type="button">${esc(n)}</button>`).join('')}</div>` : '<div id="nm-alts"></div>');
+const nameAltsHtml = (p) => (p.alts && p.alts.length ? html`<div class="chips nm-alts" id="nm-alts" role="group" aria-label="Free names"><span class="small muted">Free:</span>${p.alts.map((n) => html`<button class="chip" data-act="name-alt" data-name="${esc(n)}" type="button">${esc(n)}</button>`)}</div>` : html`<div id="nm-alts"></div>`);
 const nameFree = (p) => !!(p && p.status && p.status.status === 'available' && p.status.name === normalizeName(p.q));
 let nmSeq = 0, nmTimer = null;
 function nameCheck() {
@@ -752,8 +754,8 @@ function nameCheck() {
   const paint = () => {
     if (view.pick !== p) return;
     const l = document.getElementById('nm-line'), al = document.getElementById('nm-alts'), b = document.getElementById('nm-go');
-    if (l) l.outerHTML = nameLineHtml(p);
-    if (al) al.outerHTML = nameAltsHtml(p);
+    if (l) replaceWithHTML(l, nameLineHtml(p));
+    if (al) replaceWithHTML(al, nameAltsHtml(p));
     if (b) b.disabled = !nameFree(p) || !!p.work;
   };
   paint();
@@ -775,7 +777,7 @@ function nameCheck() {
     } catch (e) {
       if (seq !== nmSeq) return;
       const l = document.getElementById('nm-line');
-      if (l) l.outerHTML = `<p class="s-who bad" id="nm-line">${ic('alert')}${esc(e.message)}</p>`;
+      if (l) replaceWithHTML(l, html`<p class="s-who bad" id="nm-line">${ic('alert')}${esc(e.message)}</p>`);
     }
   }, 300);
 }
@@ -786,10 +788,10 @@ function pqLineHtml() {
   const q = pqL;
   if (!q || q.key !== pfKey) return '';
   if (q.view === 'hybrid') {
-    return `<div class="pq-line" id="pq-line"><span class="pq-ic">${ic('shield')}</span><b>${esc(q.label)}</b><span class="pq-d" title="${esc(q.detail)}">${esc(q.detail)}</span></div>${q.vault ? `<button class="btn lime pq-move" data-act="go" data-view="pqMove" type="button" id="pq-move">Move vault balance into account</button>` : ''}`;
+    return html`<div class="pq-line" id="pq-line"><span class="pq-ic">${ic('shield')}</span><b>${esc(q.label)}</b><span class="pq-d" title="${esc(q.detail)}">${esc(q.detail)}</span></div>${q.vault ? html`<button class="btn lime pq-move" data-act="go" data-view="pqMove" type="button" id="pq-move">Move vault balance into account</button>` : ''}`;
   }
   if (q.view === 'offer') {
-    return `<div class="pq-line" id="pq-line"><span class="pq-ic">${ic('shield')}</span><span class="pq-d" title="${esc(q.detail)}">${esc(q.detail)}</span><button class="btn lime pq-on" data-act="go" data-view="pqHybrid" type="button" id="pq-enable">Enable</button></div>`;
+    return html`<div class="pq-line" id="pq-line"><span class="pq-ic">${ic('shield')}</span><span class="pq-d" title="${esc(q.detail)}">${esc(q.detail)}</span><button class="btn lime pq-on" data-act="go" data-view="pqHybrid" type="button" id="pq-enable">Enable</button></div>`;
   }
   return '';
 }
@@ -956,10 +958,10 @@ function scanBoxHtml() {
   const s = scanner.state, live = s === 'live' && !!scanner.stream;
   const tone = s === 'bad' || s === 'error' ? ' bad' : SCAN_STOPPED.includes(s) ? ' warn' : '';
   const icon = s === 'denied' ? 'lock' : SCAN_STOPPED.includes(s) ? 'alert' : 'scan';
-  return `<div class="scan-box${live ? ' live' : ''}${tone}">${live ? '<video id="scan-video" muted playsinline autoplay></video>' : `<span class="scan-ic">${ic(icon)}</span>`}<span class="scan-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+  return html`<div class="scan-box${live ? ' live' : ''}${tone}">${live ? html`<video id="scan-video" muted playsinline autoplay></video>` : html`<span class="scan-ic">${ic(icon)}</span>`}<span class="scan-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
       <p class="scan-msg${tone}" role="${tone === ' bad' ? 'alert' : 'status'}">${esc(s === 'bad' ? scanner.why : SCAN_WORDS[s] || '')}</p>`;
 }
-const scanActsHtml = () => `<button class="btn ghost" data-act="scan-pick" type="button">Choose an image</button>${SCAN_STOPPED.includes(scanner.state) ? `<button class="btn" data-act="scan-again" type="button">${scanner.state === 'bad' ? 'Scan again' : 'Try again'}</button>` : ''}`;
+const scanActsHtml = () => html`<button class="btn ghost" data-act="scan-pick" type="button">Choose an image</button>${SCAN_STOPPED.includes(scanner.state) ? html`<button class="btn" data-act="scan-again" type="button">${scanner.state === 'bad' ? 'Scan again' : 'Try again'}</button>` : ''}`;
 function attachScan() {
   const v = document.getElementById('scan-video');
   if (v && scanner.stream && v.srcObject !== scanner.stream) { v.srcObject = scanner.stream; v.play().catch(() => {}); }
@@ -970,8 +972,8 @@ function scanSet(state, why = '') {
   scanner.why = why;
   if (screenNow !== 'payScan') return;
   const slot = document.getElementById('scan-slot'), acts = document.getElementById('scan-acts');
-  if (slot) { slot.innerHTML = scanBoxHtml(); attachScan(); }
-  if (acts) acts.innerHTML = scanActsHtml();
+  if (slot) { setHTML(slot, scanBoxHtml()); attachScan(); }
+  if (acts) setHTML(acts, scanActsHtml());
 }
 async function scanStart() {
   if (scanner.stream || scanner.state === 'starting') return;
@@ -1129,21 +1131,21 @@ function payReview() {
   const n = netOf(view.net) || st.network, sym = n.symbol;
   const mail = p.kind === 'mail', plan = mail ? null : PLANS[p.plan];
   const total = q ? (() => { const x = toUnits(view.amount, 18), f = toUnits(q.maxFee, 18); return x == null || f == null ? null : plain(x + f, 18); })() : null;
-  const icon = n.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(n);
+  const icon = n.oysbio ? html`<img class="av coin" src="icons/coin.svg" alt="">` : netIcon(n);
   const what = mail ? `${MAIL_STORAGE.mb} MB mail storage · ${MAIL_STORAGE.days} days` : plan && plan.price ? `${plan.label} plan · 1 month` : 'Balance top-up';
-  const ref = mail ? '' : p.code ? `<dt>Top-up code</dt><dd class="mono">${esc(p.code)}</dd>` : `<dt>Reference</dt><dd class="mono">${esc(short(p.ref))}</dd>`;
+  const ref = mail ? '' : p.code ? html`<dt>Top-up code</dt><dd class="mono">${esc(p.code)}</dd>` : html`<dt>Reference</dt><dd class="mono">${esc(short(p.ref))}</dd>`;
   const low = q && !q.enough;
-  return `${top(true)}<form class="pad" data-form="send">
-      ${head('Check and pay', `${esc(n.name)}${view.read ? ` · read from ${esc(view.read)}` : ''}`, p.back || 'pay')}
+  return html`${top(true)}<form class="pad" data-form="send">
+      ${head('Check and pay', html`${esc(n.name)}${view.read ? html` · read from ${esc(view.read)}` : ''}`, p.back || 'pay')}
       <section class="card rev pay-rev">
         <div class="rev-sum">${icon}<b>${esc(trim(view.amount, 18))}<small>${esc(sym)}</small></b></div>
         <div class="rev-way"><span class="rail"><i></i></span>
           <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
           <div class="stop">To <b>${mail ? 'the OysBio fee vault' : esc(PAY_SITE)}</b> <span class="nm-verified">${ic('check')}pinned in the wallet</span><span class="mono full">${whole(view.to)}</span></div></div>
-        <dl class="kv"><dt>For</dt><dd>${esc(what)}</dd>${ref}${q ? `<dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(sym)}</dd><dt>Total, at most</dt><dd>${total == null ? '—' : `${esc(trim(total, 9))} ${esc(sym)}`}</dd>` : ''}</dl>
+        <dl class="kv"><dt>For</dt><dd>${esc(what)}</dd>${ref}${q ? html`<dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(sym)}</dd><dt>Total, at most</dt><dd>${total == null ? '—' : html`${esc(trim(total, 9))} ${esc(sym)}`}</dd>` : ''}</dl>
       </section>
-      ${low ? `<div class="note bad">Not enough ${esc(sym)} in this account for the amount plus the fee.${withVault() ? ' Pay uses the account only, not the quantum vault.' : ''}</div>` : ''}
-      ${!mail && !p.code ? '<div class="note warn" data-test="pay-ref-note">The reference decides which oysbio.com balance gets this payment, and the wallet cannot tell whose it is. Pay only a code that oysbio.com showed you while signed in to your own account.</div>' : ''}
+      ${low ? html`<div class="note bad">Not enough ${esc(sym)} in this account for the amount plus the fee.${withVault() ? ' Pay uses the account only, not the quantum vault.' : ''}</div>` : ''}
+      ${!mail && !p.code ? html`<div class="note warn" data-test="pay-ref-note">The reference decides which oysbio.com balance gets this payment, and the wallet cannot tell whose it is. Pay only a code that oysbio.com showed you while signed in to your own account.</div>` : ''}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="pay-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy || low ? ' disabled' : ''}>${busy ? 'Paying…' : q ? 'Pay now' : 'Review again'}</button></div>
@@ -1168,10 +1170,10 @@ function reqAssets() {
   const toks = (pf && pfKey === key && pf.tokens) || [];
   return [{ value: '', symbol: st.network.symbol, decimals: 18 }, ...toks.filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t.address)).slice(0, 30).map((t) => ({ value: t.address, symbol: String(t.symbol || '?'), decimals: Number(t.decimals) }))];
 }
-const reqOptions = (sel) => reqAssets().map((x) => `<option value="${esc(x.value)}"${same(x.value, sel) ? ' selected' : ''}>${esc(x.symbol)}</option>`).join('');
+const reqOptions = (sel) => joinHtml(reqAssets().map((x) => html`<option value="${esc(x.value)}"${same(x.value, sel) ? ' selected' : ''}>${esc(x.symbol)}</option>`), '');
 
 const screens = {
-  welcome: () => `<div class="pad">
+  welcome: () => html`<div class="pad">
     ${hero('Your OYS, tokens and NFTs.', 'The keys stay in this browser.')}
     <ul class="facts">
       <li>${ic('shield')}<div><b>Only you hold the keys</b><span>Encrypted with your password, stored in this browser only.</span></div></li>
@@ -1185,7 +1187,7 @@ const screens = {
     <p class="small muted center consent">To show balances and history, the wallet sends your public addresses to the OysBio Chain RPC and explorer servers. Keys and passwords never leave this browser. <a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p>
   </div>`,
 
-  create: () => `${top(false)}<form class="pad" data-form="create">
+  create: () => html`${top(false)}<form class="pad" data-form="create">
     <div class="head"><div><h1>Set a password</h1><p class="muted">It unlocks the wallet on this computer.</p></div></div>
     <div class="card field-group">
       <div><label for="pw">Password (at least 8 characters)</label><input id="pw" name="password" type="password" autocomplete="new-password" required minlength="8"><div class="pw-meter" id="pw-meter" aria-live="polite"><span class="pw-bar"><i></i></span><span class="small muted pw-label"></span></div></div>
@@ -1198,7 +1200,7 @@ const screens = {
   </form>`,
 
   // first run with a wallet the user already has: recovery phrase, private key or keystore file
-  restore: () => `${top(false)}<div class="pad">
+  restore: () => html`${top(false)}<div class="pad">
     ${head('Use a wallet you have', 'Choose what you have. More can be added later.', 'welcome')}
     <div class="card nav-set">
     <button class="nav-row" data-act="go" data-view="import" type="button"><span class="fi">${ic('words')}</span><span class="grow"><b>Recovery phrase</b><span class="small muted">12 or 24 words</span></span>${ic('next')}</button>
@@ -1210,7 +1212,7 @@ const screens = {
     <div class="spacer"></div>
   </div>`,
 
-  import: () => `${top(false)}<form class="pad" data-form="import">
+  import: () => html`${top(false)}<form class="pad" data-form="import">
     ${head('Restore with a recovery phrase', 'Enter your 12 or 24 words, separated by spaces.', 'restore')}
     <div class="card field-group">
       <div><label for="ph">Recovery phrase</label><textarea id="ph" name="mnemonic" autocomplete="off" spellcheck="false" required></textarea></div>
@@ -1221,7 +1223,7 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Restore wallet</button></div>
   </form>`,
 
-  startKey: () => `${top(false)}<form class="pad" data-form="start-key">
+  startKey: () => html`${top(false)}<form class="pad" data-form="start-key">
     ${head('Start with a private key', 'One account, with a password you set now.', 'restore')}
     <div class="card field-group">
       <div><label for="sk">Private key</label><input id="sk" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters" required></div>
@@ -1232,7 +1234,7 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Open wallet</button></div>
   </form>`,
 
-  startJson: () => `${top(false)}<form class="pad" data-form="start-json">
+  startJson: () => html`${top(false)}<form class="pad" data-form="start-json">
     ${head('Start with a keystore file', 'One account, with a password you set now.', 'restore')}
     <div class="card field-group">
       ${keyfileField('startJson')}
@@ -1244,7 +1246,7 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="restore" type="button">Back</button><button class="btn" type="submit">Open wallet</button></div>
   </form>`,
 
-  backup: () => `${top(false)}<div class="pad">
+  backup: () => html`${top(false)}<div class="pad">
     <div class="head"><div><h1>Write down these 12 words</h1><p class="muted">They are the only way to restore ${view.wallet ? esc(view.wallet) : 'your wallet'}.</p></div></div>
     <div class="card">${words(view.mnemonic)}</div>
     <div class="note warn">Anyone who has these words can take your coins. Write them on paper. Do not photograph them or store them online. OysBio will never ask for them.</div>
@@ -1252,7 +1254,7 @@ const screens = {
     <button class="btn" data-act="backup-done" type="button">I wrote the words down</button>
   </div>`,
 
-  unlock: () => `<form class="pad" data-form="unlock">
+  unlock: () => html`<form class="pad" data-form="unlock">
     ${hero('Welcome back.', 'Enter your password to unlock.')}
     <div class="card field-group">
       <div><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus></div>
@@ -1263,7 +1265,7 @@ const screens = {
     <p class="small muted center">Forgot the password? <button class="link" data-act="go" data-view="reset" type="button">Erase this wallet</button> and restore it with your recovery phrase.</p>
   </form>`,
 
-  reset: () => `${top(false)}<form class="pad" data-form="reset">
+  reset: () => html`${top(false)}<form class="pad" data-form="reset">
     <div class="head"><div><h1>Erase this wallet</h1><p class="muted">This cannot be undone.</p></div></div>
     <div class="note bad">Every account is removed from this browser. Without your recovery phrase (and the private keys of imported accounts) the coins are lost for good.</div>
     <div class="card"><label for="cf">Type RESET to confirm</label><input id="cf" name="confirm" autocomplete="off" required></div>
@@ -1280,13 +1282,13 @@ const screens = {
     const t = withVault();
     if (!st.network.oysbio && (tab === 'nfts' || tab === 'chat')) tab = 'tokens'; // NFTs and Chat are tabs of OysBio networks only
     if (tab === 'mail' && !mailUi.tabbed()) tab = 'tokens'; // Email: OysBio Chain (Mainnet) only, where OysBio Mail lives
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
       <section class="wallet-card">
-        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts: ${esc(a.name)}">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? `<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b>` : esc(a.name)}${ic('down')}</button>
-        ${t ? `<button class="balance tot" data-act="tot-split" type="button" aria-expanded="${splitOpen}" aria-controls="split-slot" title="Account and Quantum vault">` : '<div class="balance">'}${st.network.oysbio ? '<img class="bal-coin" src="icons/coin.svg" alt="">' : ''}<span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small id="bal-unit">${t && !t.unavailable ? `Total ${esc(st.network.symbol)}` : esc(st.network.symbol)}</small>${t ? '</button>' : '</div>'}
+        <button class="acct" data-act="go" data-view="accounts" type="button" title="Accounts: ${esc(a.name)}">${rings(a.address, 'tiny')}${(st.wallets || []).length > 1 && a.type === 'hd' ? html`<span class="acct-wallet">${esc(walletName(a))}</span>` : ''}${nameOf(a.address) ? html`<b class="oname">${esc(nameOf(a.address).name)}</b>` : esc(a.name)}${ic('down')}</button>
+        ${t ? html`<button class="balance tot" data-act="tot-split" type="button" aria-expanded="${splitOpen}" aria-controls="split-slot" title="Account and Quantum vault">` : html`<div class="balance">`}${st.network.oysbio ? html`<img class="bal-coin" src="icons/coin.svg" alt="">` : ''}<span id="bal" data-size="${sizeOf(bal)}">${esc(bal)}</span><small id="bal-unit">${t && !t.unavailable ? html`Total ${esc(st.network.symbol)}` : esc(st.network.symbol)}</small>${t ? html`</button>` : html`</div>`}
         <div id="split-slot">${splitHtml()}</div>
         <div id="fiat-slot">${fiatTotalHtml()}</div>
-        <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? '<span class="tag band">Testnet coins have no value</span>' : ''}</div>
+        <div class="addr-row"><button class="addr" data-act="copy" data-text="${esc(a.address)}" type="button" title="Copy address">${esc(short(a.address))}${ic('copy')}</button>${st.network.testnet ? html`<span class="tag band">Testnet coins have no value</span>` : ''}</div>
         <div id="pq-slot">${pqLineHtml()}</div>
       </section>
       ${homeActionsHtml()}
@@ -1294,75 +1296,75 @@ const screens = {
       ${noteHtml()}
       <section class="holdings">
       <div class="tabs" role="tablist">
-        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs'], ['chat', 'Chat']] : []), ...(mailUi.tabbed() ? [['mail', 'Email']] : []), ['activity', 'Activity']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button"${k === 'chat' ? ` aria-label="${chatTabLabel()}"` : k === 'mail' ? ` aria-label="${mailUi.tabAria()}"` : ''}>${k === 'mail' ? mailUi.tabHtml() : l}${k === 'nfts' && pf && pf.nfts.length ? ` <span class="count">${pf.nfts.length}</span>` : k === 'chat' ? chatCountHtml() : ''}</button>`).join('')}
+        ${[['tokens', 'Tokens'], ...(st.network.oysbio ? [['nfts', 'NFTs'], ['chat', 'Chat']] : []), ...(mailUi.tabbed() ? [['mail', 'Email']] : []), ['activity', 'Activity']].map(([k, l]) => html`<button role="tab" aria-selected="${tab === k}" data-act="tab" data-tab="${k}" type="button"${k === 'chat' ? html` aria-label="${chatTabLabel()}"` : k === 'mail' ? html` aria-label="${mailUi.tabAria()}"` : ''}>${k === 'mail' ? mailUi.tabHtml() : l}${k === 'nfts' && pf && pf.nfts.length ? html` <span class="count">${pf.nfts.length}</span>` : k === 'chat' ? chatCountHtml() : ''}</button>`)}
       </div>
       <div class="card list" id="list">${listHtml()}</div>
       </section>
-      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.explorer ? `<a href="${esc(st.network.explorer)}/address/${esc(a.address)}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
+      <nav class="foot"><button class="link" data-act="go" data-view="accounts" type="button">${ic('user')}Accounts</button>${st.network.explorer ? html`<a href="${esc(httpUrl(`${st.network.explorer}/address/${a.address}`))}" target="_blank" rel="noreferrer">${ic('globe')}Explorer</a>` : ''}<button class="link" data-act="go" data-view="settings" type="button">${ic('tune')}Settings</button></nav>
     </div>`;
   },
 
   names: () => {
     const a = st.accounts[st.selected], h = view.held;
     // reached by Back from a names screen: read the names again
-    if (!h) { call('nameHeld').then((held) => { if (view.name === 'names' && !view.held) { view.held = held; render().catch(() => {}); } }).catch(() => {}); return `${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card"><p class="muted">Reading…</p></div></div>`; }
-    if (!h.on) return `${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card">Wallet names are not on this network.</div></div>`;
+    if (!h) { call('nameHeld').then((held) => { if (view.name === 'names' && !view.held) { view.held = held; render().catch(() => {}); } }).catch(() => {}); return html`${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card"><p class="muted">Reading…</p></div></div>`; }
+    if (!h.on) return html`${top(true)}<div class="pad">${head('Wallet names', '', 'accounts')}<div class="card">Wallet names are not on this network.</div></div>`;
     // while a confirmation is open: only the name it is about (none for cancelling signatures), one thing at a time
     const ask = view.ask;
     const rows = !ask ? h.names : ask.action === 'cancel' ? [] : h.names.filter((nm) => nm.name === ask.name);
-    return `${top(true)}<div class="pad">
-    ${head('Wallet names', `${esc(a.name)} <span class="mono">${esc(short(a.address))}</span>`, 'accounts')}
+    return html`${top(true)}<div class="pad">
+    ${head('Wallet names', html`${esc(a.name)} <span class="mono">${esc(short(a.address))}</span>`, 'accounts')}
     ${nameAskHtml(h)}
     ${ask ? '' : primaryHintHtml(h)}
     ${noteHtml()}
-    ${rows.length ? `<section class="card list">${rows.map((nm) => heldRowHtml(h, nm)).join('')}</section>` : ask ? '' : '<div class="card"><p class="muted">This account holds no name.</p></div>'}
-    ${ask ? '' : `<details class="small muted nm-help"><summary>Another name: ${esc(coinsOf(h.fee, h.symbol))} once, never expires. <u>More</u></summary>The primary name is the one shown for this account. The first name is free and renews free for the account that registered it (one free renewal per account a year).${h.v16 ? ' A free name received from another account does not renew: keep it forever for the fee once, or it runs out.' : ''} Another name costs ${esc(coinsOf(h.fee, h.symbol))} once: no yearly fee, it never expires. Names are NFTs: a transferred name takes its payments with it.${h.v15 ? ' A name you receive is never made primary for you: pick it with Make primary.' : ''}</details>
-    ${h.v15 ? `<button class="link small" data-act="nm-sigs" type="button"${busy ? ' disabled' : ''}>Cancel unused name signatures</button>` : ''}`}
+    ${rows.length ? html`<section class="card list">${rows.map((nm) => heldRowHtml(h, nm))}</section>` : ask ? '' : html`<div class="card"><p class="muted">This account holds no name.</p></div>`}
+    ${ask ? '' : html`<details class="small muted nm-help"><summary>Another name: ${esc(coinsOf(h.fee, h.symbol))} once, never expires. <u>More</u></summary>The primary name is the one shown for this account. The first name is free and renews free for the account that registered it (one free renewal per account a year).${h.v16 ? ' A free name received from another account does not renew: keep it forever for the fee once, or it runs out.' : ''} Another name costs ${esc(coinsOf(h.fee, h.symbol))} once: no yearly fee, it never expires. Names are NFTs: a transferred name takes its payments with it.${h.v15 ? ' A name you receive is never made primary for you: pick it with Make primary.' : ''}</details>
+    ${h.v15 ? html`<button class="link small" data-act="nm-sigs" type="button"${busy ? ' disabled' : ''}>Cancel unused name signatures</button>` : ''}`}
     <div class="spacer"></div>
-    ${ask ? '' : `<button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? `Buy another name: ${esc(coinsOf(h.registrationFee, h.symbol))} once` : 'Add a free name'}</button>`}
+    ${ask ? '' : html`<button class="btn" data-act="name-buy" type="button"${busy ? ' disabled' : ''}>${Number(h.registrationFee) > 0 ? html`Buy another name: ${esc(coinsOf(h.registrationFee, h.symbol))} once` : 'Add a free name'}</button>`}
   </div>`;
   },
   nameTransfer: () => {
     const t = view.tf, h = view.held;
-    return `${top(true)}<form class="pad" data-form="name-transfer">
-    ${head(`Transfer ${esc(t.name)}`, 'The name and what is sent to it go to the new address.', 'names')}
+    return html`${top(true)}<form class="pad" data-form="name-transfer">
+    ${head(html`Transfer ${esc(t.name)}`, 'The name and what is sent to it go to the new address.', 'names')}
     <div class="card field-group">
       <div><label for="nt-to">To address</label><input id="nt-to" name="to" class="mono" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(t.to || '')}"${t.quote ? ' readonly' : ''}></div>
       <div><label for="nt-again">The same address again</label><input id="nt-again" name="again" class="mono" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(t.again || '')}"${t.quote ? ' readonly' : ''}></div>
     </div>
-    ${t.quote ? `<div class="note bad" id="nt-warn" data-name-warn><b>${esc(transferWarning(t.name, t.to))}</b> Only the holder of that address can send it back. Network fee at most ${esc(coinsOf(t.quote.maxFee, h.symbol))}.</div>` : ''}
+    ${t.quote ? html`<div class="note bad" id="nt-warn" data-name-warn><b>${esc(transferWarning(t.name, t.to))}</b> Only the holder of that address can send it back. Network fee at most ${esc(coinsOf(t.quote.maxFee, h.symbol))}.</div>` : ''}
     ${noteHtml()}
     <div class="spacer"></div>
-    <div class="row"><button class="btn ghost" data-act="go" data-view="names" type="button">Cancel</button><button class="btn${t.quote ? ' danger' : ''}" type="submit"${busy ? ' disabled' : ''}>${t.quote ? `Transfer ${esc(t.name)}` : 'Review'}</button></div>
+    <div class="row"><button class="btn ghost" data-act="go" data-view="names" type="button">Cancel</button><button class="btn${t.quote ? ' danger' : ''}" type="submit"${busy ? ' disabled' : ''}>${t.quote ? html`Transfer ${esc(t.name)}` : 'Review'}</button></div>
   </form>`;
   },
   // the optional name step: right after a new wallet's words (Skip leaves the wallet as it is), or later from Accounts
   pickName: () => {
     const a = st.accounts[st.selected];
     const p = view.pick || (view.pick = { q: '' });
-    return `${top(!view.first)}<form class="pad" data-form="name-pick">
-    ${view.first ? '<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>' : view.paid ? head('Buy another name', `${esc(coinsOf(view.paid.price, view.paid.symbol))} once, paid from this account. No yearly fee, never expires.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
+    return html`${top(!view.first)}<form class="pad" data-form="name-pick">
+    ${view.first ? html`<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>` : view.paid ? head('Buy another name', html`${esc(coinsOf(view.paid.price, view.paid.symbol))} once, paid from this account. No yearly fee, never expires.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
     <div class="card field-group nm-pick">
       <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnold07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
-      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? `This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))} once</b> (to the fee vault) plus network fees. It never expires: no yearly fee, no renewal.` : 'The first name is free for 365 days and renews free; another name is bought once and never expires.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
+      <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? html`This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))} once</b> (to the fee vault) plus network fees. It never expires: no yearly fee, no renewal.` : 'The first name is free for 365 days and renews free; another name is bought once and never expires.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
     </div>
-    ${p.work ? `<div class="note ok nm-work" role="status"><span id="nm-work">${esc(p.work)}</span>${p.pct != null ? `<progress id="nm-bar" max="100" value="${p.pct}" aria-label="Proof of work"></progress><span class="small">Keep this window open.</span>` : ''}</div>` : ''}
+    ${p.work ? html`<div class="note ok nm-work" role="status"><span id="nm-work">${esc(p.work)}</span>${p.pct != null ? html`<progress id="nm-bar" max="100" value="${p.pct}" aria-label="Proof of work"></progress><span class="small">Keep this window open.</span>` : ''}</div>` : ''}
     ${noteHtml()}
     <div class="spacer"></div>
-    <div class="row">${p.work && p.pct != null ? '<button class="btn ghost" data-act="pow-stop" type="button">Stop</button>' : `<button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button>`}<button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>${view.paid ? `Buy for ${esc(coinsOf(view.paid.price, view.paid.symbol))} once` : 'Take this name'}</button></div>
+    <div class="row">${p.work && p.pct != null ? html`<button class="btn ghost" data-act="pow-stop" type="button">Stop</button>` : html`<button class="btn ghost" data-act="name-skip" type="button"${p.work ? ' disabled' : ''}>${view.first ? 'Skip' : 'Cancel'}</button>`}<button class="btn" id="nm-go" type="submit"${nameFree(p) && !p.work ? '' : ' disabled'}>${view.paid ? html`Buy for ${esc(coinsOf(view.paid.price, view.paid.symbol))} once` : 'Take this name'}</button></div>
   </form>`;
   },
   nameDone: () => {
     const a = st.accounts[st.selected];
-    return `${top(false)}<div class="pad nm-done">
+    return html`${top(false)}<div class="pad nm-done">
     <div class="nm-ring">${rings(a.address)}</div>
     <p class="kicker center">This is your wallet name</p>
     <h1 class="oname nm-hero">${esc(view.done)}</h1>
     <p class="mono center">${esc(short(a.address))}</p>
     <p class="muted center">Friends can send to <b>${esc(view.done)}</b> instead of the long address. The wallet always shows the address next to the name.</p>
-    <p class="small muted center">${isPermanentExpiry(view.expiry) ? 'Never expires: bought once, no yearly fee.' : `${esc(expiryWords(view.expiry))}. It renews free from Accounts, Manage names.`}</p>
+    <p class="small muted center">${isPermanentExpiry(view.expiry) ? 'Never expires: bought once, no yearly fee.' : html`${esc(expiryWords(view.expiry))}. It renews free from Accounts, Manage names.`}</p>
     <div class="spacer"></div>
     <button class="btn" data-act="go" data-view="${view.first ? 'home' : 'accounts'}" type="button">${view.first ? 'Open my wallet' : 'Done'}</button>
   </div>`;
@@ -1373,22 +1375,22 @@ const screens = {
     const nm = nameOf(a.address);
     // a request (Amount): the QR holds an EIP-681 link with this address and the amount; Pay in OysBio Wallet fills both in
     const r = view.req && view.req.net === st.network.key && same(view.req.address, a.address) ? view.req : null;
-    if (r) return `${top(true)}<div class="pad">
-      ${head('Receive', `Payment request on ${esc(st.network.name)}`)}
-      <div class="card center qr-card">${qrSvg(r.link, `Payment request: ${r.amount} ${r.symbol} to ${a.address}`)}<p class="r-req"><b>${esc(trim(r.amount, 18))}</b><small>${esc(r.symbol)}</small></p><p class="r-to">to <b${nm ? ' class="oname"' : ''}>${esc(nm ? nm.name : a.name)}</b></p><div class="mono big">${whole(a.address)}</div></div>
+    if (r) return html`${top(true)}<div class="pad">
+      ${head('Receive', html`Payment request on ${esc(st.network.name)}`)}
+      <div class="card center qr-card">${qrHtml(r.link, `Payment request: ${r.amount} ${r.symbol} to ${a.address}`)}<p class="r-req"><b>${esc(trim(r.amount, 18))}</b><small>${esc(r.symbol)}</small></p><p class="r-to">to <b${nm ? html` class="oname"` : ''}>${esc(nm ? nm.name : a.name)}</b></p><div class="mono big">${whole(a.address)}</div></div>
       <div class="row"><button class="btn ghost" data-act="req-clear" type="button">Remove amount</button><button class="btn" data-act="copy" data-text="${esc(r.link)}" data-done="Link copied" type="button">Copy link</button></div>
-      <p class="small muted r-fine">Scanned with Pay in OysBio Wallet, the receiver and the amount are filled in; the payer still checks and approves.${r.token ? ` The payer needs ${esc(r.symbol)} in their token list.` : ''}</p>
+      <p class="small muted r-fine">Scanned with Pay in OysBio Wallet, the receiver and the amount are filled in; the payer still checks and approves.${r.token ? html` The payer needs ${esc(r.symbol)} in their token list.` : ''}</p>
       ${noteHtml()}
     </div>`;
     const open = !!view.reqOpen, typed = view.reqTyped || {};
-    const pill = open ? `<button class="req-pill" data-act="req-close" type="button">${ic('close')}Cancel</button>` : `<button class="req-pill" data-act="req-open" type="button" title="Ask for an amount">${ic('plus')}Amount</button>`;
-    const ask = `<form class="req-row" data-form="req-amount"><input id="rqv" name="amount" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="Amount to request" maxlength="40" value="${esc(typed.amount || '')}" autofocus><select id="rqa" name="asset" aria-label="Asset">${reqOptions(typed.asset || '')}</select><button class="btn" type="submit">Show code</button></form>`;
-    return `${top(true)}<div class="pad">
-      ${head('Receive', `Your address on ${esc(st.network.name)}`)}
-      ${nm ? `<div class="card center qr-card">${pill}${qrSvg(a.address)}<p class="r-oname">${esc(nm.name)}</p><div class="mono big">${whole(a.address)}</div></div>
-      ${open ? ask : `<div class="row"><button class="btn ghost" data-act="copy" data-text="${esc(nm.name)}" data-done="Name copied" type="button">Copy name</button><button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button></div>`}
-      <p class="small muted r-fine">In OysBio Wallet, senders can type <b>${esc(nm.name)}</b> on ${esc(st.network.name)}. The QR code holds the address.</p>` : `<div class="card center qr-card">${pill}${qrSvg(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
-      ${open ? ask : `<button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>`}`}
+    const pill = open ? html`<button class="req-pill" data-act="req-close" type="button">${ic('close')}Cancel</button>` : html`<button class="req-pill" data-act="req-open" type="button" title="Ask for an amount">${ic('plus')}Amount</button>`;
+    const ask = html`<form class="req-row" data-form="req-amount"><input id="rqv" name="amount" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="Amount to request" maxlength="40" value="${esc(typed.amount || '')}" autofocus><select id="rqa" name="asset" aria-label="Asset">${reqOptions(typed.asset || '')}</select><button class="btn" type="submit">Show code</button></form>`;
+    return html`${top(true)}<div class="pad">
+      ${head('Receive', html`Your address on ${esc(st.network.name)}`)}
+      ${nm ? html`<div class="card center qr-card">${pill}${qrHtml(a.address)}<p class="r-oname">${esc(nm.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      ${open ? ask : html`<div class="row"><button class="btn ghost" data-act="copy" data-text="${esc(nm.name)}" data-done="Name copied" type="button">Copy name</button><button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button></div>`}
+      <p class="small muted r-fine">In OysBio Wallet, senders can type <b>${esc(nm.name)}</b> on ${esc(st.network.name)}. The QR code holds the address.</p>` : html`<div class="card center qr-card">${pill}${qrHtml(a.address)}<p class="r-name">${esc(a.name)}</p><div class="mono big">${whole(a.address)}</div></div>
+      ${open ? ask : html`<button class="btn" data-act="copy" data-text="${esc(a.address)}" type="button">Copy address</button>`}`}
       <p class="small muted r-fine">This address receives ${esc(st.network.symbol)} and tokens on ${esc(st.network.name)}. The same address works on every EVM network, but what is sent on one network shows only on that network.</p>
       ${noteHtml()}
     </div>`;
@@ -1397,14 +1399,14 @@ const screens = {
   // Pay: one place to pay by code, wallet names, mail storage and oysbio.com; every payment opens a review first
   pay: () => {
     const n = st.network, main = n.oysbio && !n.testnet, on = oysNet();
-    const scan = inTab ? `<button class="nav-row" data-act="go" data-view="payScan" type="button">` : '<a class="nav-row" href="popup.html?view=payScan" target="_blank" rel="noopener">';
-    return `${top(true)}<div class="pad">
+    const scan = inTab ? html`<button class="nav-row" data-act="go" data-view="payScan" type="button">` : html`<a class="nav-row" href="popup.html?view=payScan" target="_blank" rel="noopener">`;
+    return html`${top(true)}<div class="pad">
       ${head('Pay', esc(n.name))}
       <div class="card nav-set pay-set">
-      ${scan}<span class="fi">${ic('scan')}</span><span class="grow"><b>Scan a QR code</b><span class="small muted">${inTab ? 'Payment codes and links' : 'Opens a tab for the camera'}</span></span>${ic('next')}${inTab ? '</button>' : '</a>'}
-      ${n.oysbio ? `<button class="nav-row" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Wallet name</b><span class="small muted">${main ? 'First name free · another 1,000 OYS, once' : 'Your first name is free'}</span></span>${ic('next')}</button>` : ''}
+      ${scan}<span class="fi">${ic('scan')}</span><span class="grow"><b>Scan a QR code</b><span class="small muted">${inTab ? 'Payment codes and links' : 'Opens a tab for the camera'}</span></span>${ic('next')}${inTab ? html`</button>` : html`</a>`}
+      ${n.oysbio ? html`<button class="nav-row" data-act="name-add" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Wallet name</b><span class="small muted">${main ? 'First name free · another 1,000 OYS, once' : 'Your first name is free'}</span></span>${ic('next')}</button>` : ''}
       <button class="nav-row" data-act="go" data-view="payMail" type="button"><span class="fi">${ic('box')}</span><span class="grow"><b>Mail storage</b><span class="small muted">${MAIL_STORAGE.mb} MB for a year · 1,000 OYS</span></span>${ic('next')}</button>
-      ${on ? `<button class="nav-row" data-act="${on.key === n.key ? 'go' : 'pay-oys'}" data-view="payOys" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans from 25 OYS a month · top up</span></span>${ic('next')}</button>` : `<div class="nav-row static"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans and balance top-up</span></span><span class="tag st">Coming soon</span></div>`}
+      ${on ? html`<button class="nav-row" data-act="${on.key === n.key ? 'go' : 'pay-oys'}" data-view="payOys" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans from 25 OYS a month · top up</span></span>${ic('next')}</button>` : html`<div class="nav-row static"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans and balance top-up</span></span><span class="tag st">Coming soon</span></div>`}
       </div>
       <form class="pay-link" data-form="pay-link"><label for="pl">Paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · arnold07" required value="${esc(view.typed || '')}"><button class="btn ghost" type="submit">Read</button></div></form>
       ${noteHtml()}
@@ -1412,7 +1414,7 @@ const screens = {
     </div>`;
   },
   // the scanner, in its own tab (popup.html?view=payScan): the browser asks for the camera there
-  payScan: () => `${top(true)}<div class="pad">
+  payScan: () => html`${top(true)}<div class="pad">
       ${head('Scan a QR code', 'Payment codes and links only', 'pay')}
       <div id="scan-slot">${scanBoxHtml()}</div>
       <div class="row" id="scan-acts">${scanActsHtml()}</div>
@@ -1423,8 +1425,8 @@ const screens = {
   // a code for another network: asked first, never switched on its own
   payNet: () => {
     const to = netOf(view.target), from = st.network;
-    if (!to) return `${top(true)}<div class="pad">${head('Switch network?', '', view.back || 'pay')}<div class="note bad">This network is not in the wallet any more.</div></div>`;
-    return `${top(true)}<div class="pad">
+    if (!to) return html`${top(true)}<div class="pad">${head('Switch network?', '', view.back || 'pay')}<div class="note bad">This network is not in the wallet any more.</div></div>`;
+    return html`${top(true)}<div class="pad">
       ${head('Switch network?', '', view.back || 'pay')}
       <section class="card pay-net">
         <div class="pn-flow">${netIcon(from, 'pn-ic')}${ic('next')}${netIcon(to, 'pn-ic')}</div>
@@ -1439,10 +1441,10 @@ const screens = {
   // oysbio.com: the code shown on the site, a plan, and only then the review (OysBioPay.pay(ref, product), pinned in core/pay.js)
   payOys: () => {
     const n = st.network, c = payContractOf(n.id), po = view.po || {}, link = view.link;
-    if (!c) return `${top(true)}<div class="pad">${head(esc(PAY_SITE), '', 'pay')}<div class="card"><p>Payments to ${esc(PAY_SITE)} are not open on ${esc(n.name)} yet.</p></div></div>`;
-    const amount = `<div class="po-amt"><label for="po-am">Amount</label><div class="s-line"><input id="po-am" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" maxlength="40" value="${esc(po.amount || '')}"${link ? ' required autofocus' : ''}><span class="unit">${esc(n.symbol)}</span></div></div>`;
-    if (link) return `${top(true)}<form class="pad" data-form="pay-oys">
-      ${head(`Top up ${esc(PAY_SITE)}`, `${esc(n.name)}${link.read ? ` · read from ${esc(link.read)}` : ''}`, view.back || 'pay')}
+    if (!c) return html`${top(true)}<div class="pad">${head(esc(PAY_SITE), '', 'pay')}<div class="card"><p>Payments to ${esc(PAY_SITE)} are not open on ${esc(n.name)} yet.</p></div></div>`;
+    const amount = html`<div class="po-amt"><label for="po-am">Amount</label><div class="s-line"><input id="po-am" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" maxlength="40" value="${esc(po.amount || '')}"${link ? ' required autofocus' : ''}><span class="unit">${esc(n.symbol)}</span></div></div>`;
+    if (link) return html`${top(true)}<form class="pad" data-form="pay-oys">
+      ${head(html`Top up ${esc(PAY_SITE)}`, html`${esc(n.name)}${link.read ? html` · read from ${esc(link.read)}` : ''}`, view.back || 'pay')}
       <section class="card po-link">
         <dl class="kv"><dt>For</dt><dd>Balance top-up</dd><dt>Reference</dt><dd class="mono">${esc(short(link.ref))}</dd></dl>
         ${amount}
@@ -1453,10 +1455,10 @@ const screens = {
       <div class="row"><button class="btn ghost" data-act="go" data-view="${esc(view.back || 'pay')}" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Review'}</button></div>
     </form>`;
     const sel = PLAN_KEYS.includes(po.plan) ? po.plan : 'standard';
-    return `${top(true)}<form class="pad" data-form="pay-oys">
+    return html`${top(true)}<form class="pad" data-form="pay-oys">
       ${head(esc(PAY_SITE), esc(n.name), 'pay')}
       <div class="card po-code"><label for="po-c">Top-up code</label><input id="po-c" name="code" class="mono" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="for example k7m2-9xqa" required value="${esc(po.code || '')}"><p class="small muted po-hint">Shown on ${esc(PAY_SITE)} when you choose to pay with OysBio Wallet.</p></div>
-      <div class="plans" role="radiogroup" aria-label="Plan">${PLAN_KEYS.map((k) => { const p = PLANS[k]; return `<label class="plan"><input type="radio" name="plan" value="${k}"${k === sel ? ' checked' : ''}><b>${esc(p.label)}</b><span class="pp">${p.price ? `${esc(p.price)} ${esc(n.symbol)}` : 'Any amount'}</span><span class="small muted">${p.price ? 'per month' : 'to your balance'}</span></label>`; }).join('')}</div>
+      <div class="plans" role="radiogroup" aria-label="Plan">${PLAN_KEYS.map((k) => { const p = PLANS[k]; return html`<label class="plan"><input type="radio" name="plan" value="${k}"${k === sel ? ' checked' : ''}><b>${esc(p.label)}</b><span class="pp">${p.price ? html`${esc(p.price)} ${esc(n.symbol)}` : 'Any amount'}</span><span class="small muted">${p.price ? 'per month' : 'to your balance'}</span></label>`; })}</div>
       ${amount}
       ${noteHtml()}
       <div class="spacer"></div>
@@ -1466,14 +1468,14 @@ const screens = {
   // attachment storage of OysBio Mail: a plain transfer to the OysBio fee vault on Mainnet, from the mailbox account
   payMail: () => {
     const a = st.accounts[st.selected], main = st.network.key === MAIL_STORAGE.network;
-    return `${top(true)}<form class="pad" data-form="pay-mail">
+    return html`${top(true)}<form class="pad" data-form="pay-mail">
       ${head('Mail storage', 'Attachment storage for OysBio Mail', 'pay')}
       <section class="card mail-plan">
         <div class="mp-top"><span class="fi">${ic('box')}</span><span class="grow"><b>${MAIL_STORAGE.mb} MB</b><span class="small muted">for ${MAIL_STORAGE.days} days</span></span><span class="mp-price"><b>1,000</b> OYS</span></div>
         <dl class="kv"><dt>Mailbox</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Paid to</dt><dd>the OysBio fee vault <span class="mono">${esc(short(MAIL_STORAGE.to))}</span></dd><dt>Network</dt><dd>OysBio Mainnet</dd></dl>
       </section>
       <p class="small muted r-fine">Pay from the account you sign in to email.oys.bio with. Paying again adds a year to the time left.</p>
-      ${main ? '' : '<div class="note warn">Mail storage is paid on OysBio Mainnet. The wallet asks before it switches.</div>'}
+      ${main ? '' : html`<div class="note warn">Mail storage is paid on OysBio Mainnet. The wallet asks before it switches.</div>`}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="pay" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Review'}</button></div>
@@ -1490,17 +1492,17 @@ const screens = {
       slow: ['Not confirmed yet', 'The network has not confirmed it yet. Check it on the explorer.', 'alert'],
     }[d.state] || ['Payment sent', '', 'check'];
     const what = mail ? `${MAIL_STORAGE.mb} MB mail storage · ${MAIL_STORAGE.days} days` : plan && plan.price ? `${plan.label} plan · 1 month` : 'Balance top-up';
-    const steps = mail && d.state !== 'failed' ? `<ol class="pd-steps"><li>Open email.oys.bio and sign in with this account.</li><li>Go to Settings, then Attachment storage.</li><li>Under Already paid, paste the transaction. It counts after ${MAIL_STORAGE.confirmations} confirmations.</li></ol>` : '';
-    return `${top(true)}<div class="pad">
+    const steps = mail && d.state !== 'failed' ? html`<ol class="pd-steps"><li>Open email.oys.bio and sign in with this account.</li><li>Go to Settings, then Attachment storage.</li><li>Under Already paid, paste the transaction. It counts after ${MAIL_STORAGE.confirmations} confirmations.</li></ol>` : '';
+    return html`${top(true)}<div class="pad">
       <div class="pd-head ${esc(d.state)}"><span class="pd-ic">${ic(words[2])}</span><div><h1>${esc(words[0])}</h1><p class="muted">${esc(words[1])}</p></div></div>
       <section class="card pd-card">
         <div class="rev-sum"><b>${esc(trim(d.amount, 18))}<small>${esc(d.symbol)}</small></b></div>
-        <dl class="kv"><dt>To</dt><dd>${mail ? 'the OysBio fee vault' : esc(PAY_SITE)}</dd><dt>For</dt><dd>${esc(what)}</dd>${d.code ? `<dt>Top-up code</dt><dd class="mono">${esc(d.code)}</dd>` : ''}<dt>Transaction</dt><dd><button class="link mono" data-act="copy" data-text="${esc(d.hash)}" data-done="Copied" type="button" title="Copy the transaction">${esc(short(d.hash))}${ic('copy')}</button></dd></dl>
+        <dl class="kv"><dt>To</dt><dd>${mail ? 'the OysBio fee vault' : esc(PAY_SITE)}</dd><dt>For</dt><dd>${esc(what)}</dd>${d.code ? html`<dt>Top-up code</dt><dd class="mono">${esc(d.code)}</dd>` : ''}<dt>Transaction</dt><dd><button class="link mono" data-act="copy" data-text="${esc(d.hash)}" data-done="Copied" type="button" title="Copy the transaction">${esc(short(d.hash))}${ic('copy')}</button></dd></dl>
       </section>
       ${steps}
       ${noteHtml()}
       <div class="spacer"></div>
-      <div class="row">${mail ? `<a class="btn ghost" href="${esc(MAIL_STORAGE.site)}" target="_blank" rel="noopener">Open email.oys.bio</a>` : d.explorer ? `<a class="btn ghost" href="${esc(d.explorer)}/tx/${esc(d.hash)}" target="_blank" rel="noreferrer">View on explorer</a>` : ''}<button class="btn" data-act="go" data-view="home" type="button">Done</button></div>
+      <div class="row">${mail ? html`<a class="btn ghost" href="${esc(httpUrl(MAIL_STORAGE.site))}" target="_blank" rel="noopener">Open email.oys.bio</a>` : d.explorer ? html`<a class="btn ghost" href="${esc(httpUrl(`${d.explorer}/tx/${d.hash}`))}" target="_blank" rel="noreferrer">View on explorer</a>` : ''}<button class="btn" data-act="go" data-view="home" type="button">Done</button></div>
     </div>`;
   },
 
@@ -1509,28 +1511,28 @@ const screens = {
     if (view.pay) return payReview();
     const t = view.asset ? ((pf && pf.tokens) || []).find((x) => same(x.address, view.asset)) : null;
     const sym = t ? t.symbol : st.network.symbol;
-    const icon = t ? (t.logo ? `<img class="av coin" src="${esc(t.logo)}" alt="">` : avatar(t.symbol)) : st.network.oysbio ? '<img class="av coin" src="icons/coin.svg" alt="">' : netIcon(st.network);
+    const icon = t ? (imageUrl(t.logo) ? html`<img class="av coin" src="${esc(imageUrl(t.logo))}" alt="">` : avatar(t.symbol)) : st.network.oysbio ? html`<img class="av coin" src="icons/coin.svg" alt="">` : netIcon(st.network);
     const q = view.quote;
     if (q) {
       const a = st.accounts[st.selected];
       const fee = q.split ? q.totalFee : q.maxFee;
       const total = t ? null : (() => { const x = toUnits(view.amount, 18), f = toUnits(fee, 18); return x == null || f == null ? null : plain(x + f, 18); })();
-      const parts = q.split ? [Number(q.fromAccount) > 0 ? `${coinPic(false)}from account ${esc(trim(q.fromAccount))} ${esc(st.network.symbol)}` : '', Number(q.fromVault) > 0 ? `${coinPic(true)}from Quantum vault ${esc(trim(q.fromVault))} ${esc(st.network.symbol)}${q.trial ? ' (Trial)' : ''}` : ''].filter(Boolean) : [];
+      const parts = q.split ? [Number(q.fromAccount) > 0 ? html`${coinPic(false)}from account ${esc(trim(q.fromAccount))} ${esc(st.network.symbol)}` : '', Number(q.fromVault) > 0 ? html`${coinPic(true)}from Quantum vault ${esc(trim(q.fromVault))} ${esc(st.network.symbol)}${q.trial ? ' (Trial)' : ''}` : ''].filter(Boolean) : [];
       const own = st.accounts.find((x) => same(x.address, view.to));
-      const first = q.enough && !own && !sentBefore(view.to) ? `<p class="rev-first">${ic('alert')}<span>${view.toName ? `First time sending to ${esc(view.toName)}.` : 'First payment to this address.'} A payment cannot be taken back: compare the address once more.</span></p>` : '';
-      return `${top(true)}<form class="pad" data-form="send">
-        ${head('Check and send', `${esc(st.network.name)}${view.read ? ` · read from ${esc(view.read)}` : ''}`)}
+      const first = q.enough && !own && !sentBefore(view.to) ? html`<p class="rev-first">${ic('alert')}<span>${view.toName ? html`First time sending to ${esc(view.toName)}.` : 'First payment to this address.'} A payment cannot be taken back: compare the address once more.</span></p>` : '';
+      return html`${top(true)}<form class="pad" data-form="send">
+        ${head('Check and send', html`${esc(st.network.name)}${view.read ? html` · read from ${esc(view.read)}` : ''}`)}
         <input type="hidden" id="as" name="asset" value="${esc(view.asset || '')}"><input type="hidden" id="to" name="to" value="${esc(view.to || '')}"><input type="hidden" id="am" name="amount" value="${esc(view.amount || '')}">
         <section class="card rev">
           <div class="rev-sum">${icon}<b>${esc(view.amount)}<small>${esc(sym)}</small></b>${amountWorth(view.amount, view.asset)}</div>
-          ${parts.length ? `<p class="rev-split" id="rev-split">${parts.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
+          ${parts.length ? html`<p class="rev-split" id="rev-split">${parts.map((x) => html`<span>${x}</span>`)}</p>` : ''}
           <div class="rev-way"><span class="rail"><i></i></span>
             <div class="stop">From <b>${esc(a.name)}</b> <span class="mono">${esc(short(a.address))}</span></div>
-            <div class="stop">To${view.toName ? ` <b>${esc(view.toName)}</b> <span class="nm-verified">${ic('check')}name verified on chain</span>` : ''}${own ? ` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
-          ${first}<dl class="kv"><dt>Fee, at most</dt><dd>${esc(feeText(fee))} ${esc(st.network.symbol)}${parts.length > 1 ? ' <span class="muted">(2 transactions)</span>' : ''}</dd>${total == null ? `<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : `<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
+            <div class="stop">To${view.toName ? html` <b>${esc(view.toName)}</b> <span class="nm-verified">${ic('check')}name verified on chain</span>` : ''}${own ? html` <b>${esc(own.name)}</b>, your own account` : ''}<span class="mono full">${whole(view.to)}</span></div></div>
+          ${first}<dl class="kv"><dt>Fee, at most</dt><dd>${esc(feeText(fee))} ${esc(st.network.symbol)}${parts.length > 1 ? html` <span class="muted">(2 transactions)</span>` : ''}</dd>${total == null ? html`<dt>${esc(st.network.symbol)} balance</dt><dd>${esc(trim(q.balance))}</dd>` : html`<dt>Total, at most</dt><dd>${esc(trim(total, 9))} ${esc(st.network.symbol)}</dd>`}</dl>
         </section>
-        ${q.split && Number(q.fromVault) > 0 ? `${q.customRpc ? `<div class="note warn">This network uses your own RPC. The check that key #${esc(String(q.key))} has not signed elsewhere trusts that RPC.</div>` : ''}${q.fresh ? '<div class="note warn">This browser has not signed for this vault before. If another device signed a vault transfer that never arrived, send that one from there first.</div>' : ''}${parts.length > 1 ? '<p class="small muted r-fine">The vault part goes first; if it fails, nothing else is sent.</p>' : ''}` : ''}
-        ${q.enough ? '' : `<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
+        ${q.split && Number(q.fromVault) > 0 ? html`${q.customRpc ? html`<div class="note warn">This network uses your own RPC. The check that key #${esc(String(q.key))} has not signed elsewhere trusts that RPC.</div>` : ''}${q.fresh ? html`<div class="note warn">This browser has not signed for this vault before. If another device signed a vault transfer that never arrived, send that one from there first.</div>` : ''}${parts.length > 1 ? html`<p class="small muted r-fine">The vault part goes first; if it fails, nothing else is sent.</p>` : ''}` : ''}
+        ${q.enough ? '' : html`<div class="note bad">Not enough ${esc(st.network.symbol)} for the amount plus the fee.</div>`}
         ${noteHtml()}
         <div class="spacer"></div>
         <div class="row"><button class="btn ghost" data-act="send-edit" type="button"${busy ? ' disabled' : ''}>Edit</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sending…' : 'Send now'}</button></div>
@@ -1541,16 +1543,16 @@ const screens = {
     const held = t ? units(t.balance, t.decimals) : tv ? units(src === 'vault' ? tv.vault || '0' : src === 'account' ? tv.account : tv.total) : pf ? units(pf.balance) : '…';
     const amount = view.amount || '';
     const who = whoHtml(view.to);
-    return `${top(true)}<form class="pad" data-form="send">
-      ${head('Send', view.read ? `Read from ${esc(view.read)}` : '')}
+    return html`${top(true)}<form class="pad" data-form="send">
+      ${head('Send', view.read ? html`Read from ${esc(view.read)}` : '')}
       <section class="card sendbox">
         <div class="s-asset">${icon}<span class="grow"><b>${esc(sym)}</b><span class="small muted">${esc(t ? t.name : st.network.name)}</span></span><span class="s-bal"><b>${esc(held)}</b>available</span>${ic('down')}<select id="as" name="asset" data-change="asset" aria-label="Asset">${assetOptions(view.asset)}</select></div>
         <div class="s-amount">
           <div class="s-line"><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" required data-size="${sizeOf(amount)}" value="${esc(amount)}"><span class="unit">${esc(sym)}</span></div>
           <div class="s-fiat" id="am-fiat">${amountWorth(amount, view.asset)}</div>
-          <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
+          <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => html`<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`)}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
           <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
-          ${tv ? `<input type="hidden" name="src" value="${esc(src)}"><div class="chips s-src" role="group" aria-label="Pay from"><span class="small muted">From</span>${[['auto', 'Auto'], ['account', 'Account'], ['vault', 'Quantum vault']].map(([k, l]) => `<button class="chip" data-act="src" data-src="${k}" type="button" aria-pressed="${src === k}">${l}</button>`).join('')}</div>` : ''}
+          ${tv ? html`<input type="hidden" name="src" value="${esc(src)}"><div class="chips s-src" role="group" aria-label="Pay from"><span class="small muted">From</span>${[['auto', 'Auto'], ['account', 'Account'], ['vault', 'Quantum vault']].map(([k, l]) => html`<button class="chip" data-act="src" data-src="${k}" type="button" aria-pressed="${src === k}">${l}</button>`)}</div>` : ''}
         </div>
       </section>
       <section class="card s-to">
@@ -1558,7 +1560,7 @@ const screens = {
         <div id="to-who">${who}</div>
         ${picksHtml()}
       </section>
-      ${note && note.kind === 'bad' && who.includes(esc(note.text)) ? '' : noteHtml()}
+      ${note && note.kind === 'bad' && String(who).includes(String(esc(note.text))) ? '' : noteHtml()}
       <div class="spacer"></div>
       <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy ? ' disabled' : ''}>Review</button></div>
     </form>`;
@@ -1577,22 +1579,22 @@ const screens = {
     const toWallet = !!to && to.evm && mode === 'standard' && !view.toEdit;
     const bal = view.bal && view.bal.for === view.from ? view.bal : null;
     const routes = view.routes && view.routesFor === brKey() ? view.routes : null;
-    const opt = (list, sel) => list.map((a) => `<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(a.chain)} · ${esc(a.symbol)}</option>`).join('');
+    const opt = (list, sel) => joinHtml(list.map((a) => html`<option value="${esc(a.id)}"${a.id === sel ? ' selected' : ''}>${esc(a.chain)} · ${esc(a.symbol)}</option>`), '');
     const jobs = view.bjobs || [];
     const priv = mode === 'private';
-    return `${top(true)}<form class="pad" data-form="bridge">
+    return html`${top(true)}<form class="pad" data-form="bridge">
       ${tradeHead('bridge', 'Between chains, from this wallet')}
-      ${!b ?'<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>' : !b.enabled ? `<div class="note warn">${esc(b.reason)}</div>` : `
+      ${!b ?html`<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>` : !b.enabled ? html`<div class="note warn">${esc(b.reason)}</div>` : html`
       <div class="card field-group">
         <div class="swap-row"><div><label for="bf">From</label><select id="bf" name="from" data-change="bridge">${opt(b.assets.filter((a) => a.chainId), view.from)}</select></div>
           <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
         <p class="small muted am-hint" id="br-bal">${brBalHtml(bal)}</p>
         <div><label for="bt">To</label><select id="bt" name="to" data-change="bridge">${opt(b.assets, view.to)}</select></div>
-        ${toWallet ? `<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
-          : `<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? ' <button class="link" data-act="bmine" type="button">Use this wallet</button>' : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
+        ${toWallet ? html`<p class="small br-to" id="br-to">To this wallet on ${esc(to.chain)} <span class="mono">${esc(short(me))}</span> <button class="link" data-act="bto" type="button">Change</button></p><input type="hidden" name="recipient" value="">`
+          : html`<div><label for="br">To, on ${esc(to ? to.chain : '')}${to && to.evm ? html` <button class="link" data-act="bmine" type="button">Use this wallet</button>` : ''}</label><input id="br" name="recipient" autocomplete="off" spellcheck="false" placeholder="${esc((to && to.addressHint) || 'Address')}" value="${esc(view.recipient || '')}" required></div>`}
         <button class="br-private" type="button" role="switch" aria-checked="${priv}" data-act="bmode" data-mode="${priv ? 'standard' : 'private'}"><span class="grow"><b>${ic('veil')}Private route</b><span class="small muted">${priv ? 'Use a receiving address new to this wallet' : 'Payment and payout not matched on the chains'}</span></span><i aria-hidden="true"></i></button>
       </div>
-      ${Number.isInteger(b.feeBps) && b.feeBps > 0 ? `<p class="small muted" id="br-fee">Each route's cost includes the ${esc((b.feeBps / 100).toFixed(b.feeBps % 100 ? 2 : 0))}% OysBio fee, the router's fee and the network fee.</p>` : ''}
+      ${Number.isInteger(b.feeBps) && b.feeBps > 0 ? html`<p class="small muted" id="br-fee">Each route's cost includes the ${esc((b.feeBps / 100).toFixed(b.feeBps % 100 ? 2 : 0))}% OysBio fee, the router's fee and the network fee.</p>` : ''}
       <div id="br-routes">${routes ? brRoutesHtml(routes, to) : ''}</div>`}
       ${noteHtml()}
       <div id="br-jobs">${brJobsHtml(jobs)}</div>
@@ -1605,8 +1607,8 @@ const screens = {
     const p = view.plan;
     const fee = view.fee || {};
     const pct = p.costPct != null ? ` (${(p.costPct * 100).toFixed(2)}%)` : '';
-    return `${top(true)}<div class="pad">
-      ${head('Review', `${esc(p.fromChain)} → ${esc(p.toChain)}`, 'bridge')}
+    return html`${top(true)}<div class="pad">
+      ${head('Review', html`${esc(p.fromChain)} → ${esc(p.toChain)}`, 'bridge')}
       <dl class="card kv" id="br-review">
         <dt>You send</dt><dd>${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}<br><span class="small muted">on ${esc(p.fromChain)}</span></dd>
         <dt>They receive</dt><dd>about ${esc(units(p.amountOut, p.toDecimals, 8))} ${esc(p.toSymbol)}<br><span class="small muted">at least ${esc(units(p.minOut, p.toDecimals, 8))}, on ${esc(p.toChain)}</span></dd>
@@ -1614,10 +1616,10 @@ const screens = {
         <dt>Route</dt><dd>${esc(BR_NAMES[p.router] || p.router)}${p.mode === 'private' ? ', confidential' : ''}</dd>
         <dt>Cost</dt><dd>${p.totalUsd != null ? esc(brUsd(p.totalUsd)) : ''}${esc(pct)}<br><span class="small muted">includes OysBio's 2%</span></dd>
         <dt>Time</dt><dd>${esc(brTime(p.timeSec))}</dd>
-        <dt>Network fee</dt><dd>${fee.short ? `<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? `<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? `at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? (fee.transferMaxFee ? ` for the approval, then at most ${esc(feeText(fee.transferMaxFee))} ${esc(fee.symbol)} for the bridge` : ' for the approval, then the bridge') : ''}${fee.enough === false ? '<br><span class="small bad">not enough ' + esc(fee.symbol) + ' on ' + esc(p.fromChain) + '</span>' : ''}` : '—'}</dd>
+        <dt>Network fee</dt><dd>${fee.short ? html`<span class="small bad">Not enough ${esc(fee.symbol)} on ${esc(p.fromChain)} for this amount and its network fee.</span>` : fee.error ? html`<span class="small">${esc(fee.error)}</span>` : fee.maxFee ? html`at most ${esc(feeText(fee.maxFee))} ${esc(fee.symbol)}${fee.ofApprove ? (fee.transferMaxFee ? html` for the approval, then at most ${esc(feeText(fee.transferMaxFee))} ${esc(fee.symbol)} for the bridge` : ' for the approval, then the bridge') : ''}${fee.enough === false ? html`<br><span class="small bad">not enough ${esc(fee.symbol)} on ${esc(p.fromChain)}</span>` : ''}` : '—'}</dd>
       </dl>
-      ${p.approve ? `<p class="small muted">Two steps, both signed by this wallet: an approval of exactly ${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}, then the bridge.</p>` : ''}
-      ${p.kind === 'deposit' ? `<p class="small muted">Pays the router's one-time deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against the router's own signature. If it cannot be completed, everything goes back to this wallet.</p>` : '<p class="small muted">The transaction goes to the router\'s own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>'}
+      ${p.approve ? html`<p class="small muted">Two steps, both signed by this wallet: an approval of exactly ${esc(units(p.amount, p.fromDecimals, 8))} ${esc(p.fromSymbol)}, then the bridge.</p>` : ''}
+      ${p.kind === 'deposit' ? html`<p class="small muted">Pays the router's one-time deposit address <span class="mono">${esc(short(p.depositAddress))}</span>, checked against the router's own signature. If it cannot be completed, everything goes back to this wallet.</p>` : html`<p class="small muted">The transaction goes to the router's own contract, checked by this wallet before signing. If it cannot be completed, the router pays it back to this wallet.</p>`}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="bridge" type="button">Back</button><button class="btn" data-act="bconfirm" type="button"${busy || fee.short || fee.enough === false ? ' disabled' : ''}>${busy ? 'Sending…' : 'Confirm'}</button></div>
@@ -1629,34 +1631,34 @@ const screens = {
     const p = view.pinfo;
     const url = p ? p.url : `${(st.network.dex && st.network.dex.app) || 'https://app.oys.bio'}/private`;
     const fee = p && p.feeBps != null ? `${(p.feeBps / 100).toFixed(p.feeBps % 100 ? 2 : 0)}%` : '—';
-    return `${top(true)}<div class="pad">
-      ${tradeHead('bridge', `Private bridge · ${esc(st.network.name)}`)}
+    return html`${top(true)}<div class="pad">
+      ${tradeHead('bridge', html`Private bridge · ${esc(st.network.name)}`)}
       <div class="card nav-row static"><span class="fi">${ic('shield')}</span><span class="grow"><b>Send without a trail</b><span class="small muted">On the chain, payments do not lead back to this wallet.</span></span></div>
-      ${p && p.mode === 'xchain' ? `<dl class="card kv" id="private-info">
+      ${p && p.mode === 'xchain' ? html`<dl class="card kv" id="private-info">
         <dt>Status</dt><dd><span class="tag lime">Open</span></dd>
         <dt>Between</dt><dd>${esc(p.to.join(' · '))}</dd>
         <dt>Route</dt><dd>${esc(p.router)}, confidential<br><span class="small muted">solvers deliver from their own funds</span></dd>
         <dt>Fee</dt><dd>${esc(fee)} to the OysBio vault<br><span class="small muted">plus the network fee there</span></dd>
         <dt>OysBio Chain</dt><dd>in and out: soon</dd>
-      </dl>` : p ? `<dl class="card kv" id="private-info">
-        <dt>Status</dt><dd>${p.enabled ? '<span class="tag lime">Open</span>' : '<span class="tag">Not open yet</span>'}</dd>
-        <dt>In</dt><dd>${p.into ? `from ${esc(p.into)}, over the OysBio bridge` : '—'}</dd>
-        <dt>Out to</dt><dd>${p.to.length ? esc(p.to.join(' · ')) : '—'}${p.router ? `<br><span class="small muted">beyond ${esc(p.into)} through ${esc(p.router)}</span>` : ''}</dd>
-        <dt>Fee</dt><dd>${esc(fee)} to the OysBio vault${p.router ? '<br><span class="small muted">plus the router fee beyond ' + esc(p.into) + '</span>' : ''}</dd>
+      </dl>` : p ? html`<dl class="card kv" id="private-info">
+        <dt>Status</dt><dd>${p.enabled ? html`<span class="tag lime">Open</span>` : html`<span class="tag">Not open yet</span>`}</dd>
+        <dt>In</dt><dd>${p.into ? html`from ${esc(p.into)}, over the OysBio bridge` : '—'}</dd>
+        <dt>Out to</dt><dd>${p.to.length ? esc(p.to.join(' · ')) : '—'}${p.router ? html`<br><span class="small muted">beyond ${esc(p.into)} through ${esc(p.router)}</span>` : ''}</dd>
+        <dt>Fee</dt><dd>${esc(fee)} to the OysBio vault${p.router ? html`<br><span class="small muted">plus the router fee beyond ${esc(p.into)}</span>` : ''}</dd>
         <dt>Gas</dt><dd>paid by the relayer</dd>
-      </dl>` : '<div class="card"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>'}
-      ${p && p.reason ? `<div class="note warn">${esc(p.reason)}</div>` : ''}
+      </dl>` : html`<div class="card"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`}
+      ${p && p.reason ? html`<div class="note warn">${esc(p.reason)}</div>` : ''}
       <p class="small muted">Opens in the OysBio app.</p>
       ${noteHtml()}
       <div class="spacer"></div>
-      <div class="row">${backBtn()}<a class="btn${p && p.enabled ? '' : ' ghost'}" id="private-open" href="${esc(url)}" target="_blank" rel="noreferrer">Open private bridge</a></div>
+      <div class="row">${backBtn()}<a class="btn${p && p.enabled ? '' : ' ghost'}" id="private-open" href="${esc(httpUrl(url))}" target="_blank" rel="noreferrer">Open private bridge</a></div>
     </div>`;
   },
 
   // every network: its chain id and RPC; change an RPC, remove an added network, add one
-  networks: () => `${top(true)}<div class="pad">
+  networks: () => html`${top(true)}<div class="pad">
     ${head('Networks', 'Each one reached through its RPC', 'settings')}
-    <div class="card list net-list">${st.networks.map((n) => `<div class="item"><span class="grow"><span>${esc(n.name)}${n.key === st.network.key ? ' <span class="tag lime">In use</span>' : ''}</span><span class="small muted mono">${esc(n.id)} · ${esc(hostOf(n.rpc))}${n.rpcCustom ? ' (yours)' : ''}</span></span><button class="link" data-act="net-edit" data-key="${esc(n.key)}" type="button">RPC</button>${n.custom ? `<button class="link danger" data-act="net-remove" data-key="${esc(n.key)}" type="button">Remove</button>` : ''}</div>`).join('')}</div>
+    <div class="card list net-list">${st.networks.map((n) => html`<div class="item"><span class="grow"><span>${esc(n.name)}${n.key === st.network.key ? html` <span class="tag lime">In use</span>` : ''}</span><span class="small muted mono">${esc(n.id)} · ${esc(hostOf(n.rpc))}${n.rpcCustom ? ' (yours)' : ''}</span></span><button class="link" data-act="net-edit" data-key="${esc(n.key)}" type="button">RPC</button>${n.custom ? html`<button class="link danger" data-act="net-remove" data-key="${esc(n.key)}" type="button">Remove</button>` : ''}</div>`)}</div>
     ${noteHtml()}
     <div class="spacer"></div>
     <div class="row"><button class="btn ghost" data-act="go" data-view="settings" type="button">Back</button><button class="btn" data-act="go" data-view="network" type="button">Add a network</button></div>
@@ -1666,15 +1668,15 @@ const screens = {
   network: () => {
     const n = view.key ? st.networks.find((x) => x.key === view.key) : null;
     const d = view.draft || {};
-    return `${top(true)}<form class="pad" data-form="network">
-      ${head(n ? `RPC of ${esc(n.name)}` : 'Add a network', n ? `Chain ${esc(n.id)}` : 'Any EVM network', 'networks')}
+    return html`${top(true)}<form class="pad" data-form="network">
+      ${head(n ? html`RPC of ${esc(n.name)}` : 'Add a network', n ? html`Chain ${esc(n.id)}` : 'Any EVM network', 'networks')}
       <div class="card field-group">
-        ${n ? '' : `<div><label for="nn">Network name</label><input id="nn" name="name" autocomplete="off" required maxlength="32" value="${esc(d.name || '')}"></div>`}
+        ${n ? '' : html`<div><label for="nn">Network name</label><input id="nn" name="name" autocomplete="off" required maxlength="32" value="${esc(d.name || '')}"></div>`}
         <div><label for="nr">RPC address</label><input id="nr" name="rpc" autocomplete="off" spellcheck="false" placeholder="https://…" ${n ? '' : 'required'} value="${esc(d.rpc != null ? d.rpc : n ? n.rpc : '')}"></div>
-        ${n ? '' : `<div class="two"><div><label for="nc">Chain ID</label><input id="nc" name="chainId" inputmode="numeric" autocomplete="off" required value="${esc(d.chainId || '')}"></div><div><label for="ns">Coin symbol</label><input id="ns" name="symbol" autocomplete="off" required maxlength="8" value="${esc(d.symbol || '')}"></div></div>
+        ${n ? '' : html`<div class="two"><div><label for="nc">Chain ID</label><input id="nc" name="chainId" inputmode="numeric" autocomplete="off" required value="${esc(d.chainId || '')}"></div><div><label for="ns">Coin symbol</label><input id="ns" name="symbol" autocomplete="off" required maxlength="8" value="${esc(d.symbol || '')}"></div></div>
         <div><label for="ne">Block explorer (optional)</label><input id="ne" name="explorer" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(d.explorer || '')}"></div>`}
       </div>
-      <p class="small muted">${n ? (n.rpcDefault ? `Leave it empty to go back to the built-in RPC (${esc(hostOf(n.rpcDefault))}).` : 'The new RPC must answer for the same chain.') : 'The wallet checks the chain ID with the RPC first. The RPC sees your address: add only RPCs you trust.'}</p>
+      <p class="small muted">${n ? (n.rpcDefault ? html`Leave it empty to go back to the built-in RPC (${esc(hostOf(n.rpcDefault))}).` : 'The new RPC must answer for the same chain.') : 'The wallet checks the chain ID with the RPC first. The RPC sees your address: add only RPCs you trust.'}</p>
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="networks" type="button">Cancel</button><button class="btn" type="submit"${busy ? ' disabled' : ''}>${n ? 'Save RPC' : 'Add network'}</button></div>
@@ -1692,42 +1694,42 @@ const screens = {
       const t = pf.tokens.find((x) => same(x.address, a));
       return t ? ` · ${units(t.balance, t.decimals, 4)}` : '';
     };
-    const opts = (sel) => (d && d.tokens ? d.tokens : []).map((t) => {
+    const opts = (sel) => joinHtml((d && d.tokens ? d.tokens : []).map((t) => {
       const v = t.address === 'native' ? '' : t.address;
-      return `<option value="${esc(v)}"${same(sel || '', v) ? ' selected' : ''}>${esc(t.symbol)}${t.listed ? '' : ' (not listed)'}${esc(held(v))}</option>`;
-    }).join('');
+      return html`<option value="${esc(v)}"${same(sel || '', v) ? ' selected' : ''}>${esc(t.symbol)}${t.listed ? '' : ' (not listed)'}${esc(held(v))}</option>`;
+    }), '');
     const appUrl = (st.network.dex && st.network.dex.app) || 'https://app.oys.bio';
     const route = q ? (q.kind === 'swap' ? q.path.map((a, i) => (i === 0 ? q.fromSymbol : i === q.path.length - 1 ? q.toSymbol : st.network.symbol)).join(' → ') : q.kind === 'wrap' ? 'Wrap, 1 to 1' : 'Unwrap, 1 to 1') : '';
     const impactText = q ? (q.impact < 0.0001 ? '< 0.01%' : `${(q.impact * 100).toFixed(2)}%`) : '';
     const fee = q && q.kind === 'swap' ? (q.hops > 1 ? `${(0.3 * q.hops).toFixed(2)}% (${q.hops} pools)` : `0.30%${q.protocolFee === 'on' ? ' (0.05% to Treasury)' : ''}`) : 'none';
-    return `${top(true)}<form class="pad" data-form="swap">
-      ${tradeHead('swap', `${esc((d && d.name) || 'OysBio DeFi')} · ${esc(st.network.name)}`)}
-      ${!d ? '<div class="skeleton"></div><div class="skeleton"></div>' : !d.enabled ? `<div class="note">${esc(d.reason)}</div>` : `
+    return html`${top(true)}<form class="pad" data-form="swap">
+      ${tradeHead('swap', html`${esc((d && d.name) || 'OysBio DeFi')} · ${esc(st.network.name)}`)}
+      ${!d ? html`<div class="skeleton"></div><div class="skeleton"></div>` : !d.enabled ? html`<div class="note">${esc(d.reason)}</div>` : html`
       <div class="card field-group">
         <div class="swap-row"><div><label for="sf">You pay</label><select id="sf" name="from" data-change="swap">${opts(view.from)}</select></div>
           <div><label for="am">Amount</label><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"></div></div>
-        <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => `<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`).join('')}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
+        <div class="chips" role="group" aria-label="Amount as a share of your balance">${[25, 50, 75].map((p) => html`<button class="chip" data-act="pct" data-pct="${p}" type="button">${p}%</button>`)}<button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div>
         <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
         <div><label for="stt">You get</label><select id="stt" name="to" data-change="swap">${opts(view.to)}</select></div>
       </div>
-      ${q ? `<dl class="card kv" id="swap-quote"><dt>You get</dt><dd>${q.kind === 'swap' ? 'about ' : ''}${esc(units(q.amountOut, q.toDecimals))} ${esc(q.toSymbol)}${q.kind === 'swap' ? `<br><span class="small muted">at least ${esc(units(q.minOut, q.toDecimals))}</span>` : ''}</dd><dt>Route</dt><dd>${esc(route)}</dd><dt>Price impact</dt><dd>${esc(impactText)}</dd><dt>Pool fee</dt><dd>${esc(fee)}</dd></dl>
-        ${q.needsApproval ? `<p class="small muted">Your wallet first allows the router to use exactly ${esc(units(q.amountIn, q.fromDecimals))} ${esc(q.fromSymbol)}, then swaps: two confirmations.</p>` : ''}
-        ${q.warnings.map((w) => `<div class="note warn">${esc(w)} is not on the OysBio list. Anyone can create a token with any name: check its address first.</div>`).join('')}
-        ${q.impact > 0.05 ? `<div class="note ${q.impact > 0.15 ? 'bad' : 'warn'}">This amount moves the price by ${esc(impactText)}.${q.impact > 0.15 ? ' Above 15% the wallet does not send it.' : ''}</div>` : ''}` : ''}`}
+      ${q ? html`<dl class="card kv" id="swap-quote"><dt>You get</dt><dd>${q.kind === 'swap' ? 'about ' : ''}${esc(units(q.amountOut, q.toDecimals))} ${esc(q.toSymbol)}${q.kind === 'swap' ? html`<br><span class="small muted">at least ${esc(units(q.minOut, q.toDecimals))}</span>` : ''}</dd><dt>Route</dt><dd>${esc(route)}</dd><dt>Price impact</dt><dd>${esc(impactText)}</dd><dt>Pool fee</dt><dd>${esc(fee)}</dd></dl>
+        ${q.needsApproval ? html`<p class="small muted">Your wallet first allows the router to use exactly ${esc(units(q.amountIn, q.fromDecimals))} ${esc(q.fromSymbol)}, then swaps: two confirmations.</p>` : ''}
+        ${q.warnings.map((w) => html`<div class="note warn">${esc(w)} is not on the OysBio list. Anyone can create a token with any name: check its address first.</div>`)}
+        ${q.impact > 0.05 ? html`<div class="note ${q.impact > 0.15 ? 'bad' : 'warn'}">This amount moves the price by ${esc(impactText)}.${q.impact > 0.15 ? ' Above 15% the wallet does not send it.' : ''}</div>` : ''}` : ''}`}
       ${noteHtml()}
-      ${q ? '' : `<p class="small muted center"><a href="${esc(appUrl)}/trade" target="_blank" rel="noreferrer">Open OysBio DeFi</a> for charts, pools and the NFT market.</p>`}
+      ${q ? '' : html`<p class="small muted center"><a href="${esc(httpUrl(`${appUrl}/trade`))}" target="_blank" rel="noreferrer">Open OysBio DeFi</a> for charts, pools and the NFT market.</p>`}
       <div class="spacer"></div>
       <div class="row">${backBtn('Cancel')}<button class="btn" type="submit"${busy || !d || !d.enabled || (q && q.impact > 0.15) ? ' disabled' : ''}>${q ? (q.kind === 'swap' ? (q.needsApproval ? 'Approve and swap' : 'Swap now') : q.kind === 'wrap' ? 'Wrap now' : 'Unwrap now') : 'Review'}</button></div>
     </form>`;
   },
 
-  addToken: () => `${top(true)}<form class="pad" data-form="add-token">
+  addToken: () => html`${top(true)}<form class="pad" data-form="add-token">
     ${head('Add a token', 'Tokens you hold are found automatically. Add one by hand if it is missing.')}
     <div class="card field-group">
       <div><label for="ta">Token contract address</label><input id="ta" name="address" autocomplete="off" spellcheck="false" placeholder="0x…" required></div>
       <p class="small muted">Anyone can create a token with any name. Check the address on the explorer before you trust it.</p>
     </div>
-    ${pf && pf.tokens.some((t) => t.custom) ? `<div class="card list"><h2>Added by you</h2>${pf.tokens.filter((t) => t.custom).map((t) => `<div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted mono">${esc(short(t.address))}</span></span><button class="link" data-act="remove-token" data-address="${esc(t.address)}" type="button">Remove</button></div>`).join('')}</div>` : ''}
+    ${pf && pf.tokens.some((t) => t.custom) ? html`<div class="card list"><h2>Added by you</h2>${pf.tokens.filter((t) => t.custom).map((t) => html`<div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted mono">${esc(short(t.address))}</span></span><button class="link" data-act="remove-token" data-address="${esc(t.address)}" type="button">Remove</button></div>`)}</div>` : ''}
     ${noteHtml()}
     <div class="spacer"></div>
     <div class="row">${backBtn('Cancel')}<button class="btn" type="submit">Add token</button></div>
@@ -1738,15 +1740,15 @@ const screens = {
     const m = media.get(mediaKey(x)) || {};
     const multi = x.kind === 'ERC-1155';
     const link = m.imageUrl || m.metadataUrl;
-    return `${top(true)}<form class="pad" data-form="send-nft">
-      ${head(esc(m.name || x.name), `#${esc(x.tokenId.length > 24 ? x.tokenId.slice(0, 20) + '…' : x.tokenId)}`)}
+    return html`${top(true)}<form class="pad" data-form="send-nft">
+      ${head(esc(m.name || x.name), html`#${esc(x.tokenId.length > 24 ? x.tokenId.slice(0, 20) + '…' : x.tokenId)}`)}
       <div class="card nft-big c${tone(x.token)}">${nftArt(x, 'nft-big-art')}</div>
-      ${m.description ? `<p class="small muted nft-desc">${esc(m.description)}</p>` : ''}
-      <dl class="card kv"><dt>Collection</dt><dd>${esc(x.name)}</dd><dt>Token ID</dt><dd class="mono">${esc(x.tokenId)}</dd><dt>Standard</dt><dd>${esc(x.kind)}${multi ? ` · you hold ${esc(x.amount)}` : ''}</dd><dt>Contract</dt><dd><a href="${esc(st.network.explorer)}/address/${esc(x.token)}" target="_blank" rel="noreferrer" class="mono">${esc(short(x.token))}</a></dd>${link ? `<dt>Media</dt><dd><a href="${esc(link)}" target="_blank" rel="noreferrer">Open in a new tab</a></dd>` : ''}</dl>
+      ${m.description ? html`<p class="small muted nft-desc">${esc(m.description)}</p>` : ''}
+      <dl class="card kv"><dt>Collection</dt><dd>${esc(x.name)}</dd><dt>Token ID</dt><dd class="mono">${esc(x.tokenId)}</dd><dt>Standard</dt><dd>${esc(x.kind)}${multi ? html` · you hold ${esc(x.amount)}` : ''}</dd><dt>Contract</dt><dd><a href="${esc(httpUrl(`${st.network.explorer}/address/${x.token}`))}" target="_blank" rel="noreferrer" class="mono">${esc(short(x.token))}</a></dd>${link ? html`<dt>Media</dt><dd><a href="${esc(httpUrl(link))}" target="_blank" rel="noreferrer">Open in a new tab</a></dd>` : ''}</dl>
       <div class="card field-group">
         <div><label for="to">Send to (0x address)</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"></div>
-        ${multi ? `<div><label for="am">How many (you hold ${esc(x.amount)})</label><div class="with-chip"><input id="am" name="amount" inputmode="numeric" autocomplete="off" required value="${esc(view.amount || '1')}"><button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div></div>` : ''}
-        ${view.quote ? `<p class="small muted">Fee, at most ${esc(feeText(view.quote.maxFee))} ${esc(st.network.symbol)}</p>` : ''}
+        ${multi ? html`<div><label for="am">How many (you hold ${esc(x.amount)})</label><div class="with-chip"><input id="am" name="amount" inputmode="numeric" autocomplete="off" required value="${esc(view.amount || '1')}"><button class="chip" data-act="pct" data-pct="100" type="button">Max</button></div></div>` : ''}
+        ${view.quote ? html`<p class="small muted">Fee, at most ${esc(feeText(view.quote.maxFee))} ${esc(st.network.symbol)}</p>` : ''}
       </div>
       ${noteHtml()}
       <div class="spacer"></div>
@@ -1757,17 +1759,17 @@ const screens = {
   // every wallet (recovery phrase) with its accounts, then the imported keys
   accounts: () => {
     // the row uses the account; its address can be copied without switching to it
-    const row = ([a, i]) => `<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span><span class="acc-n">${nameOf(a.address) ? `<b class="oname">${esc(nameOf(a.address).name)}</b> <span class="muted">${esc(a.name)}</span>` : esc(a.name)}</span>${i === st.selected ? '<span class="tag lime">Active</span>' : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-edit" data-act="rename" data-kind="account" data-index="${i}" type="button" aria-label="Rename ${esc(a.name)}" title="Rename">${ic('edit')}</button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
-    const group = (title, sub, rows, add = '', wid = null) => `<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b>${wid == null ? '' : `<button class="g-edit" data-act="rename" data-kind="wallet" data-index="${wid}" type="button" aria-label="Rename ${title}" title="Rename">${ic('edit')}</button>`}<span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
+    const row = ([a, i]) => html`<div class="item acc${i === st.selected ? ' on' : ''}"><button class="acc-main" data-act="select" data-index="${i}" type="button" title="Use ${esc(a.name)}">${rings(a.address)}<span class="grow"><span><span class="acc-n">${nameOf(a.address) ? html`<b class="oname">${esc(nameOf(a.address).name)}</b> <span class="muted">${esc(a.name)}</span>` : esc(a.name)}</span>${i === st.selected ? html`<span class="tag lime">Active</span>` : ''}</span><span class="small muted mono">${esc(short(a.address))}</span></span></button><button class="acc-edit" data-act="rename" data-kind="account" data-index="${i}" type="button" aria-label="Rename ${esc(a.name)}" title="Rename">${ic('edit')}</button><button class="acc-copy" data-act="copy" data-text="${esc(a.address)}" type="button" aria-label="Copy the address of ${esc(a.name)}" title="${esc(a.address)}">${ic('copy')}Copy</button></div>`;
+    const group = (title, sub, rows, add = '', wid = null) => html`<section class="card list group"><div class="group-head"><span class="grow"><b>${title}</b>${wid == null ? '' : html`<button class="g-edit" data-act="rename" data-kind="wallet" data-index="${wid}" type="button" aria-label="Rename ${title}" title="Rename">${ic('edit')}</button>`}<span class="small muted">${sub}</span></span>${add}</div>${rows}</section>`;
     const all = st.accounts.map((a, i) => [a, i]);
     const keys = all.filter(([a]) => a.type === 'key');
     const n = st.wallets.length;
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
       ${head('Accounts', [n ? `${n} wallet${n === 1 ? '' : 's'}` : '', keys.length ? `${keys.length} imported` : ''].filter(Boolean).join(', ') + ' · tap one to use it')}
       ${nameCardHtml()}
       ${noteHtml()}
-      ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row).join(''), `<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`, w.id)).join('')}
-      ${keys.length ? group('Imported', 'Private key or keystore file', keys.map(row).join('')) : ''}
+      ${st.wallets.map((w) => group(esc(w.name), 'Recovery phrase', joinHtml(all.filter(([a]) => a.type === 'hd' && (a.wallet || 0) === w.id).map(row), ''), html`<button class="link" data-act="add-account" data-wallet="${w.id}" type="button">+ Account</button>`, w.id))}
+      ${keys.length ? group('Imported', 'Private key or keystore file', joinHtml(keys.map(row), '')) : ''}
       <div class="spacer"></div>
       <div class="row"><button class="btn" data-act="go" data-view="addWallet" type="button">Add a wallet or import</button></div>
     </div>`;
@@ -1778,9 +1780,9 @@ const screens = {
     const isW = view.kind === 'wallet';
     const cur = isW ? (st.wallets.find((w) => w.id === view.index) || {}).name : (st.accounts[view.index] || {}).name;
     const a = isW ? null : st.accounts[view.index];
-    return `${top(true)}<form class="pad" data-form="rename">
+    return html`${top(true)}<form class="pad" data-form="rename">
     ${head(isW ? 'Rename wallet' : 'Rename account', isW ? 'The name of this recovery phrase and its group of accounts.' : (a && a.type === 'key' ? 'An imported account.' : 'An account of a recovery phrase.'), 'accounts')}
-    ${a ? `<div class="card item acc rn-who">${rings(a.address)}<span class="grow"><span>${esc(a.name)}</span><span class="small muted mono">${esc(short(a.address))}</span></span></div>` : ''}
+    ${a ? html`<div class="card item acc rn-who">${rings(a.address)}<span class="grow"><span>${esc(a.name)}</span><span class="small muted mono">${esc(short(a.address))}</span></span></div>` : ''}
     <div class="card field-group">
       <div><label for="rn">Name</label><input id="rn" name="name" value="${esc(cur || '')}" maxlength="32" autocomplete="off" spellcheck="false" required autofocus></div>
       <p class="small muted">Up to 32 characters. The name is kept only in this wallet, encrypted with your password. Sites and the chain never see it.</p>
@@ -1791,7 +1793,7 @@ const screens = {
   </form>`;
   },
 
-  addWallet: () => `${top(true)}<div class="pad">
+  addWallet: () => html`${top(true)}<div class="pad">
     ${head('Add a wallet', 'A new wallet, or one you already have elsewhere.', 'accounts')}
     <div class="card nav-set">
     <button class="nav-row" data-act="new-wallet" type="button"><span class="fi">${ic('wallet')}</span><span class="grow"><b>Create a new wallet</b><span class="small muted">A new recovery phrase with its own accounts</span></span>${ic('next')}</button>
@@ -1804,7 +1806,7 @@ const screens = {
     <div class="spacer"></div>
   </div>`,
 
-  importPhrase: () => `${top(true)}<form class="pad" data-form="import-phrase">
+  importPhrase: () => html`${top(true)}<form class="pad" data-form="import-phrase">
     ${head('Import a recovery phrase', 'It becomes a separate wallet here, with its own accounts.', 'addWallet')}
     <div class="card field-group">
       <div><label for="ph">Recovery phrase (12 or 24 words)</label><textarea id="ph" name="mnemonic" autocomplete="off" spellcheck="false" required></textarea></div>
@@ -1816,7 +1818,7 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import wallet</button></div>
   </form>`,
 
-  importKey: () => `${top(true)}<form class="pad" data-form="import-key">
+  importKey: () => html`${top(true)}<form class="pad" data-form="import-key">
     ${head('Import a private key', 'The account is added under Imported.', 'addWallet')}
     <div class="card field-group">
       <div><label for="pk">Private key</label><input id="pk" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters" required></div>
@@ -1828,7 +1830,7 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import</button></div>
   </form>`,
 
-  importJson: () => `${top(true)}<form class="pad" data-form="import-json">
+  importJson: () => html`${top(true)}<form class="pad" data-form="import-json">
     ${head('Import a keystore file', 'The encrypted JSON file of one account.', 'addWallet')}
     <div class="card field-group">
       ${keyfileField('importJson')}
@@ -1841,10 +1843,10 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="addWallet" type="button">Back</button><button class="btn" type="submit">Import</button></div>
   </form>`,
 
-  approvals: () => `${top(true)}<div class="pad">
+  approvals: () => html`${top(true)}<div class="pad">
     ${head('Permissions', 'Contracts allowed to move your tokens. Remove the ones you no longer use.')}
-    <div class="card list" id="approvals">${view.approvals ? (view.approvals.list.length ? view.approvals.list.map((p, i) => `<div class="item">${avatar(p.symbol || p.name)}<span class="grow"><span>${p.kind === 'all' ? 'All NFTs in ' + esc(p.name) : (p.unlimited ? 'Unlimited ' : esc(units(p.allowance, p.decimals)) + ' ') + esc(p.symbol)}</span><span class="small muted mono">spender ${esc(short(p.spender))}</span></span><button class="link danger" data-act="revoke" data-index="${i}" type="button">Revoke</button></div>`).join('') : empty('shield', 'No contract can move your tokens on this network.')) : '<div class="skeleton"></div><div class="skeleton"></div>'}</div>
-    ${view.approvals && !view.approvals.scanned ? '<p class="small muted">The chain could not be searched fully: this list shows permissions given through this wallet.</p>' : ''}
+    <div class="card list" id="approvals">${view.approvals ? (view.approvals.list.length ? joinHtml(view.approvals.list.map((p, i) => html`<div class="item">${avatar(p.symbol || p.name)}<span class="grow"><span>${p.kind === 'all' ? html`All NFTs in ${esc(p.name)}` : html`${p.unlimited ? 'Unlimited ' : html`${esc(units(p.allowance, p.decimals))} `}${esc(p.symbol)}`}</span><span class="small muted mono">spender ${esc(short(p.spender))}</span></span><button class="link danger" data-act="revoke" data-index="${i}" type="button">Revoke</button></div>`), '') : empty('shield', 'No contract can move your tokens on this network.')) : html`<div class="skeleton"></div><div class="skeleton"></div>`}</div>
+    ${view.approvals && !view.approvals.scanned ? html`<p class="small muted">The chain could not be searched fully: this list shows permissions given through this wallet.</p>` : ''}
     <p class="small muted">Revoking sends a transaction and costs a small fee.</p>
     ${noteHtml()}
     <div class="spacer"></div>
@@ -1858,11 +1860,11 @@ const screens = {
     const title = 'Quantum vault';
     // the network names the rest of the popup uses (0.10.15); the vault works on the network it was read on
     const netNm = (key) => ((st.networks || []).find((n) => n.key === key) || {}).name || key;
-    if (!q) return `${top(true)}<div class="pad">${head(title, 'Hash-based one-time keys')}<div class="skeleton tall"></div>${noteHtml()}<div class="spacer"></div></div>`;
+    if (!q) return html`${top(true)}<div class="pad">${head(title, 'Hash-based one-time keys')}<div class="skeleton tall"></div>${noteHtml()}<div class="spacer"></div></div>`;
     if (!q.available) {
-      return `${top(true)}<div class="pad">
+      return html`${top(true)}<div class="pad">
         ${head(title, 'Hash-based one-time keys')}
-        <div class="card">${empty('hash', `The quantum vault runs on OysBio Chain only, not on ${esc(q.networkName)}.`)}</div>
+        <div class="card">${empty('hash', html`The quantum vault runs on OysBio Chain only, not on ${esc(q.networkName)}.`)}</div>
         <p class="small muted">Switch takes you to ${esc(netNm('mainnet'))} (Mainnet), where the vault is a trial and uses real OYS. ${esc(netNm('testnet'))} has it too: choose it in the network list.</p>
         ${noteHtml()}
         <div class="spacer"></div>
@@ -1870,7 +1872,7 @@ const screens = {
       </div>`;
     }
     if (q.noPhrase) {
-      return `${top(true)}<div class="pad">
+      return html`${top(true)}<div class="pad">
         ${head(title, 'Hash-based one-time keys')}
         <div class="card">${empty('words', 'The vault is made from a recovery phrase. This wallet has imported keys only: add or import a recovery phrase first.')}</div>
         ${noteHtml()}
@@ -1880,15 +1882,15 @@ const screens = {
     }
     const payer = st.accounts[st.selected];
     if (!q.deployed) {
-      return `${top(true)}<div class="pad">
-        ${head(title, `From ${esc(q.wallet)} · ${esc(q.networkName)}${q.trial ? ' · Trial' : ''}`)}
+      return html`${top(true)}<div class="pad">
+        ${head(title, html`From ${esc(q.wallet)} · ${esc(q.networkName)}${q.trial ? ' · Trial' : ''}`)}
         <ul class="facts">
           <li>${ic('hash')}<div><b>Keys built from hashes</b><span>Winternitz over keccak256: no elliptic curve to break.</span></div></li>
           <li>${ic('key')}<div><b>A new key for every transfer</b><span>Each one names the next. A used key never signs again.</span></div></li>
           <li>${ic('words')}<div><b>From your recovery phrase</b><span>Same words, same vault. Nothing new to write down.</span></div></li>
         </ul>
         <dl class="card kv flat"><dt>Vault address</dt><dd><span class="mono">${esc(short(q.address))}</span> <span class="small muted">${esc(`${q.networkName} only`)}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(plain(BigInt(q.fee), 18)))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span></dd></dl>
-        ${q.enough ? '' : `<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee.${q.testnet ? ' Get test coins from the faucet first.' : ''}</div>`}
+        ${q.enough ? '' : html`<div class="note bad">${esc(payer.name)} has no ${esc(q.symbol)} for the fee.${q.testnet ? ' Get test coins from the faucet first.' : ''}</div>`}
         <p class="small muted">${q.trial ? 'Trial on Mainnet. ' : ''}The vault's source code is published (OysBioQuantumVault.sol). It has been audited internally; an external audit will be commissioned once funding is available. Your vault may show as unverified on the explorer.</p>
         ${noteHtml()}
         <div class="spacer"></div>
@@ -1897,25 +1899,25 @@ const screens = {
     }
     // the keys as a strip: the used ones, the one that signs next (lime: live), and the ones after it
     const used = Math.min(q.nonce, 6);
-    const strip = `<div class="qkeys" aria-label="Key ${q.nonce} signs the next transfer; ${q.nonce} used">${q.nonce > used ? '<span class="qmore">…</span>' : ''}${'<i class="used"></i>'.repeat(used)}<i class="now">#${esc(q.nonce)}</i>${'<i></i>'.repeat(3)}</div>`;
+    const strip = html`<div class="qkeys" aria-label="Key ${q.nonce} signs the next transfer; ${q.nonce} used">${q.nonce > used ? html`<span class="qmore">…</span>` : ''}${Array.from({ length: used }, () => html`<i class="used"></i>`)}<i class="now">#${esc(q.nonce)}</i><i></i><i></i><i></i></div>`;
     const p = q.pending;
     const pendingText = p ? (p.token ? `${units(p.token.amount, p.token.decimals)} ${p.token.symbol} to ${short(p.token.to)}` : `${units(p.value)} ${q.symbol} to ${short(p.to)}${p.call ? ' (contract call)' : ''}`) : '';
-    return `${top(true)}<div class="pad">
-      ${head(title, `From ${esc(q.wallet)} · ${esc(q.networkName)}${q.trial ? ' · Trial' : ''}`)}
+    return html`${top(true)}<div class="pad">
+      ${head(title, html`From ${esc(q.wallet)} · ${esc(q.networkName)}${q.trial ? ' · Trial' : ''}`)}
       <section class="card qcard">
         <div class="qtop"><span class="qmark">${ic('hash')}</span><span class="grow"><b>Vault</b><button class="qaddr" data-act="copy" data-text="${esc(q.address)}" data-done="${esc(`Copied · ${q.networkName} only`)}" type="button" title="${esc(`Copy the vault address: it works on ${q.networkName} only. Coins sent to it on any other network are lost.`)}">${esc(short(q.address))}${ic('copy')}</button></span><span class="tag">${q.trial ? 'Trial' : 'Internal audit'}</span></div>
         <div class="qbal"><span id="qbal">${esc(units(q.balance, 18, 4))}</span><small>${esc(q.symbol)}</small></div>
-        ${q.tokens && q.tokens.length ? `<p class="small muted qtok">${q.tokens.slice(0, 3).map((t) => `${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`).join(' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
+        ${q.tokens && q.tokens.length ? html`<p class="small muted qtok">${joinHtml(q.tokens.slice(0, 3).map((t) => html`${esc(units(t.balance, t.decimals, 4))} ${esc(t.symbol)}`), ' · ')}${q.tokens.length > 3 ? ` · +${q.tokens.length - 3}` : ''}</p>` : ''}
         <div class="qkeyrow">${strip}<span class="small muted">${q.nonce === 0 ? 'No key used yet' : `${q.nonce} key${q.nonce === 1 ? '' : 's'} used`}</span></div>
       </section>
-      ${(q.others || []).length ? `<div class="note warn">These words also have a vault made by an earlier wallet version: ${q.others.map((a) => `<span class="mono">${esc(short(a))}</span>`).join(', ')}. It is not lost: its keys still come from your words.</div>` : ''}
-      ${q.keyOk ? '' : `<div class="note bad">The key on chain is not key #${esc(q.nonce)} of ${esc(q.wallet)}. Nothing can be signed from this browser.</div>`}
-      ${p ? `<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it${p.found ? ' (from another browser or device)' : ''}, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
-      ${q.spent ? `<div class="note bad">Key #${esc(q.nonce)} has signed in this browser before, and that record is gone. It will not sign again: send its transfer from the browser that signed it.</div>` : ''}
+      ${(q.others || []).length ? html`<div class="note warn">These words also have a vault made by an earlier wallet version: ${joinHtml(q.others.map((a) => html`<span class="mono">${esc(short(a))}</span>`), ', ')}. It is not lost: its keys still come from your words.</div>` : ''}
+      ${q.keyOk ? '' : html`<div class="note bad">The key on chain is not key #${esc(q.nonce)} of ${esc(q.wallet)}. Nothing can be signed from this browser.</div>`}
+      ${p ? html`<div class="note warn qwait"><b>A signed transfer is waiting.</b> ${esc(pendingText)}. Key #${esc(q.nonce)} has signed it${p.found ? ' (from another browser or device)' : ''}, so it must be sent before any other transfer.<button class="btn lime" data-act="qresend" type="button"${busy ? ' disabled' : ''}>Send it now</button></div>` : ''}
+      ${q.spent ? html`<div class="note bad">Key #${esc(q.nonce)} has signed in this browser before, and that record is gone. It will not sign again: send its transfer from the browser that signed it.</div>` : ''}
       <div class="actions three">
         <button class="action" data-act="qsend" type="button"${p || q.spent || !q.keyOk ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="qfund" type="button"><span class="fi">${ic('receive')}</span>Add ${esc(q.symbol)}</button>
-        ${q.explorer ? `<a class="action" href="${esc(q.explorer)}/address/${esc(q.address)}" target="_blank" rel="noreferrer"><span class="fi">${ic('globe')}</span>Explorer</a>` : ''}
+        ${q.explorer ? html`<a class="action" href="${esc(httpUrl(`${q.explorer}/address/${q.address}`))}" target="_blank" rel="noreferrer"><span class="fi">${ic('globe')}</span>Explorer</a>` : ''}
       </div>
       <p class="small muted">Fees are paid by ${esc(payer.name)} <span class="mono">${esc(short(q.payer))}</span>, which has no power over the vault. Use the vault from one browser at a time. Its address works on ${esc(q.networkName)} only: coins sent to it on another network are lost.</p>
       ${noteHtml()}
@@ -1927,19 +1929,19 @@ const screens = {
     const q = view.qinfo;
     if (!q || !q.deployed) return screens.quantum();
     const qq = view.qquote;
-    const opts = [`<option value=""${!view.asset ? ' selected' : ''}>${esc(q.symbol)} · ${esc(units(q.balance))}</option>`, ...(q.tokens || []).map((t) => `<option value="${esc(t.address)}"${same(view.asset, t.address) ? ' selected' : ''}>${esc(t.symbol)} · ${esc(units(t.balance, t.decimals))}</option>`)].join('');
+    const opts = joinHtml([html`<option value=""${!view.asset ? ' selected' : ''}>${esc(q.symbol)} · ${esc(units(q.balance))}</option>`, ...(q.tokens || []).map((t) => html`<option value="${esc(t.address)}"${same(view.asset, t.address) ? ' selected' : ''}>${esc(t.symbol)} · ${esc(units(t.balance, t.decimals))}</option>`)], '');
     const payer = st.accounts[st.selected];
-    return `${top(true)}<form class="pad" data-form="qsend">
-      ${head('Send from the vault', qq ? `Key #${esc(qq.key)} signs it once: it can be resent, never changed.` : `Key #${esc(q.nonce)} signs this transfer`, 'quantum')}
+    return html`${top(true)}<form class="pad" data-form="qsend">
+      ${head('Send from the vault', qq ? html`Key #${esc(qq.key)} signs it once: it can be resent, never changed.` : html`Key #${esc(q.nonce)} signs this transfer`, 'quantum')}
       <div class="card field-group">
         <div><label for="qas">Asset in the vault</label><select id="qas" class="field" name="asset" data-change="qasset">${opts}</select></div>
         <div><label for="to">${nmOn() ? 'To (name or 0x address)' : 'To (0x address)'}</label><input id="to" name="to" autocomplete="off" spellcheck="false" required value="${esc(view.to || '')}"><div id="to-who">${whoHtml(view.to, true)}</div></div>
         <div><label for="am">Amount</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="qmax" type="button">Max</button></div></div>
       </div>
-      ${qq ? `<dl class="card kv"><dt>Signed by</dt><dd>Key #${esc(qq.key)} · next #${esc(qq.key + 1)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(qq.maxFee))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} · ${esc(trim(qq.payerBalance))} ${esc(q.symbol)}</dd></dl>
-        ${qq.enough ? '' : `<div class="note bad">${esc(payer.name)} has not enough ${esc(q.symbol)} for the fee.</div>`}
-        ${qq.customRpc ? `<div class="note warn">This network uses your own RPC, not the built-in one. The check that key #${esc(String(qq.key))} has not signed elsewhere trusts that RPC.</div>` : ''}
-        ${qq.fresh ? `<div class="note warn">This browser has not signed for this vault before. If another browser or device signed a vault transfer that never arrived, send that one from there first: a one-time key must never sign two different transfers.</div>` : ''}` : ''}
+      ${qq ? html`<dl class="card kv"><dt>Signed by</dt><dd>Key #${esc(qq.key)} · next #${esc(qq.key + 1)}</dd><dt>Fee, at most</dt><dd>${esc(feeText(qq.maxFee))} ${esc(q.symbol)}</dd><dt>Paid by</dt><dd>${esc(payer.name)} · ${esc(trim(qq.payerBalance))} ${esc(q.symbol)}</dd></dl>
+        ${qq.enough ? '' : html`<div class="note bad">${esc(payer.name)} has not enough ${esc(q.symbol)} for the fee.</div>`}
+        ${qq.customRpc ? html`<div class="note warn">This network uses your own RPC, not the built-in one. The check that key #${esc(String(qq.key))} has not signed elsewhere trusts that RPC.</div>` : ''}
+        ${qq.fresh ? html`<div class="note warn">This browser has not signed for this vault before. If another browser or device signed a vault transfer that never arrived, send that one from there first: a one-time key must never sign two different transfers.</div>` : ''}` : ''}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="quantum" type="button">Cancel</button><button class="btn" type="submit"${busy || (qq && !qq.enough) ? ' disabled' : ''}>${qq ? 'Sign and send' : 'Review'}</button></div>
@@ -1958,21 +1960,21 @@ const screens = {
     const off = d.state !== 'open';
     const stop = off || (w && !w.expired);
     const out = d.open.reduce((t, o) => t + BigInt(o.left), 0n);
-    return `${top(true)}<div class="pad ppad">
-      ${head('Private', `${esc(a.name)} · off the chain`)}
+    return html`${top(true)}<div class="pad ppad">
+      ${head('Private', html`${esc(a.name)} · off the chain`)}
       <section class="card pcard">
         <button class="prefresh" data-act="prefresh" type="button" aria-label="Read the private balance again" title="Read again">${ic('refresh')}</button>
         <div class="pbal"><span id="pbal" title="${esc(formatAmount(d.balance))} ${sym}">${esc(units(d.balance, 18, 4))}</span><small>${sym}</small></div>
-        ${d.listProblem ? `<p class="small pline bad">${ic('alert')}${esc(d.listProblem)}</p>` : d.listed ? `<p class="small pline">${ic('check')}Validators signed ${esc(units(d.listed.amount, 18, 4))} ${sym}, ${esc(ago(d.listed.at * 1000))}</p>` : '<p class="small pline">Signed within 10 minutes.</p>'}
-        ${out > 0n ? `<p class="small pline">${ic('clock')}On its way out: ${esc(units(out, 18, 4))} ${sym}</p>` : ''}
+        ${d.listProblem ? html`<p class="small pline bad">${ic('alert')}${esc(d.listProblem)}</p>` : d.listed ? html`<p class="small pline">${ic('check')}Validators signed ${esc(units(d.listed.amount, 18, 4))} ${sym}, ${esc(ago(d.listed.at * 1000))}</p>` : html`<p class="small pline">Signed within 10 minutes.</p>`}
+        ${out > 0n ? html`<p class="small pline">${ic('clock')}On its way out: ${esc(units(out, 18, 4))} ${sym}</p>` : ''}
       </section>
       <div class="actions three">
         <button class="action" data-act="go" data-view="privateSend" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('send')}</span>Send</button>
         <button class="action" data-act="go" data-view="privateAdd" type="button"${off ? ' disabled' : ''}><span class="fi">${ic('plus')}</span>Add</button>
         <button class="action" data-act="go" data-view="privateWithdraw" type="button"${stop || d.balance === '0' ? ' disabled' : ''}><span class="fi">${ic('receive')}</span>Withdraw</button>
       </div>
-      ${d.state === 'paused' ? '<div class="note warn">Paused. Your balance is safe.</div>' : d.state === 'waiting' ? '<div class="note warn">Cannot send right now. Try again soon.</div>' : d.state === 'stopped' ? '<div class="note warn">Stopped for a check. Your balance is kept.</div>' : ''}
-      ${w ? `<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Expired: check the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
+      ${d.state === 'paused' ? html`<div class="note warn">Paused. Your balance is safe.</div>` : d.state === 'waiting' ? html`<div class="note warn">Cannot send right now. Try again soon.</div>` : d.state === 'stopped' ? html`<div class="note warn">Stopped for a check. Your balance is kept.</div>` : ''}
+      ${w ? html`<div class="note warn pwait"><b>${w.state === 'unconfirmed' ? 'Not confirmed.' : 'Not confirmed yet.'}</b> ${actionHtml(w.action, true)}. ${w.expired ? 'Expired: check the history.' : 'Do not send it again.'}<button class="btn lime" data-act="pagain" type="button">Check again</button></div>` : ''}
       ${noteHtml()}
       <section class="card list phist" id="phist">${privateHistoryHtml()}</section>
     </div>`;
@@ -1982,22 +1984,22 @@ const screens = {
     const gate = privateGate();
     if (gate) return gate;
     const f = view.form || (view.form = { mode: 'one', to: '', amount: '', rows: [{ to: '', amount: '' }, { to: '', amount: '' }], list: '', same: '' });
-    const tabBtn = (m, t) => `<button type="button" role="tab" data-act="pmode" data-mode="${m}" aria-selected="${f.mode === m}">${t}</button>`;
-    const body = f.mode === 'one' ? `<div class="card field-group">
+    const tabBtn = (m, t) => html`<button type="button" role="tab" data-act="pmode" data-mode="${m}" aria-selected="${f.mode === m}">${t}</button>`;
+    const body = f.mode === 'one' ? html`<div class="card field-group">
         <div><label for="to">To (0x address)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" value="${esc(f.to)}"></div>
         <div><label for="am">Amount in ${esc(st.network.symbol)}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" value="${esc(f.amount)}"><button class="chip" data-act="pmax" type="button">Max</button></div></div>
       </div>`
-      : f.mode === 'rows' ? `<div class="card prows">
+      : f.mode === 'rows' ? html`<div class="card prows">
         <div class="prow phead"><span>Address</span><span>Amount</span><span></span></div>
-        <div class="prow-list" id="prow-list">${f.rows.map((r, i) => `<div class="prow"><input name="to" class="mono" autocomplete="off" spellcheck="false" aria-label="Address ${i + 1}" placeholder="0x…" value="${esc(r.to)}"><input name="amount" inputmode="decimal" autocomplete="off" aria-label="Amount ${i + 1}" placeholder="0.0" value="${esc(r.amount)}"><button class="px" data-act="prow-del" data-index="${i}" type="button" aria-label="Remove row ${i + 1}"${f.rows.length < 2 ? ' disabled' : ''}>${ic('close')}</button></div>`).join('')}</div>
+        <div class="prow-list" id="prow-list">${f.rows.map((r, i) => html`<div class="prow"><input name="to" class="mono" autocomplete="off" spellcheck="false" aria-label="Address ${i + 1}" placeholder="0x…" value="${esc(r.to)}"><input name="amount" inputmode="decimal" autocomplete="off" aria-label="Amount ${i + 1}" placeholder="0.0" value="${esc(r.amount)}"><button class="px" data-act="prow-del" data-index="${i}" type="button" aria-label="Remove row ${i + 1}"${f.rows.length < 2 ? ' disabled' : ''}>${ic('close')}</button></div>`)}</div>
         <button class="link padd" data-act="prow-add" type="button">+ Add a wallet</button>
       </div>`
-        : `<div class="card field-group">
+        : html`<div class="card field-group">
         <div><label for="pl">One line for each wallet: address, amount</label><textarea id="pl" name="list" class="mono plist-in" autocomplete="off" spellcheck="false" placeholder="0x1563…5508, 12.5&#10;0x5CbD…07FB, 3">${esc(f.list)}</textarea></div>
         <div class="psame"><label for="ps">Amount for lines with only an address</label><input id="ps" name="same" inputmode="decimal" autocomplete="off" placeholder="optional" value="${esc(f.same)}"></div>
       </div>`;
-    return `${top(true)}<form class="pad" data-form="psend">
-      ${head('Send privately', `Available: ${esc(units(priv.data.balance, 18, 6))} ${esc(st.network.symbol)}`, 'private')}
+    return html`${top(true)}<form class="pad" data-form="psend">
+      ${head('Send privately', html`Available: ${esc(units(priv.data.balance, 18, 6))} ${esc(st.network.symbol)}`, 'private')}
       <div class="tabs ptabs" role="tablist" aria-label="Recipients">${tabBtn('one', 'One wallet')}${tabBtn('rows', 'Several')}${tabBtn('list', 'Paste a list')}</div>
       ${body}
       <div id="psum">${privateSumHtml()}</div>
@@ -2014,7 +2016,7 @@ const screens = {
     const sym = esc(st.network.symbol);
     const out = p.kind === 'withdraw';
     const n = p.recipients.length;
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
       <div class="head"><button class="pill back" data-act="pback" type="button" aria-label="Back">${ic('back')}</button><div><h1>${out ? 'Withdraw' : 'Send privately'}</h1><p class="muted">From ${esc(a.name)} · ${esc(short(p.from))}</p></div></div>
       <section class="card prev${note ? ' brief' : ''}">
         <div class="pbal">${esc(formatAmount(p.total))}<small>${sym}</small></div>
@@ -2022,10 +2024,10 @@ const screens = {
         ${recipientsHtml(p.recipients, n === 1)}
       </section>
       <dl class="card kv pkv">
-        <dt>${out ? 'Fee' : 'Network fee'}</dt><dd>${out ? `${esc(formatAmount(p.fee))} ${sym}` : 'None'}</dd>
+        <dt>${out ? 'Fee' : 'Network fee'}</dt><dd>${out ? html`${esc(formatAmount(p.fee))} ${sym}` : 'None'}</dd>
         <dt>Left after</dt><dd>${esc(formatAmount(p.after))} ${sym}</dd>
       </dl>
-      ${n > 2 ? '' : `<p class="small muted pfine">${out ? 'Public transaction, about a minute.' : PRIVACY}</p>`}
+      ${n > 2 ? '' : html`<p class="small muted pfine">${out ? 'Public transaction, about a minute.' : PRIVACY}</p>`}
       <div class="note warn">This cannot be undone.</div>
       ${noteHtml()}
       <div class="spacer"></div>
@@ -2039,7 +2041,7 @@ const screens = {
     const out = /^Withdraw /.test(d.action || '');
     const good = d.state === 'final';
     const bad = d.state === 'unconfirmed';
-    return `${top(false)}<div class="pad pdone">
+    return html`${top(false)}<div class="pad pdone">
       <div class="pmark ${good ? 'good' : bad ? 'bad' : ''}">${ic(good ? 'check' : bad ? 'alert' : 'clock')}</div>
       <h1>${good ? (out ? 'Withdrawal accepted' : 'Sent privately') : bad ? 'Not confirmed' : 'Not confirmed yet'}</h1>
       <p class="center pact">${actionHtml(d.action)}</p>
@@ -2047,12 +2049,12 @@ const screens = {
         <dt>Receipt</dt><dd>${good ? 'Signed and checked' : bad ? esc(d.problem || 'The receipt is not valid.') : 'Not signed yet'}</dd>
         <dt>Order</dt><dd class="mono">${esc(String(d.order || '').slice(0, 18))}…</dd>
       </dl>
-      ${good ? `<p class="small muted center">${out ? 'Arrives in about a minute, in public.' : PRIVACY}</p>`
-        : bad ? '<div class="note bad">Not proven. Treat as not sent; do not sign again.</div>'
-          : '<div class="note warn">Handed over. Do not sign it again.</div>'}
+      ${good ? html`<p class="small muted center">${out ? 'Arrives in about a minute, in public.' : PRIVACY}</p>`
+        : bad ? html`<div class="note bad">Not proven. Treat as not sent; do not sign again.</div>`
+          : html`<div class="note warn">Handed over. Do not sign it again.</div>`}
       ${noteHtml()}
       <div class="spacer"></div>
-      <div class="row">${good ? '' : `<button class="btn" data-act="pagain" type="button"${busy ? ' disabled' : ''}>${busy ? 'Asking…' : 'Check again'}</button>`}<button class="btn${good ? '' : ' ghost'}" data-act="pdone" type="button">${approveMode ? 'Close' : 'Done'}</button></div>
+      <div class="row">${good ? '' : html`<button class="btn" data-act="pagain" type="button"${busy ? ' disabled' : ''}>${busy ? 'Asking…' : 'Check again'}</button>`}<button class="btn${good ? '' : ' ghost'}" data-act="pdone" type="button">${approveMode ? 'Close' : 'Done'}</button></div>
     </div>`;
   },
 
@@ -2062,17 +2064,17 @@ const screens = {
     const sym = esc(st.network.symbol);
     const list = e.recipients && e.recipients.length ? e.recipients : null;
     const other = e.kind === 'received' ? e.from : e.to;
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
       ${head(t.title, e.at ? esc(new Date(e.at * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : 'No date', 'private')}
       <section class="card prev">
-        <div class="pbal">${e.amount ? t.sign + esc(formatAmount(e.amount)) : '?'}<small>${sym}</small></div>
-        ${list ? recipientsHtml(list.map(([x, v]) => [x, v]), list.length === 1) : other ? `<p class="small muted center">${e.kind === 'received' ? 'from' : 'to'}</p><p class="mono pone">${esc(other)}</p>` : ''}
+        <div class="pbal">${e.amount ? html`${t.sign}${esc(formatAmount(e.amount))}` : '?'}<small>${sym}</small></div>
+        ${list ? recipientsHtml(list.map(([x, v]) => [x, v]), list.length === 1) : other ? html`<p class="small muted center">${e.kind === 'received' ? 'from' : 'to'}</p><p class="mono pone">${esc(other)}</p>` : ''}
       </section>
       <dl class="card kv pkv">
-        <dt>Receipt</dt><dd>${e.verified ? 'signed' : `<span class="bad">${esc(e.problem)}</span>`}</dd>
-        ${e.fee ? `<dt>Fee</dt><dd>${esc(formatAmount(e.fee))} ${sym}</dd>` : ''}
-        ${e.order ? `<dt>Order</dt><dd class="mono">${esc(e.order.slice(0, 18))}…</dd>` : ''}
-        ${e.tx ? `<dt>On the chain</dt><dd><a class="mono" href="${esc(st.network.explorer)}/tx/${esc(e.tx)}" target="_blank" rel="noreferrer">${esc(short(e.tx))}</a></dd>` : ''}
+        <dt>Receipt</dt><dd>${e.verified ? 'signed' : html`<span class="bad">${esc(e.problem)}</span>`}</dd>
+        ${e.fee ? html`<dt>Fee</dt><dd>${esc(formatAmount(e.fee))} ${sym}</dd>` : ''}
+        ${e.order ? html`<dt>Order</dt><dd class="mono">${esc(e.order.slice(0, 18))}…</dd>` : ''}
+        ${e.tx ? html`<dt>On the chain</dt><dd><a class="mono" href="${esc(httpUrl(`${st.network.explorer}/tx/${e.tx}`))}" target="_blank" rel="noreferrer">${esc(short(e.tx))}</a></dd>` : ''}
       </dl>
       <p class="small muted pfine">${e.tx ? 'Public transaction.' : 'Only sender and receiver can read it.'}</p>
       ${noteHtml()}
@@ -2085,14 +2087,14 @@ const screens = {
     if (gate) return gate;
     const q = view.quote;
     const sym = esc(st.network.symbol);
-    return `${top(true)}<form class="pad" data-form="padd">
+    return html`${top(true)}<form class="pad" data-form="padd">
       ${head('Add to private balance', 'From this account', 'private')}
       <div class="card field-group">
         <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(view.amount || '')}"><button class="chip" data-act="pmax" type="button">Max</button></div>
         <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
         <p class="small muted padd-min" id="padd-min">${esc(addMinimum())}</p></div>
       </div>
-      ${q ? `<dl class="card kv"><dt>Goes to</dt><dd>the private vault <span class="mono">${esc(short(PRIVATE_VAULT))}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${sym}</dd><dt>Counts after</dt><dd>20 blocks, about a minute</dd></dl>${q.enough ? '' : `<div class="note bad">Not enough ${sym} for the amount plus the fee.</div>`}` : ''}
+      ${q ? html`<dl class="card kv"><dt>Goes to</dt><dd>the private vault <span class="mono">${esc(short(PRIVATE_VAULT))}</span></dd><dt>Fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${sym}</dd><dt>Counts after</dt><dd>20 blocks, about a minute</dd></dl>${q.enough ? '' : html`<div class="note bad">Not enough ${sym} for the amount plus the fee.</div>`}` : ''}
       <p class="small muted pfine">Adding is public.</p>
       ${noteHtml()}
       <div class="spacer"></div>
@@ -2105,8 +2107,8 @@ const screens = {
     if (gate) return gate;
     const f = view.form || (view.form = { kind: 'withdraw', to: st.accounts[st.selected].address, amount: '' });
     const sym = esc(st.network.symbol);
-    return `${top(true)}<form class="pad" data-form="pwithdraw">
-      ${head('Withdraw', `Available: ${esc(units(priv.data.balance, 18, 6))} ${sym}`, 'private')}
+    return html`${top(true)}<form class="pad" data-form="pwithdraw">
+      ${head('Withdraw', html`Available: ${esc(units(priv.data.balance, 18, 6))} ${sym}`, 'private')}
       <div class="card field-group">
         <div><label for="to">To (0x address)</label><input id="to" name="to" class="mono pto" autocomplete="off" spellcheck="false" required value="${esc(f.to)}"></div>
         <div><label for="am">Amount in ${sym}</label><div class="with-chip"><input id="am" name="amount" inputmode="decimal" autocomplete="off" required value="${esc(f.amount)}"><button class="chip" data-act="pmax" type="button">Max</button></div></div>
@@ -2124,7 +2126,7 @@ const screens = {
   mailMsg: () => mailUi.messageScreen(),
 
   // ---- what came in, and whether the wallet looks (0.10.0) ----
-  inbox: () => `${top(true)}<div class="pad">
+  inbox: () => html`${top(true)}<div class="pad">
     ${head('Notifications')}
     <section class="card list inbox-list" id="inbox-list">${inboxListHtml()}</section>
     ${noteHtml()}
@@ -2133,7 +2135,7 @@ const screens = {
   </div>`,
   alerts: () => {
     const set = (inbox && inbox.settings) || { watch: true, desktop: false };
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
     ${head('Notifications', 'New messages, email and private transfers', 'settings')}
     <label class="ntoggle"><span class="grow"><b>Check for new items</b><span class="small muted">Every minute</span></span><input id="al-watch" type="checkbox" role="switch" data-change="alert-watch"${set.watch ? ' checked' : ''}><i aria-hidden="true"></i></label>
     <label class="ntoggle"><span class="grow"><b>New email</b><span class="small muted">For accounts whose Email tab was opened</span></span><input id="al-mail" type="checkbox" role="switch" data-change="alert-mail"${set.mail !== false ? ' checked' : ''}${set.watch ? '' : ' disabled'}><i aria-hidden="true"></i></label>
@@ -2145,12 +2147,12 @@ const screens = {
     <div class="row"><button class="btn ghost" data-act="go" data-view="settings" type="button">Back</button><button class="btn" data-act="go" data-view="inbox" type="button">Open the list</button></div>
   </div>`;
   },
-  settings: () => `${top(true)}<div class="pad">
+  settings: () => html`${top(true)}<div class="pad">
     ${head('Settings')}
     <div class="card set">
-      <div class="set-row"><label for="al">Lock automatically after</label><select id="al" class="field" data-change="autolock">${st.autoLockChoices.map((m) => `<option value="${m}"${m === st.autoLock ? ' selected' : ''}>${m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : m / 60 + (m === 60 ? ' hour' : ' hours')}</option>`).join('')}</select></div>
+      <div class="set-row"><label for="al">Lock automatically after</label><select id="al" class="field" data-change="autolock">${st.autoLockChoices.map((m) => html`<option value="${m}"${m === st.autoLock ? ' selected' : ''}>${m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : m / 60 + (m === 60 ? ' hour' : ' hours')}</option>`)}</select></div>
       <p class="small muted" id="locktimer">The wallet also locks when the browser closes.</p>
-      <div class="set-row"><label for="cur">Show values in</label><select id="cur" class="field" data-change="fiat">${MARKET.fiats.map((f) => `<option value="${esc(f.code)}"${f.code === st.fiat ? ' selected' : ''}>${esc(f.code.toUpperCase())} · ${esc(f.name)}</option>`).join('')}</select></div>
+      <div class="set-row"><label for="cur">Show values in</label><select id="cur" class="field" data-change="fiat">${MARKET.fiats.map((f) => html`<option value="${esc(f.code)}"${f.code === st.fiat ? ' selected' : ''}>${esc(f.code.toUpperCase())} · ${esc(f.name)}</option>`)}</select></div>
     </div>
     <div class="card nav-set tiles">
     <button class="nav-row" data-act="go" data-view="accounts" type="button"><span class="fi">${ic('user')}</span><span class="grow"><b>Accounts</b></span></button>
@@ -2164,25 +2166,25 @@ const screens = {
     <button class="nav-row" data-act="private-page" type="button"><span class="fi">${ic('veil')}</span><span class="grow"><b>Private</b></span></button>
     <button class="nav-row" data-act="chat-page" type="button"><span class="fi">${ic('chat')}</span><span class="grow"><b>Chat</b></span></button>
     <button class="nav-row" data-act="go" data-view="quantum" type="button"><span class="fi">${ic('hash')}</span><span class="grow"><b>Quantum vault</b></span></button>
-    ${pqShown() ? `<button class="nav-row" data-act="go" data-view="pqHybrid" type="button" id="pq-settings" title="${esc(pqL.view === 'hybrid' ? pqL.label + ': change the post-quantum key' : pqL.detail)}"><span class="fi">${ic('shield')}</span><span class="grow"><b>${pqL.view === 'hybrid' ? 'Two keys' : 'Hybrid account'}</b></span></button>` : ''}
+    ${pqShown() ? html`<button class="nav-row" data-act="go" data-view="pqHybrid" type="button" id="pq-settings" title="${esc(pqL.view === 'hybrid' ? pqL.label + ': change the post-quantum key' : pqL.detail)}"><span class="fi">${ic('shield')}</span><span class="grow"><b>${pqL.view === 'hybrid' ? 'Two keys' : 'Hybrid account'}</b></span></button>` : ''}
     <button class="nav-row" data-act="go" data-view="about" type="button"><span class="fi">${ic('file')}</span><span class="grow"><b>About</b></span></button>
     </div>
     ${noteHtml()}
     <div class="spacer"></div>
   </div>`,
-  phrase: () => `${top(true)}<div class="pad">
+  phrase: () => html`${top(true)}<div class="pad">
     ${head(`Recovery phrase${(st.wallets || []).length > 1 ? 's' : ''}`, 'Write it down; never type it into a site.', 'settings')}
-    ${view.revealed ? `${[...(view.mnemonic ? [{ name: 'Wallet 1', mnemonic: view.mnemonic }] : []), ...(view.phrases || [])].map((p) => `<div class="card"><h2>${esc(p.name)} · recovery phrase</h2>${words(p.mnemonic)}</div>`).join('')}<div class="note warn">Anyone who sees these words can take your coins.</div><button class="btn ghost" data-act="hide-phrase" type="button">Hide</button>` : !(st.wallets || []).length ? '' : `
+    ${view.revealed ? html`${[...(view.mnemonic ? [{ name: 'Wallet 1', mnemonic: view.mnemonic }] : []), ...(view.phrases || [])].map((p) => html`<div class="card"><h2>${esc(p.name)} · recovery phrase</h2>${words(p.mnemonic)}</div>`)}<div class="note warn">Anyone who sees these words can take your coins.</div><button class="btn ghost" data-act="hide-phrase" type="button">Hide</button>` : !(st.wallets || []).length ? '' : html`
     <form class="card field-group" data-form="reveal">
       <h2>Show the recovery phrase${(st.wallets || []).length > 1 ? 's' : ''}</h2>
       <div><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>
       <button class="btn ghost" type="submit">Show</button>
     </form>`}
-    ${(st.wallets || []).length ? '' : '<p class="small muted">This wallet has no recovery phrase; it holds imported keys only.</p>'}
+    ${(st.wallets || []).length ? '' : html`<p class="small muted">This wallet has no recovery phrase; it holds imported keys only.</p>`}
     ${noteHtml()}
     <div class="spacer"></div>
   </div>`,
-  password: () => `${top(true)}<div class="pad">
+  password: () => html`${top(true)}<div class="pad">
     ${head('Password', 'It unlocks this browser only.', 'settings')}
     <form class="card field-group" data-form="change-password">
       <h2>Change the password</h2>
@@ -2194,14 +2196,14 @@ const screens = {
     ${noteHtml()}
     <div class="spacer"></div>
   </div>`,
-  sites: () => `${top(true)}<div class="pad">
+  sites: () => html`${top(true)}<div class="pad">
     ${head('Connected sites', 'Sites that may see your address and ask to sign.', 'settings')}
-    <div class="card list">${st.sites.length ? st.sites.map((o) => `<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`).join('') : '<p class="small muted">No site is connected.</p>'}</div>
+    <div class="card list">${st.sites.length ? joinHtml(st.sites.map((o) => html`<div class="item"><span class="fi">${ic('globe')}</span><span class="grow"><span>${esc(o.replace(/^https?:\/\//, ''))}</span></span><button class="link" data-act="disconnect" data-origin="${esc(o)}" type="button">Disconnect</button></div>`), '') : html`<p class="small muted">No site is connected.</p>`}</div>
     ${noteHtml()}
     <div class="spacer"></div>
   </div>`,
-  about: () => `${top(true)}<div class="pad">
-    ${head('About', `OysBio Wallet ${esc(st.version)}`, 'settings')}
+  about: () => html`${top(true)}<div class="pad">
+    ${head('About', html`OysBio Wallet ${esc(st.version)}`, 'settings')}
     <div class="card"><p class="small muted">Keys never leave this browser.</p><p class="small muted">Market prices from ${esc(MARKET.source)}, through the OysBio explorer; only the list of coins is asked for, never your address.</p><p class="small muted">The Email tab reads mail from OysBio Chain. With Sync with OysBio Mail on (Settings, Notifications), it sends the account's address and a signed request to email.oys.bio, at most about once a minute, to match read, starred and deleted email.</p><p class="small"><a href="https://oys.bio/wallet-privacy.html" target="_blank" rel="noreferrer">Privacy policy</a></p></div>
     <div class="card"><button class="link danger" data-act="go" data-view="reset" type="button">Erase this wallet…</button></div>
     ${noteHtml()}
@@ -2213,13 +2215,13 @@ const screens = {
     const q = view.pq;
     const title = 'Hybrid signatures';
     const a = st.accounts[st.selected];
-    const shell = (inner, buttons = backBtn()) => `${top(true)}<div class="pad">${head(title, `${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'settings')}${inner}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
-    if (!q) return shell('<div class="skeleton tall"></div>');
-    if (q.view === 'hidden') return shell(`<div class="card">${empty('shield', 'Hybrid signatures are not active on this network.')}</div>`);
-    if (q.view === 'imported' || q.view === 'closed' || q.view === 'service') return shell(`<div class="note warn" id="pq-notice">${esc(q.text)}</div>`);
+    const shell = (inner, buttons = backBtn()) => html`${top(true)}<div class="pad">${head(title, html`${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'settings')}${inner}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
+    if (!q) return shell(html`<div class="skeleton tall"></div>`);
+    if (q.view === 'hidden') return shell(html`<div class="card">${empty('shield', 'Hybrid signatures are not active on this network.')}</div>`);
+    if (q.view === 'imported' || q.view === 'closed' || q.view === 'service') return shell(html`<div class="note warn" id="pq-notice">${esc(q.text)}</div>`);
     if (q.view === 'hybrid') {
-      return shell(`<div class="card"><p id="pq-label"><b>${esc(q.label)}</b> <span class="small muted">${esc(q.detail)}</span></p><p class="small muted" id="pq-status">${esc(q.status)}</p></div>${q.closed ? `<div class="note warn" id="pq-closed">${esc(q.closed)}</div>` : ''}${q.rotateProblem ? `<div class="note bad">${esc(q.rotateProblem)}</div>` : ''}`,
-        `${backBtn()}${q.rotate ? '<button class="btn" data-act="go" data-view="pqRotate" type="button" title="Change the post-quantum key">Change key</button>' : ''}`);
+      return shell(html`<div class="card"><p id="pq-label"><b>${esc(q.label)}</b> <span class="small muted">${esc(q.detail)}</span></p><p class="small muted" id="pq-status">${esc(q.status)}</p></div>${q.closed ? html`<div class="note warn" id="pq-closed">${esc(q.closed)}</div>` : ''}${q.rotateProblem ? html`<div class="note bad">${esc(q.rotateProblem)}</div>` : ''}`,
+        html`${backBtn()}${q.rotate ? html`<button class="btn" data-act="go" data-view="pqRotate" type="button" title="Change the post-quantum key">Change key</button>` : ''}`);
     }
     const t = q.enrol;
     const ready = !!(view.pqChecks && view.pqChecks[0] && view.pqChecks[1] && q.enough);
@@ -2227,11 +2229,11 @@ const screens = {
     // every point in full and the whole fee text under "Read all", in a box that scrolls on its own
     const KEY = [1, 4, 7].filter((i) => t.bullets[i]);
     const cut = t.fee.indexOf(' (');
-    return `${top(true)}<div class="pad">
-      ${head(title, `${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'settings')}
-      <div class="card pq-enrol" title="${esc(t.title)}"><p class="pq-intro">${esc(t.intro)}</p><p class="pq-before"><b>${esc(t.before)}</b></p><ul class="pq-list pq-key">${KEY.map((i) => `<li><b>${esc(t.bullets[i][0])}</b></li>`).join('')}</ul>
-      <details class="small muted pq-more" id="pq-more"${view.pqMore ? ' open' : ''}><summary><span>Fees, approvals, Safes, private balances</span><u class="pq-open">Read all</u><u class="pq-close">Show less</u></summary><div class="pq-all"><ul class="pq-list">${t.bullets.map(([b, r]) => `<li><b>${esc(b)}</b> ${esc(r)}</li>`).join('')}</ul><p id="pq-fee-full">${esc(t.fee)}</p></div></details>
-      <div class="pq-checks">${t.checks.map((c, i) => `<label class="ntoggle"><span class="grow">${esc(c)}</span><input type="checkbox" data-change="pq-check" data-index="${i}"${view.pqChecks && view.pqChecks[i] ? ' checked' : ''}><i aria-hidden="true"></i></label>`).join('')}</div></div>
+    return html`${top(true)}<div class="pad">
+      ${head(title, html`${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'settings')}
+      <div class="card pq-enrol" title="${esc(t.title)}"><p class="pq-intro">${esc(t.intro)}</p><p class="pq-before"><b>${esc(t.before)}</b></p><ul class="pq-list pq-key">${KEY.map((i) => html`<li><b>${esc(t.bullets[i][0])}</b></li>`)}</ul>
+      <details class="small muted pq-more" id="pq-more"${view.pqMore ? ' open' : ''}><summary><span>Fees, approvals, Safes, private balances</span><u class="pq-open">Read all</u><u class="pq-close">Show less</u></summary><div class="pq-all"><ul class="pq-list">${t.bullets.map(([b, r]) => html`<li><b>${esc(b)}</b> ${esc(r)}</li>`)}</ul><p id="pq-fee-full">${esc(t.fee)}</p></div></details>
+      <div class="pq-checks">${t.checks.map((c, i) => html`<label class="ntoggle"><span class="grow">${esc(c)}</span><input type="checkbox" data-change="pq-check" data-index="${i}"${view.pqChecks && view.pqChecks[i] ? ' checked' : ''}><i aria-hidden="true"></i></label>`)}</div></div>
       <p class="small muted" id="pq-fee">${esc(cut > 0 ? t.fee.slice(0, cut) : t.fee)}${q.enough ? '' : ' (balance too low)'}</p>
       ${noteHtml()}
       <div class="spacer"></div>
@@ -2241,10 +2243,10 @@ const screens = {
   pqRotate: () => {
     const q = view.pq;
     const a = st.accounts[st.selected];
-    if (!q || !q.rotate) return `${top(true)}<div class="pad">${head('Change the post-quantum key', '', 'pqHybrid')}${q ? `<div class="note bad">${esc(q.rotateProblem || 'This address does not use hybrid signatures.')}</div>` : '<div class="skeleton tall"></div>'}${noteHtml()}<div class="spacer"></div></div>`;
+    if (!q || !q.rotate) return html`${top(true)}<div class="pad">${head('Change the post-quantum key', '', 'pqHybrid')}${q ? html`<div class="note bad">${esc(q.rotateProblem || 'This address does not use hybrid signatures.')}</div>` : html`<div class="skeleton tall"></div>`}${noteHtml()}<div class="spacer"></div></div>`;
     const t = q.rotate;
-    return `${top(true)}<div class="pad">
-      ${head(esc(t.title), `${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'pqHybrid')}
+    return html`${top(true)}<div class="pad">
+      ${head(esc(t.title), html`${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'pqHybrid')}
       <div class="card"><p>${esc(t.body)}</p></div>
       <p class="small muted" id="pq-fee">${esc(t.fee)}${q.enough ? '' : ' (balance too low)'}</p>
       ${noteHtml()}
@@ -2257,10 +2259,10 @@ const screens = {
     const m = view.pqm;
     const a = st.accounts[st.selected];
     const sym = st.network.symbol;
-    return `${top(true)}<div class="pad">
-      ${head('Move vault balance into account', `${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'home')}
-      ${m ? `<dl class="card kv" id="pq-move-review"><dt>From</dt><dd>Quantum vault <span class="mono">${esc(short(m.vault))}</span></dd><dt>To</dt><dd>This account</dd><dt>Amount</dt><dd>${esc(coinsOf(m.amount, sym))}</dd><dt>Network fee</dt><dd>at most ${esc(coinsOf(m.maxFee, sym))}</dd></dl>
-      <p class="small muted">The vault signs with its next one-time key. Its coins then sit in this account, which uses hybrid signatures.${m.enough === false ? ' <b>Not enough coins in this account for the network fee.</b>' : ''}</p>` : (note ? '' : '<div class="skeleton tall"></div>')}
+    return html`${top(true)}<div class="pad">
+      ${head('Move vault balance into account', html`${esc(a.name)} · <span class="mono">${esc(short(a.address))}</span>`, 'home')}
+      ${m ? html`<dl class="card kv" id="pq-move-review"><dt>From</dt><dd>Quantum vault <span class="mono">${esc(short(m.vault))}</span></dd><dt>To</dt><dd>This account</dd><dt>Amount</dt><dd>${esc(coinsOf(m.amount, sym))}</dd><dt>Network fee</dt><dd>at most ${esc(coinsOf(m.maxFee, sym))}</dd></dl>
+      <p class="small muted">The vault signs with its next one-time key. Its coins then sit in this account, which uses hybrid signatures.${m.enough === false ? html` <b>Not enough coins in this account for the network fee.</b>` : ''}</p>` : (note ? '' : html`<div class="skeleton tall"></div>`)}
       ${noteHtml()}
       <div class="spacer"></div>
       <div class="row"><button class="btn ghost" data-act="go" data-view="home" type="button">Cancel</button><button class="btn lime" data-act="pq-move" type="button"${m && m.enough !== false && !busy ? '' : ' disabled'}>Move to account</button></div>
@@ -2270,45 +2272,45 @@ const screens = {
   approve: () => {
     const p = st.pending[0];
     const a = st.accounts[st.selected];
-    const more = st.pending.length > 1 ? `<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
+    const more = st.pending.length > 1 ? html`<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
     // a transaction or token request belongs to the network the site asked on (OYS-217): it is shown with that
     // network, and if the wallet has moved to another one since, it can only be rejected. The on-chain Safe approval of
     // a hybrid account is bound the same way in the background (resolve), so it says so here too (audit 25 Dec 2026, E2)
     const bound = p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private' || p.kind === 'pqSafe';
     const rn = (bound && st.networks.find((x) => x.key === p.payload.network)) || st.network;
     const moved = bound && p.payload.network !== st.network.key;
-    const movedNote = moved ? `<div class="note bad" id="moved">The wallet is now on ${esc(st.network.name)}, but this request was made on ${esc(rn.name)}. It cannot be confirmed here: reject it and ask again from the site.</div>` : '';
+    const movedNote = moved ? html`<div class="note bad" id="moved">The wallet is now on ${esc(st.network.name)}, but this request was made on ${esc(rn.name)}. It cannot be confirmed here: reject it and ask again from the site.</div>` : '';
     let title, body, yes = 'Approve', buttons = null;
     if (p.kind === 'pqRefused') {
       const t = p.payload.text;
       title = t.title;
-      body = `<div class="card"><p id="pq-refused">${esc(t.body)}</p><p class="small muted">${esc(t.hint)}</p></div>`;
-      buttons = `<button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${esc(t.close)}</button>`;
+      body = html`<div class="card"><p id="pq-refused">${esc(t.body)}</p><p class="small muted">${esc(t.hint)}</p></div>`;
+      buttons = html`<button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${esc(t.close)}</button>`;
     } else if (p.kind === 'pqSafe') {
       const t = p.payload.text;
       title = t ? t.title : 'Approve this Safe transaction on chain';
-      body = t ? `<div class="card"><p id="pq-safe">${esc(t.body)}</p></div><dl class="card kv"><dt>Network</dt><dd id="pq-safe-net">${esc(rn.name)}</dd><dt>Safe</dt><dd class="mono">${esc(p.payload.safe)}</dd><dt>Transaction hash</dt><dd class="mono">${esc(short(p.payload.safeTxHash))}</dd></dl>${p.payload.shown ? `<pre class="msg" id="pq-safe-tx">${esc(JSON.stringify(p.payload.shown, null, 2))}</pre>${String(p.payload.shown.operation) === '1' ? '<div class="note bad">This Safe transaction is a delegate call: it runs other code with the full power of the Safe. Approve it only if you know exactly why.</div>' : ''}` : ''}` : '<div class="note bad">The network fee of the on-chain approval could not be estimated. Nothing was signed: ask again from the site.</div>';
+      body = t ? html`<div class="card"><p id="pq-safe">${esc(t.body)}</p></div><dl class="card kv"><dt>Network</dt><dd id="pq-safe-net">${esc(rn.name)}</dd><dt>Safe</dt><dd class="mono">${esc(p.payload.safe)}</dd><dt>Transaction hash</dt><dd class="mono">${esc(short(p.payload.safeTxHash))}</dd></dl>${p.payload.shown ? html`<pre class="msg" id="pq-safe-tx">${esc(JSON.stringify(p.payload.shown, null, 2))}</pre>${String(p.payload.shown.operation) === '1' ? html`<div class="note bad">This Safe transaction is a delegate call: it runs other code with the full power of the Safe. Approve it only if you know exactly why.</div>` : ''}` : ''}` : html`<div class="note bad">The network fee of the on-chain approval could not be estimated. Nothing was signed: ask again from the site.</div>`;
       if (t) { feeShown = { id: p.id, maxFee: p.payload.fee }; yes = t.yes; }
-      buttons = `<button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${esc(t ? t.no : 'Cancel')}</button>${t ? `<button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${esc(yes)}</button>` : ''}`;
+      buttons = html`<button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>${esc(t ? t.no : 'Cancel')}</button>${t ? html`<button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${esc(yes)}</button>` : ''}`;
     } else if (p.kind === 'connect') {
       title = 'Connect to this site?';
-      body = `<div class="card"><p>The site will see the address of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) and can ask you to sign.</p><p class="small muted">It cannot move anything without your approval.</p></div>`;
+      body = html`<div class="card"><p>The site will see the address of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) and can ask you to sign.</p><p class="small muted">It cannot move anything without your approval.</p></div>`;
       yes = 'Connect';
     } else if (p.kind === 'watch') {
       const t = p.payload.token;
       title = 'Add this token?';
-      body = `<div class="card list"><div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span></div></div><dl class="card kv"><dt>Contract</dt><dd class="mono">${esc(t.address)}</dd><dt>Decimals</dt><dd>${esc(t.decimals)}</dd></dl><div class="note warn">Anyone can create a token with any name. Add it only if you trust this site.</div>`;
+      body = html`<div class="card list"><div class="item">${avatar(t.symbol)}<span class="grow"><span>${esc(t.symbol)}</span><span class="small muted">${esc(t.name)}</span></span></div></div><dl class="card kv"><dt>Contract</dt><dd class="mono">${esc(t.address)}</dd><dt>Decimals</dt><dd>${esc(t.decimals)}</dd></dl><div class="note warn">Anyone can create a token with any name. Add it only if you trust this site.</div>`;
       yes = 'Add token';
     } else if (p.kind === 'addChain') {
       const n = p.payload.network;
       title = 'Add this network?';
-      body = `<dl class="card kv"><dt>Network</dt><dd>${esc(n.name)}</dd><dt>Chain ID</dt><dd>${esc(n.id)}</dd><dt>RPC</dt><dd class="mono">${esc(n.rpc)}</dd><dt>Coin</dt><dd>${esc(n.symbol)}</dd>${n.explorer ? `<dt>Explorer</dt><dd class="mono">${esc(n.explorer)}</dd>` : ''}</dl><div class="note warn">The wallet asks this RPC for its chain ID first. Your address is sent to the RPC when you use the network: add it only if you trust this site.</div>`;
+      body = html`<dl class="card kv"><dt>Network</dt><dd>${esc(n.name)}</dd><dt>Chain ID</dt><dd>${esc(n.id)}</dd><dt>RPC</dt><dd class="mono">${esc(n.rpc)}</dd><dt>Coin</dt><dd>${esc(n.symbol)}</dd>${n.explorer ? html`<dt>Explorer</dt><dd class="mono">${esc(n.explorer)}</dd>` : ''}</dl><div class="note warn">The wallet asks this RPC for its chain ID first. Your address is sent to the RPC when you use the network: add it only if you trust this site.</div>`;
       yes = 'Add and switch';
     } else if (p.kind === 'switchChain') {
       // a site that is not connected asks to move the wallet to a network it already knows (0.7.1)
       const to = st.networks.find((x) => x.key === p.payload.network) || { name: p.payload.network, symbol: '' };
       title = 'Switch network?';
-      body = `<dl class="card kv"><dt>From</dt><dd>${esc(st.network.name)}</dd><dt>To</dt><dd>${esc(to.name)}</dd>${to.id ? `<dt>Chain ID</dt><dd>${esc(to.id)}</dd>` : ''}${to.symbol ? `<dt>Coin</dt><dd>${esc(to.symbol)}</dd>` : ''}</dl><p class="muted small">This site is not connected: it does not see your address, and switching shares nothing with it.</p>`;
+      body = html`<dl class="card kv"><dt>From</dt><dd>${esc(st.network.name)}</dd><dt>To</dt><dd>${esc(to.name)}</dd>${to.id ? html`<dt>Chain ID</dt><dd>${esc(to.id)}</dd>` : ''}${to.symbol ? html`<dt>Coin</dt><dd>${esc(to.symbol)}</dd>` : ''}</dl><p class="muted small">This site is not connected: it does not see your address, and switching shares nothing with it.</p>`;
       yes = 'Switch network';
     } else if (p.kind === 'private') {
       // the wallet signs and sends this itself; the site gets neither the balance nor the reason of a refusal
@@ -2316,46 +2318,46 @@ const screens = {
       const total = list.reduce((t, [, v]) => t + BigInt(v), 0n);
       const sym = esc(rn.symbol);
       title = 'Send this privately?';
-      body = `<section class="card prev"><div class="pbal">${esc(formatAmount(total))}<small>${sym}</small></div><p class="small muted center">${list.length === 1 ? 'to one wallet' : `in total, to ${list.length} wallets`}, no network fee</p>${recipientsHtml(list, list.length === 1)}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Left after</dt><dd id="pafter">…</dd></dl><div class="note warn">This cannot be undone. Not on the chain, but this site knows the recipients and the amounts.</div>`;
+      body = html`<section class="card prev"><div class="pbal">${esc(formatAmount(total))}<small>${sym}</small></div><p class="small muted center">${list.length === 1 ? 'to one wallet' : `in total, to ${list.length} wallets`}, no network fee</p>${recipientsHtml(list, list.length === 1)}</section><dl class="card kv pkv"><dt>From</dt><dd>${esc(a.name)}, private balance</dd><dt>Left after</dt><dd id="pafter">…</dd></dl><div class="note warn">This cannot be undone. Not on the chain, but this site knows the recipients and the amounts.</div>`;
       yes = busy ? 'Waiting for the validators…' : 'Sign and send';
     } else if (p.kind === 'sign' && p.payload.shielded) {
       // the key text of version 2: its signature can spend the private balance (core/private-guard.js; app.oys.bio only)
       title = 'Open your private balance on this site?';
-      body = `<div class="card"><p>This page gets the keys of the private balance ${p.payload.chainId === 69797 ? 'on OysBio Chain, with real coins,' : 'on the OysBio Testnet (version 2)'} of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">Whoever has this signature can spend that balance. OysBio Wallet gives it to app.oys.bio only.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      body = html`<div class="card"><p>This page gets the keys of the private balance ${p.payload.chainId === 69797 ? 'on OysBio Chain, with real coins,' : 'on the OysBio Testnet (version 2)'} of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">Whoever has this signature can spend that balance. OysBio Wallet gives it to app.oys.bio only.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       yes = 'Open the balance';
     } else if (p.kind === 'sign' && p.payload.claim) {
       // the text that takes the version 1 balance back to the same address (core/private-guard.js; app.oys.bio only)
       title = 'Take back your version 1 balance?';
-      body = `<div class="card"><p>The whole version 1 balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) goes back to this same address on the OysBio Testnet.</p><p class="small muted">This withdrawal is public: everybody sees the address and the amount. The site shows the amount afterwards. It cannot be undone.</p></div><dl class="card kv"><dt>Valid until</dt><dd>${esc(new Date(p.payload.claim.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</dd></dl><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      body = html`<div class="card"><p>The whole version 1 balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) goes back to this same address on the OysBio Testnet.</p><p class="small muted">This withdrawal is public: everybody sees the address and the amount. The site shows the amount afterwards. It cannot be undone.</p></div><dl class="card kv"><dt>Valid until</dt><dd>${esc(new Date(p.payload.claim.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</dd></dl><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       yes = 'Sign';
     } else if (p.kind === 'sign' && p.payload.history) {
       title = 'Open your private history on this site?';
-      body = `<div class="card"><p>This page gets the key that reads the private balance and every private transaction of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">It cannot spend anything with it. OysBio Wallet shows the same history itself: open Private in the wallet.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+      body = html`<div class="card"><p>This page gets the key that reads the private balance and every private transaction of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>).</p><p class="small muted">It cannot spend anything with it. OysBio Wallet shows the same history itself: open Private in the wallet.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       yes = 'Open the history';
     } else if (p.kind === 'typed' && p.payload.priv) {
       const v = p.payload.priv, on = st.networks.find((x) => Number(x.id) === v.chainId) || rn; // the network that stands in the order, not the one the wallet is on
       const sym = esc(on.symbol);
       if (v.kind === 'address') {
         title = 'Register your private address?';
-        body = `<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately on ${esc(on.name)}, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
+        body = html`<div class="card"><p>Others can then pay <b>${esc(a.name)}</b> privately on ${esc(on.name)}, to the keys that this site made from your signature.</p><p class="small muted">It pays nothing and opens nothing. Only app.oys.bio may ask for it.</p></div>`;
       } else if (v.kind === 'balance') {
         // the key request of the privacy pools (core/private-guard.js; app.oys.bio only, the exact fields)
         title = 'Unlock your private balance on this site?';
-        body = `<div class="card"><p>This page gets the keys of the privacy pool balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) on ${esc(on.name)}.</p><p class="small muted">Whoever holds this signature can spend that balance. The wallet signs it only for app.oys.bio.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
+        body = html`<div class="card"><p>This page gets the keys of the privacy pool balance of <b>${esc(a.name)}</b> (<span class="mono">${esc(short(a.address))}</span>) on ${esc(on.name)}.</p><p class="small muted">Whoever holds this signature can spend that balance. The wallet signs it only for app.oys.bio.</p></div><div class="note warn">Continue only if you opened ${esc(p.origin.replace(/^https?:\/\//, ''))} yourself.</div>`;
       } else if (v.kind === 'key') {
         title = 'Register the key of your private history?';
-        body = `<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
+        body = html`<div class="card"><p>New private transactions of <b>${esc(a.name)}</b> will be encrypted to the history key of this account, so that you can read them.</p><p class="small muted">The wallet checks that it is the key of this account. It pays nothing.</p></div>`;
       } else {
         const n = v.recipients ? v.recipients.length : v.count;
         title = v.kind === 'withdraw' ? 'Sign this private withdrawal?' : 'Sign this private send?';
-        body = `<section class="card prev"><div class="pbal">${esc(formatAmount(v.total))}<small>${sym}</small></div><p class="small muted center">${v.kind === 'withdraw' ? 'out of the private vault, to' : n === 1 ? 'to one wallet' : `in total, to ${esc(n)} wallets`}</p>${v.recipients ? recipientsHtml(v.recipients, n === 1) : ''}</section><dl class="card kv pkv"><dt>Network</dt><dd>${esc(on.name)}</dd><dt>From</dt><dd>${esc(a.name)}, ${v.kind === 'withdraw' ? 'what waits under its address' : 'private balance'}</dd><dt>Fee</dt><dd>${v.fee ? `${esc(formatAmount(v.fee))} ${sym}` : 'None'}</dd></dl>${v.recipients ? '' : '<div class="note bad">This site did not send the list of recipients, only its fingerprint: the wallet cannot show who is paid. Compare the list on the page before you sign.</div>'}<div class="note warn">With this signature the site can carry it out within 15 minutes. It cannot be undone.</div>`;
+        body = html`<section class="card prev"><div class="pbal">${esc(formatAmount(v.total))}<small>${sym}</small></div><p class="small muted center">${v.kind === 'withdraw' ? 'out of the private vault, to' : n === 1 ? 'to one wallet' : html`in total, to ${esc(n)} wallets`}</p>${v.recipients ? recipientsHtml(v.recipients, n === 1) : ''}</section><dl class="card kv pkv"><dt>Network</dt><dd>${esc(on.name)}</dd><dt>From</dt><dd>${esc(a.name)}, ${v.kind === 'withdraw' ? 'what waits under its address' : 'private balance'}</dd><dt>Fee</dt><dd>${v.fee ? html`${esc(formatAmount(v.fee))} ${sym}` : 'None'}</dd></dl>${v.recipients ? '' : html`<div class="note bad">This site did not send the list of recipients, only its fingerprint: the wallet cannot show who is paid. Compare the list on the page before you sign.</div>`}<div class="note warn">With this signature the site can carry it out within 15 minutes. It cannot be undone.</div>`;
       }
       yes = 'Sign';
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
       const hash = /^0x[0-9a-fA-F]{64}$/.test(p.payload.data) && (p.payload.text == null || !/^[\x09\x0a\x0d\x20-\x7e]*$/.test(p.payload.text)); // WC3: a hash that happens to decode (U+FFFD counts as text) is still a hash
       const si = p.payload.signIn;
-      body = `${si ? `<div class="note bad" id="signin-warn">This text signs in to <b>${esc(si.named)}</b>, but <b>${esc(si.asks)}</b> asks for it. Whoever gets this signature can be signed in there as you. Reject it unless you know both sites.</div>` : ''}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? '<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}${hash ? '<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>' : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
+      body = html`${si ? html`<div class="note bad" id="signin-warn">This text signs in to <b>${esc(si.named)}</b>, but <b>${esc(si.asks)}</b> asks for it. Whoever gets this signature can be signed in there as you. Reject it unless you know both sites.</div>` : ''}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? html`<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>` : ''}${hash ? html`<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>` : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
       yes = si ? 'Sign anyway' : 'Sign';
     } else if (p.kind === 'typed') {
       const t = p.payload.typed;
@@ -2363,7 +2365,7 @@ const screens = {
       const gives = permitHtml(t); // what it gives away stands first
       const cid = t.domain && t.domain.chainId != null ? Number(t.domain.chainId) : null;
       const cnet = cid != null ? st.networks.find((x) => Number(x.id) === cid) : null;
-      body = `${gives}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Type</dt><dd>${esc(t.primaryType)}</dd><dt>App</dt><dd>${esc(p.payload.name || (t.domain && t.domain.name) || '—')}</dd><dt>Chain</dt><dd>${cid != null ? esc(cnet ? cnet.name : 'Chain ' + cid) : 'Not named: this signature may count on every network'}</dd>${t.domain && t.domain.verifyingContract ? `<dt>Contract</dt><dd class="mono">${esc(t.domain.verifyingContract)}</dd>` : ''}</dl><pre class="msg">${esc(JSON.stringify(p.payload.shown || t.message, null, 2))}</pre>${p.payload.left && p.payload.left.length ? `<div class="note warn">This site added ${p.payload.left.length} field${p.payload.left.length === 1 ? '' : 's'} that the signature does not cover: ${esc(p.payload.left.join(', ').slice(0, 200))}. They are not shown above.</div>` : ''}${p.payload.hidden ? '<div class="note warn">This data contains invisible characters (shown above as [U+…]). Do not sign it unless you know why they are there.</div>' : ''}<div class="note warn">A signature like this can authorise a contract to act for you. Sign only if you trust this site.</div>`;
+      body = html`${gives}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd><dt>Type</dt><dd>${esc(t.primaryType)}</dd><dt>App</dt><dd>${esc(p.payload.name || (t.domain && t.domain.name) || '—')}</dd><dt>Chain</dt><dd>${cid != null ? esc(cnet ? cnet.name : 'Chain ' + cid) : 'Not named: this signature may count on every network'}</dd>${t.domain && t.domain.verifyingContract ? html`<dt>Contract</dt><dd class="mono">${esc(t.domain.verifyingContract)}</dd>` : ''}</dl><pre class="msg">${esc(JSON.stringify(p.payload.shown || t.message, null, 2))}</pre>${p.payload.left && p.payload.left.length ? html`<div class="note warn">This site added ${p.payload.left.length} field${p.payload.left.length === 1 ? '' : 's'} that the signature does not cover: ${esc(p.payload.left.join(', ').slice(0, 200))}. They are not shown above.</div>` : ''}${p.payload.hidden ? html`<div class="note warn">This data contains invisible characters (shown above as [U+…]). Do not sign it unless you know why they are there.</div>` : ''}<div class="note warn">A signature like this can authorise a contract to act for you. Sign only if you trust this site.</div>`;
       yes = 'Sign';
     } else {
       const t = p.payload.tx || {};
@@ -2371,14 +2373,14 @@ const screens = {
       const hasData = (t.data || t.input || '0x') !== '0x';
       title = hasData ? 'Approve this contract call?' : 'Send this payment?';
       const known = describeHtml(p.payload.what);
-      body = `<div id="describe">${known}</div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? `<dt>Data</dt><dd><details class="calldata"><summary class="mono">${esc(String(t.data || t.input).slice(0, 10))}, ${esc((String(t.data || t.input).length - 2) / 2)} bytes</summary><pre class="msg">${esc(String(t.data || t.input))}</pre></details></dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) || (PRIVATE_NETWORKS[69797]?.vault && same(t.to, PRIVATE_NETWORKS[69797].vault)) ? '<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>' : ''}${hasData && !known ? '<div class="note warn" id="callwarn">This calls a contract in a way the wallet does not know. Continue only if you trust this site.</div>' : ''}`;
+      body = html`<div id="describe">${known}</div><dl class="card kv"><dt>Network</dt><dd>${esc(rn.name)}</dd><dt>From</dt><dd class="mono">${esc(short(a.address))}</dd><dt>To</dt><dd class="mono">${esc(t.to || 'New contract')}</dd><dt>Amount</dt><dd>${esc(value)} ${esc(rn.symbol)}</dd>${hasData ? html`<dt>Data</dt><dd><details class="calldata"><summary class="mono">${esc(String(t.data || t.input).slice(0, 10))}, ${esc((String(t.data || t.input).length - 2) / 2)} bytes</summary><pre class="msg">${esc(String(t.data || t.input))}</pre></details></dd>` : ''}<dt>Fee, at most</dt><dd id="fee">…</dd></dl>${same(t.to, PRIVATE_VAULT) || (PRIVATE_NETWORKS[69797]?.vault && same(t.to, PRIVATE_NETWORKS[69797].vault)) ? html`<div class="note ok">This adds the amount to the private balance of this account. The payment itself is visible on the chain.</div>` : ''}${hasData && !known ? html`<div class="note warn" id="callwarn">This calls a contract in a way the wallet does not know. Continue only if you trust this site.</div>` : ''}`;
       yes = 'Confirm';
     }
-    return `${top(false)}<div class="pad">
+    return html`${top(false)}<div class="pad">
       <div class="head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(p.origin.replace(/^https?:\/\//, ''))}</div></div></div>
       <h1 class="ask">${title}</h1>${movedNote}${body}${noteHtml()}${more}
       <div class="spacer"></div>
-      <div class="row">${buttons || `<button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>Reject</button><button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${yes}</button>`}</div>
+      <div class="row">${buttons || html`<button class="btn ghost" data-act="resolve" data-id="${esc(p.id)}" data-approve="0" type="button"${busy ? ' disabled' : ''}>Reject</button><button class="btn" data-act="resolve" data-id="${esc(p.id)}" data-approve="1" data-hold="1" type="button" disabled>${yes}</button>`}</div>
     </div>`;
   },
 };
@@ -2397,26 +2399,26 @@ const privateRows = () => {
 let priv = { key: '', data: null, err: '', loading: false, hist: null, hloading: false, herr: '', page: 0 };
 const privReset = () => { priv = { key: '', data: null, err: '', loading: false, hist: null, hloading: false, herr: '', page: 0 }; };
 const privArgs = () => ({ network: 'testnet', from: st.accounts[st.selected].address });
-const actionHtml = (t, brief) => esc(String(t || '')).replace(/ OYS\b/g, ` ${esc(st.network.symbol)}`).replace(/0x[0-9a-fA-F]{40}/g, (a) => `<span class="mono paddr">${brief ? short(a) : a}</span>`);
+const actionHtml = (t, brief) => html`${String(t || '').replace(/ OYS\b/g, ` ${st.network.symbol}`).split(/(0x[0-9a-fA-F]{40})/).map((s, i) => (i % 2 ? html`<span class="mono paddr">${brief ? short(s) : s}</span>` : s))}`;
 const isPrivate = (name) => /^private/.test(name || '');
 
 // the whole address and the exact amount of every recipient; a long list scrolls inside its card
 function recipientsHtml(list, single) {
-  if (single) return `<p class="mono pone">${esc(list[0][0])}</p>`;
-  return `<ol class="plist" tabindex="0" aria-label="${list.length} recipients">${list.map(([to, v], i) => `<li><span class="pn">${i + 1}</span><span class="grow"><b>${esc(formatAmount(v))} ${esc(st.network.symbol)}</b><span class="mono">${esc(to)}</span></span></li>`).join('')}</ol>`;
+  if (single) return html`<p class="mono pone">${esc(list[0][0])}</p>`;
+  return html`<ol class="plist" tabindex="0" aria-label="${list.length} recipients">${list.map(([to, v], i) => html`<li><span class="pn">${i + 1}</span><span class="grow"><b>${esc(formatAmount(v))} ${esc(st.network.symbol)}</b><span class="mono">${esc(to)}</span></span></li>`)}</ol>`;
 }
 // everything that stands between the user and the private balance: another network, an account without a key, a
 // service that does not answer, the first use of an account
 function privateGate() {
   const a = st.accounts[st.selected];
-  const page = (body, buttons) => `${top(true)}<div class="pad">${head('Private transactions')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
-  if (st.network.key !== 'testnet') return page(`<div class="card">${empty('veil', 'Private transfers have their own page.')}</div>`, `${backBtn()}<button class="btn" data-act="private-page" type="button">Open the page</button>`);
-  if (priv.err) return page(`<div class="card">${empty('alert', esc(priv.err))}</div>`, `${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
+  const page = (body, buttons) => html`${top(true)}<div class="pad">${head('Private transactions')}${body}${noteHtml()}<div class="spacer"></div><div class="row">${buttons}</div></div>`;
+  if (st.network.key !== 'testnet') return page(html`<div class="card">${empty('veil', 'Private transfers have their own page.')}</div>`, html`${backBtn()}<button class="btn" data-act="private-page" type="button">Open the page</button>`);
+  if (priv.err) return page(html`<div class="card">${empty('alert', esc(priv.err))}</div>`, html`${backBtn()}<button class="btn" data-act="prefresh" type="button">Try again</button>`);
   const d = priv.data;
-  if (!d) return `${top(true)}<div class="pad">${head('Private', `${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
+  if (!d) return html`${top(true)}<div class="pad">${head('Private', html`${esc(a.name)} · off the chain`)}<div class="card"><div class="skeleton tall"></div></div><div class="card"><div class="skeleton"></div><div class="skeleton"></div></div><div class="spacer"></div></div>`;
   // version 2 is open: the screens of version 1 would only offer what nobody takes in any more
   if (d.ended) {
-    return `${top(true)}<div class="pad">
+    return html`${top(true)}<div class="pad">
       ${head('Private transactions')}
       <ul class="facts" id="private-ended">
         <li>${ic('clock')}<div><b>Version 1 has ended</b><span>Use the new page.</span></div></li>
@@ -2427,10 +2429,10 @@ function privateGate() {
       <div class="row">${backBtn()}<button class="btn" id="private-v2" data-act="private-page" type="button">Open the page</button></div>
     </div>`;
   }
-  if (d.keyless) return page(`<div class="card">${empty('key', esc(d.keyless))}</div>`, `${backBtn()}<button class="btn" data-act="go" data-view="accounts" type="button">Choose an account</button>`);
+  if (d.keyless) return page(html`<div class="card">${empty('key', esc(d.keyless))}</div>`, html`${backBtn()}<button class="btn" data-act="go" data-view="accounts" type="button">Choose an account</button>`);
   if (d.needKey) {
-    return `${top(true)}<div class="pad">
-      ${head('Private transactions', `${esc(a.name)} · OysBio Testnet`)}
+    return html`${top(true)}<div class="pad">
+      ${head('Private transactions', html`${esc(a.name)} · OysBio Testnet`)}
       <ul class="facts">
         <li>${ic('veil')}<div><b>Off the chain</b><span>Only sender and receiver can read it.</span></div></li>
         <li>${ic('shield')}<div><b>Adding and withdrawing are public</b><span>Sending is not.</span></div></li>
@@ -2457,18 +2459,18 @@ function privateHistoryHtml() {
   const h = priv.hist;
   const from = priv.page * privateRows();
   const more = h && (h.items.length > from + privateRows() || h.next !== null);
-  const pager = h && (priv.page > 0 || more) ? `<span class="ppager"><button data-act="ppage" data-to="-1" type="button" aria-label="Newer"${priv.page > 0 ? '' : ' disabled'}>${ic('back')}</button><span>${priv.page + 1}</span><button data-act="ppage" data-to="1" type="button" aria-label="Older"${more ? '' : ' disabled'}>${ic('next')}</button></span>` : '';
-  const headRow = `<div class="phist-head"><h2>History</h2>${pager}</div>`;
-  if (priv.herr) return `${headRow}<p class="small muted center pnone">${esc(priv.herr)} <button class="link" data-act="phist" type="button">Try again</button></p>`;
-  if (!h) return `${headRow}<div class="skeleton"></div><div class="skeleton"></div>`;
-  if (!h.items.length) return `${headRow}<p class="small muted center pnone">Nothing yet.</p>`;
-  return headRow + h.items.slice(from, from + privateRows()).map((e, i) => {
+  const pager = h && (priv.page > 0 || more) ? html`<span class="ppager"><button data-act="ppage" data-to="-1" type="button" aria-label="Newer"${priv.page > 0 ? '' : ' disabled'}>${ic('back')}</button><span>${priv.page + 1}</span><button data-act="ppage" data-to="1" type="button" aria-label="Older"${more ? '' : ' disabled'}>${ic('next')}</button></span>` : '';
+  const headRow = html`<div class="phist-head"><h2>History</h2>${pager}</div>`;
+  if (priv.herr) return html`${headRow}<p class="small muted center pnone">${esc(priv.herr)} <button class="link" data-act="phist" type="button">Try again</button></p>`;
+  if (!h) return html`${headRow}<div class="skeleton"></div><div class="skeleton"></div>`;
+  if (!h.items.length) return html`${headRow}<p class="small muted center pnone">Nothing yet.</p>`;
+  return html`${headRow}${h.items.slice(from, from + privateRows()).map((e, i) => {
     const t = entryText(e);
     const when = e.at ? ago(e.at * 1000) : '';
-    return `<button class="item as-btn prow-h" data-act="pentry" data-index="${from + i}" type="button"><span class="fi${e.verified ? (t.plus ? ' in' : '') : ' failed'}">${ic(e.verified ? t.icon : 'alert')}</span><span class="grow"><span>${esc(t.title)}</span><span class="small muted">${e.verified ? esc([t.sub, when].filter(Boolean).join(' · ')) : 'Receipt not confirmed'}</span></span><span class="amount${t.plus ? ' plus' : ''}">${e.amount ? t.sign + esc(units(e.amount, 18, 4)) : '?'}</span></button>`;
-  }).join('');
+    return html`<button class="item as-btn prow-h" data-act="pentry" data-index="${from + i}" type="button"><span class="fi${e.verified ? (t.plus ? ' in' : '') : ' failed'}">${ic(e.verified ? t.icon : 'alert')}</span><span class="grow"><span>${esc(t.title)}</span><span class="small muted">${e.verified ? esc([t.sub, when].filter(Boolean).join(' · ')) : 'Receipt not confirmed'}</span></span><span class="amount${t.plus ? ' plus' : ''}">${e.amount ? html`${t.sign}${esc(units(e.amount, 18, 4))}` : '?'}</span></button>`;
+  })}`;
 }
-const paintHistory = () => { const el = document.getElementById('phist'); if (el) el.innerHTML = privateHistoryHtml(); };
+const paintHistory = () => { const el = document.getElementById('phist'); if (el) setHTML(el, privateHistoryHtml()); };
 function loadHistory(before) {
   if (priv.hloading) return;
   priv.hloading = true;
@@ -2517,71 +2519,71 @@ function privateLines() {
 }
 function privateSumHtml() {
   const r = privateLines();
-  if (!r.lines.length) return `<p class="small muted psum-none">${view.form.mode === 'one' ? 'One signature, no network fee.' : `Up to ${PRIVATE_LIMITS.maxRecipients} wallets with one signature, no network fee. All are paid, or none. Each one sees only its own amount.`}</p>`;
+  if (!r.lines.length) return html`<p class="small muted psum-none">${view.form.mode === 'one' ? 'One signature, no network fee.' : `Up to ${PRIVATE_LIMITS.maxRecipients} wallets with one signature, no network fee. All are paid, or none. Each one sees only its own amount.`}</p>`;
   const bad = r.lines.filter((l) => l.problem);
   const over = priv.data && r.total > BigInt(priv.data.balance);
   const sym = esc(st.network.symbol);
   if (view.form.mode === 'one' && bad.length) return '';
   // below the first amount: fine for an address that has a private balance already, refused for one that has none
   const small = !note && r.lines.some((l) => !l.problem && l.amount < PRIVATE_LIMITS.firstAmount); // a refusal says it already
-  return `<div class="psum${bad.length || r.tooMany || over ? ' off' : ''}"><span><b>${r.good}</b> ${r.good === 1 ? 'wallet' : 'wallets'}</span><span><b>${esc(formatAmount(r.total))}</b> ${sym}</span></div>
-    ${r.tooMany ? `<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? `<p class="small bad psum-bad">${bad.slice(0, 2).map((l) => `${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`).join('<br>')}${bad.length > 2 ? `<br>and ${bad.length - 2} more` : ''}</p>` : over ? `<p class="small bad psum-bad">More than your private balance.</p>` : small ? `<p class="small muted psum-first">${esc(firstMinimum())}</p>` : ''}`;
+  return html`<div class="psum${bad.length || r.tooMany || over ? ' off' : ''}"><span><b>${r.good}</b> ${r.good === 1 ? 'wallet' : 'wallets'}</span><span><b>${esc(formatAmount(r.total))}</b> ${sym}</span></div>
+    ${r.tooMany ? html`<p class="small bad psum-bad">At most ${PRIVATE_LIMITS.maxRecipients} wallets in one send: this list has ${r.lines.length}.</p>` : bad.length ? html`<p class="small bad psum-bad">${joinHtml(bad.slice(0, 2).map((l) => html`${view.form.mode === 'rows' ? 'Row' : 'Line'} ${l.row}: ${esc(l.problem)}`), html`<br>`)}${bad.length > 2 ? html`<br>and ${bad.length - 2} more` : ''}</p>` : over ? html`<p class="small bad psum-bad">More than your private balance.</p>` : small ? html`<p class="small muted psum-first">${esc(firstMinimum())}</p>` : ''}`;
 }
 
 // what a signature gives away, in words (core/permits.js)
 function permitHtml(t) {
   const { lines, more } = permitLines(t);
-  return lines.length ? `<div class="note bad permits">${lines.length > 1 ? `<b>${lines.length + more} permissions in one signature:</b><br>` : ''}${lines.join('<br>')}${more ? `<br><b>and ${more} more: read the data below, or reject.</b>` : ''}</div>` : '';
+  return lines.length ? html`<div class="note bad permits">${lines.length > 1 ? html`<b>${lines.length + more} permissions in one signature:</b><br>` : ''}${joinHtml(lines, html`<br>`)}${more ? html`<br><b>and ${more} more: read the data below, or reject.</b>` : ''}</div>` : '';
 }
 
 function brBalHtml(bal) {
-  if (bal && bal.balance != null) return `Balance ${esc(units(bal.balance, bal.decimals, 6))} ${esc(bal.symbol)} on ${esc(bal.network)} · <button class="link" data-act="bmax" type="button">Max</button>`;
+  if (bal && bal.balance != null) return html`Balance ${esc(units(bal.balance, bal.decimals, 6))} ${esc(bal.symbol)} on ${esc(bal.network)} · <button class="link" data-act="bmax" type="button">Max</button>`;
   return view.balErr ? esc(view.balErr) : 'Balance …';
 }
 function brJobsHtml(jobs) {
   if (!jobs || !jobs.length) return '';
-  return `<div class="card list br-jobs"><h2>Transfers</h2>${jobs.slice(0, 3).map((j) => `<div class="item"><span class="grow"><span>${esc(units(j.amount, j.fromDecimals, 6))} ${esc(j.fromSymbol)} → ${esc(j.toChain)}</span><span class="small muted">${esc(BR_NAMES[j.router] || j.router)}${j.mode === 'private' ? ', private' : ''} · ${j.trackUrl ? `<a href="${esc(j.trackUrl)}" target="_blank" rel="noreferrer">follow</a>` : j.explorer ? `<a href="${esc(j.explorer)}/tx/${esc(j.hash)}" target="_blank" rel="noreferrer">transaction</a>` : ''}</span></span><span class="tag${j.state === 'done' ? ' lime' : ''}">${esc(j.label || j.state)}</span></div>`).join('')}</div>`;
+  return html`<div class="card list br-jobs"><h2>Transfers</h2>${jobs.slice(0, 3).map((j) => html`<div class="item"><span class="grow"><span>${esc(units(j.amount, j.fromDecimals, 6))} ${esc(j.fromSymbol)} → ${esc(j.toChain)}</span><span class="small muted">${esc(BR_NAMES[j.router] || j.router)}${j.mode === 'private' ? ', private' : ''} · ${j.trackUrl ? html`<a href="${esc(httpUrl(j.trackUrl))}" target="_blank" rel="noreferrer">follow</a>` : j.explorer ? html`<a href="${esc(httpUrl(`${j.explorer}/tx/${j.hash}`))}" target="_blank" rel="noreferrer">transaction</a>` : ''}</span></span><span class="tag${j.state === 'done' ? ' lime' : ''}">${esc(j.label || j.state)}</span></div>`)}</div>`;
 }
 function brKey() { return `${view.mode || 'standard'}:${view.from}:${view.to}:${view.amount}`; }
 function brRoutesHtml(routes, to) {
-  if (!routes.length) return '<div class="note warn">No route for this pair right now.</div>';
+  if (!routes.length) return html`<div class="note warn">No route for this pair right now.</div>`;
   const usable = routes.filter((r) => !r.error && !r.tooCostly);
   const pick = view.pick && usable.some((r) => r.router === view.pick) ? view.pick : (usable.find((r) => r.best) || usable[0] || {}).router;
-  return `<div class="card list br-routes" role="radiogroup" aria-label="Routes">${routes.map((r) => {
+  return html`<div class="card list br-routes" role="radiogroup" aria-label="Routes">${routes.map((r) => {
     const off = !!(r.error || r.tooCostly);
-    return `<label class="item br-route${off ? ' off' : ''}${r.router === pick ? ' on' : ''}" data-router="${esc(r.router)}"><input type="radio" name="route" value="${esc(r.router)}"${r.router === pick ? ' checked' : ''}${off ? ' disabled' : ''}>
-      <span class="grow"><span>${esc(BR_NAMES[r.router] || r.router)}${r.best ? ' <span class="tag lime">Best price</span>' : ''}${r.fastest ? ' <span class="tag">Fastest</span>' : ''}</span>
-      <span class="small muted">${r.error ? `No route: ${esc(String(r.error).slice(0, 70))}` : `Cost ${esc(brUsd(r.totalUsd))}${r.costPct != null ? ` (${(r.costPct * 100).toFixed(2)}%)` : ''} · ${esc(brTime(r.timeSec))}${r.tooCostly ? ' · too costly at this amount' : ''}`}</span></span>
-      ${r.error ? '' : `<span class="amount">${esc(units(r.amountOut, to ? to.decimals : 18, 6))}</span>`}</label>`;
-  }).join('')}</div>${usable.length ? '' : '<div class="note warn">At this amount every route costs more than 5%: the fees there are mostly fixed. Send more.</div>'}`;
+    return html`<label class="item br-route${off ? ' off' : ''}${r.router === pick ? ' on' : ''}" data-router="${esc(r.router)}"><input type="radio" name="route" value="${esc(r.router)}"${r.router === pick ? ' checked' : ''}${off ? ' disabled' : ''}>
+      <span class="grow"><span>${esc(BR_NAMES[r.router] || r.router)}${r.best ? html` <span class="tag lime">Best price</span>` : ''}${r.fastest ? html` <span class="tag">Fastest</span>` : ''}</span>
+      <span class="small muted">${r.error ? html`No route: ${esc(String(r.error).slice(0, 70))}` : html`Cost ${esc(brUsd(r.totalUsd))}${r.costPct != null ? ` (${(r.costPct * 100).toFixed(2)}%)` : ''} · ${esc(brTime(r.timeSec))}${r.tooCostly ? ' · too costly at this amount' : ''}`}</span></span>
+      ${r.error ? '' : html`<span class="amount">${esc(units(r.amountOut, to ? to.decimals : 18, 6))}</span>`}</label>`;
+  })}</div>${usable.length ? '' : html`<div class="note warn">At this amount every route costs more than 5%: the fees there are mostly fixed. Send more.</div>`}`;
 }
 async function brBalance() {
   const id = view.from;
   view.balErr = '';
   try {
     const r = await call('bridgeBalance', { from: id });
-    if (view.name === 'bridge' && view.from === id) { view.bal = { ...r, for: id }; const el = document.getElementById('br-bal'); if (el) el.innerHTML = brBalHtml(view.bal); }
+    if (view.name === 'bridge' && view.from === id) { view.bal = { ...r, for: id }; const el = document.getElementById('br-bal'); if (el) setHTML(el, brBalHtml(view.bal)); }
   } catch (e) {
-    if (view.name === 'bridge' && view.from === id) { view.balErr = `Balance not readable: ${(e.message || '').slice(0, 60)}`; const el = document.getElementById('br-bal'); if (el) el.innerHTML = brBalHtml(null); }
+    if (view.name === 'bridge' && view.from === id) { view.balErr = `Balance not readable: ${(e.message || '').slice(0, 60)}`; const el = document.getElementById('br-bal'); if (el) setHTML(el, brBalHtml(null)); }
   }
 }
 function describeHtml(d) {
   if (!d) return '';
   // a wallet name moved by a site (NAMES-05, contract 1.3.0): the strong warning comes first
-  if (d.nameNote) return `<div class="note bad" data-name-warn><b>Wallet name${d.nameNote.name ? ` ${esc(d.nameNote.name)}` : 's'}.</b> ${esc(d.nameNote.text)}</div>${describeHtml({ ...d, nameNote: null })}`;
-  const a = (x) => `<span class="mono wa">${esc(x)}</span>`;
-  const token = d.token ? `<b>${esc(d.token.symbol)}</b> (token ${a(d.tokenAddress)})` : `token ${a(d.tokenAddress)}`;
-  const much = (v) => (d.token ? `<b>${esc(units(v, d.token.decimals))}</b> ${esc(d.token.symbol)}` : `<b>${esc(v)}</b> (smallest units)`);
+  if (d.nameNote) return html`<div class="note bad" data-name-warn><b>Wallet name${d.nameNote.name ? html` ${esc(d.nameNote.name)}` : 's'}.</b> ${esc(d.nameNote.text)}</div>${describeHtml({ ...d, nameNote: null })}`;
+  const a = (x) => html`<span class="mono wa">${esc(x)}</span>`;
+  const token = d.token ? html`<b>${esc(d.token.symbol)}</b> (token ${a(d.tokenAddress)})` : html`token ${a(d.tokenAddress)}`;
+  const much = (v) => (d.token ? html`<b>${esc(units(v, d.token.decimals))}</b> ${esc(d.token.symbol)}` : html`<b>${esc(v)}</b> (smallest units)`);
   const mine = st.accounts[st.selected].address;
   if (d.action === 'transfer') {
-    const from = d.from && !same(d.from, mine) ? `<p class="small">Taken from ${a(d.from)}, with a permission this account has there.</p>` : '';
-    return `<div class="card list"><div class="item">${avatar(d.token ? d.token.symbol : '?')}<span class="grow"><span>${d.nft ? `Send NFT number ${esc(d.amount)}` : `Send ${much(d.amount)}`}</span><span class="small muted">to ${a(d.to)}</span><span class="small muted">${d.nft ? 'collection' : 'token'} ${a(d.tokenAddress)}</span></span></div></div>${from}`;
+    const from = d.from && !same(d.from, mine) ? html`<p class="small">Taken from ${a(d.from)}, with a permission this account has there.</p>` : '';
+    return html`<div class="card list"><div class="item">${avatar(d.token ? d.token.symbol : '?')}<span class="grow"><span>${d.nft ? html`Send NFT number ${esc(d.amount)}` : html`Send ${much(d.amount)}`}</span><span class="small muted">to ${a(d.to)}</span><span class="small muted">${d.nft ? 'collection' : 'token'} ${a(d.tokenAddress)}</span></span></div></div>${from}`;
   }
-  if (d.action === 'approve' && d.nft) return `<div class="note warn">This lets ${a(d.spender)} take <b>NFT number ${esc(d.amount)}</b> of the collection ${a(d.tokenAddress)} at any time, until you remove the permission.</div>`;
-  if (d.action === 'approve' && d.amount === '0' && !d.more) return `<div class="note ok">This removes the permission of ${a(d.spender)} for ${token}.</div>`;
-  if (d.action === 'approve') return `<div class="note ${d.unlimited ? 'bad' : 'warn'}">This lets ${a(d.spender)} spend ${d.unlimited ? '<b>an unlimited amount</b>' : `${d.more ? 'more: ' : 'up to '}${much(d.amount)}`} of ${d.owner && !same(d.owner, mine) ? `the tokens of ${a(d.owner)}:` : 'your'} ${token}${d.permit2 && d.until > 0 && d.until < Date.now() / 1000 + 3650 * 86400 ? ` until ${esc(new Date(d.until * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC` : ' at any time, until you remove the permission'}.</div>`;
-  if (d.action === 'approveAll') return d.approved ? `<div class="note bad">This lets ${a(d.operator)} move <b>every NFT</b> you hold in the collection ${a(d.contract)}.</div>` : `<div class="note ok">This removes the permission of ${a(d.operator)} for the collection ${a(d.contract)}.</div>`;
-  if (d.action === 'nft') return `<div class="note warn">This sends <b>${d.count === 1 ? `NFT number ${esc(d.ids[0])}${d.amounts[0] === '1' ? '' : `, ${esc(d.amounts[0])} of it`}` : `${esc(d.count)} kinds of NFT`}</b> of the collection ${a(d.contract)}${d.from && !same(d.from, mine) ? ` from ${a(d.from)}` : ''} to ${a(d.to)}.</div>`;
+  if (d.action === 'approve' && d.nft) return html`<div class="note warn">This lets ${a(d.spender)} take <b>NFT number ${esc(d.amount)}</b> of the collection ${a(d.tokenAddress)} at any time, until you remove the permission.</div>`;
+  if (d.action === 'approve' && d.amount === '0' && !d.more) return html`<div class="note ok">This removes the permission of ${a(d.spender)} for ${token}.</div>`;
+  if (d.action === 'approve') return html`<div class="note ${d.unlimited ? 'bad' : 'warn'}">This lets ${a(d.spender)} spend ${d.unlimited ? html`<b>an unlimited amount</b>` : html`${d.more ? 'more: ' : 'up to '}${much(d.amount)}`} of ${d.owner && !same(d.owner, mine) ? html`the tokens of ${a(d.owner)}:` : 'your'} ${token}${d.permit2 && d.until > 0 && d.until < Date.now() / 1000 + 3650 * 86400 ? html` until ${esc(new Date(d.until * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC` : ' at any time, until you remove the permission'}.</div>`;
+  if (d.action === 'approveAll') return d.approved ? html`<div class="note bad">This lets ${a(d.operator)} move <b>every NFT</b> you hold in the collection ${a(d.contract)}.</div>` : html`<div class="note ok">This removes the permission of ${a(d.operator)} for the collection ${a(d.contract)}.</div>`;
+  if (d.action === 'nft') return html`<div class="note warn">This sends <b>${d.count === 1 ? html`NFT number ${esc(d.ids[0])}${d.amounts[0] === '1' ? '' : html`, ${esc(d.amounts[0])} of it`}` : html`${esc(d.count)} kinds of NFT`}</b> of the collection ${a(d.contract)}${d.from && !same(d.from, mine) ? html` from ${a(d.from)}` : ''} to ${a(d.to)}.</div>`;
   return '';
 }
 
@@ -2596,11 +2598,11 @@ function loadAll(force) {
   const paint = () => {
     if (key !== pfAllKey || !allNow()) return;
     const l = document.getElementById('list');
-    if (l) l.innerHTML = listHtml();
+    if (l) setHTML(l, listHtml());
     const b = document.getElementById('bal');
     if (b) { b.textContent = allBalance(); b.dataset.size = sizeOf(b.textContent); }
     const f = document.getElementById('fiat-slot');
-    if (f) f.innerHTML = allTotalHtml();
+    if (f) setHTML(f, allTotalHtml());
   };
   call('portfolioAll', { test: showTest }).finally(() => { if (pfAllBusy === key) pfAllBusy = ''; }).then((r) => {
     if (key !== pfAllKey) return;
@@ -2613,7 +2615,7 @@ function loadAll(force) {
 // hybrid signatures: one light read; the line shows only when the background's gate is open
 function loadPqLine(key) {
   if (!st.network.oysbio) return;
-  call('pqLine').then((r) => { if (key === pfKey) { pqL = { ...r, key }; const q = document.getElementById('pq-slot'); if (q && view.name === 'home') q.innerHTML = pqLineHtml(); } }).catch(() => {});
+  call('pqLine').then((r) => { if (key === pfKey) { pqL = { ...r, key }; const q = document.getElementById('pq-slot'); if (q && view.name === 'home') setHTML(q, pqLineHtml()); } }).catch(() => {});
 }
 
 async function loadAssets(force) {
@@ -2624,7 +2626,7 @@ async function loadAssets(force) {
   const paint = () => {
     if (key !== pfKey) return;
     const l = document.getElementById('list');
-    if (l) l.innerHTML = listHtml();
+    if (l) setHTML(l, listHtml());
     const b = document.getElementById('bal');
     if (b && coinShown() != null) {
       b.textContent = units(coinShown(), 18, 4); b.dataset.size = sizeOf(b.textContent);
@@ -2633,13 +2635,13 @@ async function loadAssets(force) {
       if (card && card.classList.contains('tot') !== !!withVault() && view.name === 'home') { render().catch(() => {}); return; }
     }
     const sp = document.getElementById('split-slot');
-    if (sp) sp.innerHTML = splitHtml();
+    if (sp) setHTML(sp, splitHtml());
     // Send opened before the balances were read
     if (first && view.name === 'send' && !view.quote && !busy && document.getElementById('as')) { first = false; sendKeep(); render().catch(() => {}); }
     const f = document.getElementById('fiat-slot');
-    if (f) f.innerHTML = fiatTotalHtml();
+    if (f) setHTML(f, fiatTotalHtml());
     const c = document.querySelector('[data-tab="nfts"]');
-    if (c && pf && pf.nfts.length && !c.querySelector('.count')) c.insertAdjacentHTML('beforeend', ` <span class="count">${pf.nfts.length}</span>`);
+    if (c && pf && pf.nfts.length && !c.querySelector('.count')) appendHTML(c, html` <span class="count">${pf.nfts.length}</span>`, 'beforeend');
   };
   call('portfolio').then((r) => { if (key === pfKey) { pf = r; paint(); } }).catch(() => {});
   // the account and its quantum vault as one OYS figure (0.10.8); without it the account alone is shown
@@ -2658,7 +2660,7 @@ let actWatch = null;
 const actPending = () => (st.activity || []).some((t) => activityState(t) === 'pending');
 function paintActivity() {
   const l = document.getElementById('list');
-  if (l && view.name === 'home' && tab === 'activity' && !allNow()) l.innerHTML = listHtml();
+  if (l && view.name === 'home' && tab === 'activity' && !allNow()) setHTML(l, listHtml());
 }
 function watchActivity(key) {
   if (actWatch || !actPending()) return;
@@ -2696,7 +2698,7 @@ function approveScreen() {
   else {
     try { return screens.approve(); } catch { /* shown as unreadable below */ }
   }
-  return `${top(false)}<div class="pad">
+  return html`${top(false)}<div class="pad">
       <div class="head"><div><p class="muted small">Request from</p><div class="origin"><span class="fi">${ic('globe')}</span>${esc(String(p.origin).replace(/^https?:\/\//, ''))}</div></div></div>
       <h1 class="ask">${p.lost ? 'This request was interrupted' : 'This request cannot be read'}</h1><div class="note bad" id="unreadable">${why}</div>${noteHtml()}
       <div class="spacer"></div>
@@ -2728,9 +2730,9 @@ async function render() {
   app.dataset.screen = name;
   screenNow = name;
   pickSheet = null;
-  app.innerHTML = name === 'approve' ? approveScreen() : screens[name]();
+  setHTML(app, name === 'approve' ? approveScreen() : screens[name]());
   // the network picker stays open across a redraw of the screen under it (only where the header has the network)
-  if (netSheet && app.querySelector('.net-pill')) app.insertAdjacentHTML('beforeend', netSheetHtml());
+  if (netSheet && app.querySelector('.net-pill')) appendHTML(app, netSheetHtml(), 'beforeend');
   else netSheet = null;
   if (st.unlocked && ['home', 'send', 'addToken', 'swap'].includes(name)) loadAssets(false);
   if (st.unlocked && ['home', 'inbox', 'alerts', 'mail'].includes(name)) loadInbox();
@@ -2757,7 +2759,7 @@ async function render() {
   }
   if (name === 'bridge' && !st.network.testnet && view.binfo && view.bjobs == null && !view.bjobsLoading) {
     view.bjobsLoading = true;
-    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) el.innerHTML = brJobsHtml(r.jobs); } }).catch(() => {});
+    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) setHTML(el, brJobsHtml(r.jobs)); } }).catch(() => {});
   }
   if (name === 'bridge' && !st.network.testnet && !view.binfo && !view.binfoLoading) {
     view.binfoLoading = true;
@@ -2772,7 +2774,7 @@ async function render() {
       render();
     }).catch(fail);
     view.bjobsLoading = true;
-    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) el.innerHTML = brJobsHtml(r.jobs); } }).catch(() => {});
+    call('bridgeJobs').then((r) => { if (view.name === 'bridge') { view.bjobs = r.jobs; const el = document.getElementById('br-jobs'); if (el) setHTML(el, brJobsHtml(r.jobs)); } }).catch(() => {});
   }
   if (name === 'approvals' && !view.approvals) {
     const net = st && st.network ? st.network.key : '';
@@ -2810,7 +2812,7 @@ async function render() {
       const el = document.getElementById('fee');
       if (el) el.textContent = r.quote ? `${feeText(r.quote.maxFee)} ${st.network.symbol}${r.quote.enough ? '' : ' (balance too low)'}` : r.quoteError ? `Cannot estimate: ${r.quoteError}` : '—';
       const d = document.getElementById('describe');
-      if (d && r.describe) d.innerHTML = describeHtml(r.describe);
+      if (d && r.describe) setHTML(d, describeHtml(r.describe));
       holdConfirm(false);
     }).catch(() => { feeShown = { id, maxFee: null }; holdConfirm(false); });
     // after six seconds without a fee the screen says so; Confirm stays off until a fee limit is known (WC4)
@@ -2957,7 +2959,7 @@ app.addEventListener('click', async (e) => {
     if (act === 'send-to') {
       const to = document.getElementById('to');
       to.value = b.dataset.to;
-      document.getElementById('to-who').innerHTML = whoHtml(to.value);
+      setHTML(document.getElementById('to-who'), whoHtml(to.value));
       return;
     }
     if (act === 'send-edit') { view = { ...view, quote: null, to: view.toName || view.to, toName: '' }; note = null; return render(); }
@@ -2996,7 +2998,7 @@ app.addEventListener('click', async (e) => {
       view.reqOpen = true; note = null;
       await render();
       // the tokens of the account, read if they are not yet: the list of what can be asked for grows in place
-      pfNow().then(() => { const s = document.getElementById('rqa'); if (s && view.name === 'receive' && view.reqOpen) s.innerHTML = reqOptions(s.value); }).catch(() => {});
+      pfNow().then(() => { const s = document.getElementById('rqa'); if (s && view.name === 'receive' && view.reqOpen) setHTML(s, reqOptions(s.value)); }).catch(() => {});
       return;
     }
     if (act === 'req-close') { view.reqOpen = false; view.reqTyped = null; note = null; return render(); }
@@ -3005,7 +3007,7 @@ app.addEventListener('click', async (e) => {
       splitOpen = !splitOpen;
       b.setAttribute('aria-expanded', String(splitOpen));
       const sp = document.getElementById('split-slot');
-      if (sp) sp.innerHTML = splitHtml();
+      if (sp) setHTML(sp, splitHtml());
       return;
     }
     // where one OYS payment comes from (0.10.8): the wallet chooses (Auto), or the account or the vault alone
@@ -3348,19 +3350,19 @@ app.addEventListener('input', (e) => {
   if (view.name === 'privateSend' && view.form) {
     privateKeep(e.target.closest('form'));
     const el = document.getElementById('psum');
-    if (el) el.innerHTML = privateSumHtml();
+    if (el) setHTML(el, privateSumHtml());
     return;
   }
   if (view.name === 'pickName' && e.target && e.target.id === 'nmq' && view.pick) { view.pick.q = e.target.value; note = null; return nameCheck(); }
   if (view.name === 'send' && e.target) {
     if (e.target.id === 'am') {
       e.target.dataset.size = sizeOf(e.target.value);
-      document.getElementById('am-fiat').innerHTML = amountWorth(e.target.value, document.getElementById('as').value);
-    } else if (e.target.id === 'to' && document.getElementById('to-who')) document.getElementById('to-who').innerHTML = whoHtml(e.target.value, view.name === 'quantumSend');
+      setHTML(document.getElementById('am-fiat'), amountWorth(e.target.value, document.getElementById('as').value));
+    } else if (e.target.id === 'to' && document.getElementById('to-who')) setHTML(document.getElementById('to-who'), whoHtml(e.target.value, view.name === 'quantumSend'));
     return;
   }
   if (view.name !== 'bridge' || !e.target || e.target.id !== 'am') return;
-  if (view.routes) { view.routes = null; const r = document.getElementById('br-routes'); if (r) r.innerHTML = ''; const g = document.getElementById('br-go'); if (g) g.textContent = 'Compare routes'; }
+  if (view.routes) { view.routes = null; const r = document.getElementById('br-routes'); if (r) r.replaceChildren(); const g = document.getElementById('br-go'); if (g) g.textContent = 'Compare routes'; }
 });
 
 app.addEventListener('change', async (e) => {

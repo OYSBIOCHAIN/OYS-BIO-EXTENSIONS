@@ -6,6 +6,7 @@
 // the open letter, several at once after Select. A change shows at once; the background keeps it and sends it.
 import { MAIL_SITE, textHtml, senderOf, sizeWords, authWords } from './core/mail-inbox.js';
 import { FIELD_OF, ID_RE, IDS_MAX } from './core/mail-sync.js';
+import { html, joinHtml, setHTML } from './core/safe-html.js';
 
 const POLL = 2500; // while the chain is read for the first time
 const POLL_SLOW = 10_000; // while the network fails
@@ -78,49 +79,49 @@ export function makeMailUi(h) {
   const boxWords = (m) => (m && m.box ? `${m.box}@oys.bio` : '');
   const ownName = () => { const s = h.st(); const a = s && s.accounts && s.accounts[s.selected]; const nm = a ? h.nameOf(a.address) : null; return nm ? `${nm.name}@oys.bio` : 'name@oys.bio'; };
   const unread = () => { const v = shown(); return v ? v.unread : h.unreadOf(['mail']); };
-  const siteLink = (label, cls = 'btn', test = '') => `<a class="${cls}" href="${MAIL_SITE}/" target="_blank" rel="noreferrer noopener"${test ? ` data-test="${test}"` : ''}>${h.esc(label)}</a>`;
+  const siteLink = (label, cls = 'btn', test = '') => html`<a class="${cls}" href="${MAIL_SITE}/" target="_blank" rel="noreferrer noopener"${test ? html` data-test="${test}"` : ''}>${h.esc(label)}</a>`;
   const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
   const emails = (n) => (n === 1 ? '1 email' : `${n} emails`);
 
   // ---- the label of the tab ----
-  const tabHtml = () => { const n = unread(); return `Email${n ? ` <span class="count new">${n > 99 ? '99+' : n}</span>` : ''}`; };
+  const tabHtml = () => { const n = unread(); return html`Email${n ? html` <span class="count new">${n > 99 ? '99+' : n}</span>` : ''}`; };
   const tabAria = () => { const n = unread(); return n ? `Email, ${n} unread` : 'Email'; };
 
   // ---- rows and states ----
   // a row: the letter (opens it, or picks it while selecting), and its menu (read or unread, star, select, delete; in Trash, back to the Inbox)
   function rowHtml(m) {
-    const who = senderOf(m), clip = m.att ? `${h.ic('clip')}` : '', key = h.esc(m.k), on = picked.has(m.k), open = !picking && menu === m.k;
-    const lead = picking ? `<span class="mail-check${on ? ' on' : ''}" aria-hidden="true">${on ? h.ic('check') : ''}</span>` : avOf(m);
-    const hit = picking ? `data-act="mail-pick" data-key="${key}" role="checkbox" aria-checked="${on}"` : `data-act="mail-open" data-key="${key}"`;
-    const ticks = `${m.star ? `<span class="mail-star" aria-label="Starred">${h.ic('star')}</span>` : ''}${m.read ? '' : '<span class="dot" aria-label="Unread"></span>'}`;
-    const dots = picking ? '' : `<button class="mail-dots" data-act="mail-menu" data-key="${key}" type="button" aria-label="More for this email" aria-haspopup="menu" aria-expanded="${open}">${h.ic('more')}</button>`;
-    return `<div class="item mail-row${m.read ? '' : ' new'}${on ? ' picked' : ''}${open ? ' open' : ''}" data-test="mail-row"><button class="mail-hit" ${hit} type="button">${lead}<span class="grow"><span class="mail-who"><span class="mail-name">${h.esc(who.name)}</span>${m.out ? '<span class="mail-flag" title="From outside OysBio">Outside</span>' : ''}</span><span class="small muted mail-subj">${clip}${h.esc(subjectOf(m))}</span></span><span class="chat-meta"><span class="small muted">${h.esc(when(m.d))}</span>${ticks ? `<span class="mail-ticks">${ticks}</span>` : ''}</span></button>${dots}${open ? menuHtml(m) : ''}</div>`;
+    const who = senderOf(m), clip = m.att ? html`${h.ic('clip')}` : '', key = h.esc(m.k), on = picked.has(m.k), open = !picking && menu === m.k;
+    const lead = picking ? html`<span class="mail-check${on ? ' on' : ''}" aria-hidden="true">${on ? h.ic('check') : ''}</span>` : avOf(m);
+    const hit = picking ? html`data-act="mail-pick" data-key="${key}" role="checkbox" aria-checked="${on}"` : html`data-act="mail-open" data-key="${key}"`;
+    const ticks = html`${m.star ? html`<span class="mail-star" aria-label="Starred">${h.ic('star')}</span>` : ''}${m.read ? '' : html`<span class="dot" aria-label="Unread"></span>`}`;
+    const dots = picking ? '' : html`<button class="mail-dots" data-act="mail-menu" data-key="${key}" type="button" aria-label="More for this email" aria-haspopup="menu" aria-expanded="${open}">${h.ic('more')}</button>`;
+    return html`<div class="item mail-row${m.read ? '' : ' new'}${on ? ' picked' : ''}${open ? ' open' : ''}" data-test="mail-row"><button class="mail-hit" ${hit} type="button">${lead}<span class="grow"><span class="mail-who"><span class="mail-name">${h.esc(who.name)}</span>${m.out ? html`<span class="mail-flag" title="From outside OysBio">Outside</span>` : ''}</span><span class="small muted mail-subj">${clip}${h.esc(subjectOf(m))}</span></span><span class="chat-meta"><span class="small muted">${h.esc(when(m.d))}</span>${ticks ? html`<span class="mail-ticks">${ticks}</span>` : ''}</span></button>${dots}${open ? menuHtml(m) : ''}</div>`;
   }
   function menuHtml(m) {
     const key = h.esc(m.k);
-    const item = (what, icon, words, cls = '') => `<button role="menuitem" type="button"${cls ? ` class="${cls}"` : ''} data-act="mail-do" data-do="${what}" data-key="${key}">${h.ic(icon)}${words}</button>`;
-    return `<div class="nmenu mail-menu" role="menu" aria-label="Email actions">${[
+    const item = (what, icon, words, cls = '') => html`<button role="menuitem" type="button"${cls ? html` class="${cls}"` : ''} data-act="mail-do" data-do="${what}" data-key="${key}">${h.ic(icon)}${words}</button>`;
+    return html`<div class="nmenu mail-menu" role="menu" aria-label="Email actions">${[
       m.bin ? item('restore', 'restore', 'Move to Inbox') : '',
       m.read ? item('unread', 'mail', 'Mark as unread') : item('read', 'read', 'Mark as read'),
       m.star ? item('unstar', 'star', 'Remove star') : item('star', 'star', 'Star'),
-      `<button role="menuitem" type="button" data-act="mail-select" data-key="${key}">${h.ic('check')}Select</button>`,
+      html`<button role="menuitem" type="button" data-act="mail-select" data-key="${key}">${h.ic('check')}Select</button>`,
       m.bin ? '' : item('trash', 'trash', 'Delete', 'danger'),
-    ].join('')}</div>`;
+    ]}</div>`;
   }
-  const stateHtml = (icon, title, line, extra = '', test = '') => `<div class="mail-state"${test ? ` data-test="${test}"` : ''}><span class="fi">${h.ic(icon)}</span><b>${h.esc(title)}</b>${line ? `<span class="small muted">${h.esc(line)}</span>` : ''}${extra}</div>`;
-  const retryHtml = '<button class="btn ghost mail-retry" data-act="mail-retry" type="button">Try again</button>';
+  const stateHtml = (icon, title, line, extra = '', test = '') => html`<div class="mail-state"${test ? html` data-test="${test}"` : ''}><span class="fi">${h.ic(icon)}</span><b>${h.esc(title)}</b>${line ? html`<span class="small muted">${h.esc(line)}</span>` : ''}${extra}</div>`;
+  const retryHtml = html`<button class="btn ghost mail-retry" data-act="mail-retry" type="button">Try again</button>`;
   // what the list shows when it has no rows, or above them: null when the rows say it all
   function statusOf(m, rows, v = null) {
     if (fault && !m) return stateHtml('alert', 'Email did not open', fault, retryHtml, 'mail-fault');
-    if (!m) return '<div class="skeleton"></div><div class="skeleton"></div>';
+    if (!m) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
     if (m.locked) return stateHtml('lock', 'The wallet is locked', 'Unlock it to read your mail.', '', 'mail-locked');
-    if (m.off) return '<div class="skeleton"></div><div class="skeleton"></div>';
+    if (m.off) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
     if (rows) return null;
     if (offline()) return stateHtml('globe', 'You are offline', 'Mail shows here when the connection is back.', '', 'mail-offline');
     if (m.err && !busyOf(m)) return stateHtml('alert', 'Could not read your mail', ERRORS[m.err] || ERRORS.network, retryHtml, 'mail-error');
     if (m.first || !m.history.done) {
       const pct = m.first ? 0 : m.history.pct;
-      return stateHtml('mail', 'Reading your mail', READING, `<progress class="mail-bar" max="100" value="${pct}" aria-label="Read ${pct}%"></progress>`, 'mail-scanning');
+      return stateHtml('mail', 'Reading your mail', READING, html`<progress class="mail-bar" max="100" value="${pct}" aria-label="Read ${pct}%"></progress>`, 'mail-scanning');
     }
     if (!m.box) return stateHtml('mail', `Get ${ownName()}`, 'A free mailbox for this account at OysBio Mail. Your mail then shows here.', siteLink(`Get ${ownName()}`, 'btn mail-get', 'mail-get'), 'mail-nobox');
     if (v && v.trash.length) return stateHtml('mail', 'Inbox is empty', 'Deleted email is in Trash.', '', 'mail-empty');
@@ -133,27 +134,27 @@ export function makeMailUi(h) {
     if (offline()) bits.push(['', 'Offline. This is what was read before.']);
     else if (m.err && !busyOf(m)) bits.push(['warn', ERRORS[m.err] || ERRORS.network]);
     else if (!m.first && !m.history.done) bits.push(['', `Reading older mail · ${m.history.pct}%`]);
-    return bits.map(([k, t]) => `<p class="mail-band${k ? ` ${k}` : ''}">${h.esc(t)}</p>`).join('');
+    return joinHtml(bits.map(([k, t]) => html`<p class="mail-band${k ? ` ${k}` : ''}">${h.esc(t)}</p>`), '');
   }
   // "Moved to Trash · Undo" for a few seconds after a delete; a change the background refused
-  const undoHtml = () => (undo ? `<div class="mail-undo" role="status" data-test="mail-undo"><span class="grow">${undo.keys.length > 1 ? `${emails(undo.keys.length)} moved to Trash` : 'Moved to Trash'}</span><button class="link" data-act="mail-undo" type="button">Undo</button></div>` : '');
-  const oopsHtml = () => (oops ? `<p class="mail-band warn" role="alert">${h.esc(oops)}</p>` : '');
+  const undoHtml = () => (undo ? html`<div class="mail-undo" role="status" data-test="mail-undo"><span class="grow">${undo.keys.length > 1 ? `${emails(undo.keys.length)} moved to Trash` : 'Moved to Trash'}</span><button class="link" data-act="mail-undo" type="button">Undo</button></div>` : '');
+  const oopsHtml = () => (oops ? html`<p class="mail-band warn" role="alert">${h.esc(oops)}</p>` : '');
   // the Email screen: Inbox and Trash, and Select; while selecting: all, how many, and what to do with them
   function toolsHtml(v) {
     const rows = rowsIn(v);
     if (picking) {
       const sel = rows.filter((x) => picked.has(x.k)), n = sel.length, all = n > 0 && n === rows.length;
       const readNext = !n || sel.some((x) => !x.read), starNext = !n || sel.some((x) => !x.star);
-      const tool = (what, icon, label, cls = '') => `<button class="mail-tool${cls}" type="button" data-act="mail-bulk" data-do="${what}" aria-label="${label}" title="${label}"${n ? '' : ' disabled'}>${h.ic(icon)}</button>`;
-      return `<div class="mail-tools picking" role="toolbar" aria-label="Selected email">
-      <button class="mail-all" type="button" data-act="mail-all" role="checkbox" aria-checked="${all ? 'true' : n ? 'mixed' : 'false'}"><span class="mail-check${all ? ' on' : n ? ' some' : ''}" aria-hidden="true">${all ? h.ic('check') : n ? '<i></i>' : ''}</span>All</button>
+      const tool = (what, icon, label, cls = '') => html`<button class="mail-tool${cls}" type="button" data-act="mail-bulk" data-do="${what}" aria-label="${label}" title="${label}"${n ? '' : ' disabled'}>${h.ic(icon)}</button>`;
+      return html`<div class="mail-tools picking" role="toolbar" aria-label="Selected email">
+      <button class="mail-all" type="button" data-act="mail-all" role="checkbox" aria-checked="${all ? 'true' : n ? 'mixed' : 'false'}"><span class="mail-check${all ? ' on' : n ? ' some' : ''}" aria-hidden="true">${all ? h.ic('check') : n ? html`<i></i>` : ''}</span>All</button>
       <span class="grow small muted" aria-live="polite" data-test="mail-picked">${n ? `${n} selected` : 'Select email'}</span>
       ${box === 'trash' ? tool('restore', 'restore', 'Move to Inbox') : ''}${readNext ? tool('read', 'read', 'Mark as read') : tool('unread', 'mail', 'Mark as unread')}${starNext ? tool('star', 'star', 'Star') : tool('unstar', 'star', 'Remove star', ' starred')}${box === 'trash' ? '' : tool('trash', 'trash', 'Delete', ' danger')}
       <button class="mail-tool" type="button" data-act="mail-cancel" aria-label="Done selecting" title="Done">${h.ic('close')}</button>
     </div>`;
     }
-    const chip = (b, words, n, cls) => `<button class="mail-box${box === b ? ' on' : ''}" type="button" data-act="mail-box" data-box="${b}" aria-pressed="${box === b}">${words}${n ? ` <span class="count${cls}">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
-    return `<div class="mail-tools" role="toolbar" aria-label="Email folders">${chip('inbox', 'Inbox', v.unread, ' new')}${chip('trash', 'Trash', v.trash.length, '')}<span class="grow"></span>${rows.length ? `<button class="link mail-sel" type="button" data-act="mail-select" data-test="mail-select">${h.ic('check')}Select</button>` : ''}</div>`;
+    const chip = (b, words, n, cls) => html`<button class="mail-box${box === b ? ' on' : ''}" type="button" data-act="mail-box" data-box="${b}" aria-pressed="${box === b}">${words}${n ? html` <span class="count${cls}">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+    return html`<div class="mail-tools" role="toolbar" aria-label="Email folders">${chip('inbox', 'Inbox', v.unread, ' new')}${chip('trash', 'Trash', v.trash.length, '')}<span class="grow"></span>${rows.length ? html`<button class="link mail-sel" type="button" data-act="mail-select" data-test="mail-select">${h.ic('check')}Select</button>` : ''}</div>`;
   }
 
   // the home tab: the newest rows, then the way to all of them, to Trash and to writing
@@ -162,27 +163,27 @@ export function makeMailUi(h) {
     const rows = v ? v.inbox : [];
     const st = statusOf(m, rows.length, v);
     const links = [];
-    if (rows.length > ROWS) links.push(`<button class="link" data-act="go" data-view="mail" type="button" data-test="mail-all">All email (${rows.length})</button>`);
-    if (v && v.trash.length) links.push(`<button class="link" data-act="mail-trash" type="button" data-test="mail-trash">Trash (${v.trash.length})</button>`);
+    if (rows.length > ROWS) links.push(html`<button class="link" data-act="go" data-view="mail" type="button" data-test="mail-all">All email (${rows.length})</button>`);
+    if (v && v.trash.length) links.push(html`<button class="link" data-act="mail-trash" type="button" data-test="mail-trash">Trash (${v.trash.length})</button>`);
     links.push(siteLink('Write', 'mail-link', 'mail-write'));
-    const foot = `<div class="list-foot mail-foot">${links.join('<span class="mail-sep" aria-hidden="true">·</span>')}</div>`;
-    if (st !== null) return undoHtml() + st + (m && m.on && m.box ? foot : '');
-    return undoHtml() + oopsHtml() + bandHtml(m) + rows.slice(0, ROWS).map(rowHtml).join('') + foot;
+    const foot = html`<div class="list-foot mail-foot">${joinHtml(links, html`<span class="mail-sep" aria-hidden="true">·</span>`)}</div>`;
+    if (st !== null) return html`${undoHtml()}${st}${m && m.on && m.box ? foot : ''}`;
+    return html`${undoHtml()}${oopsHtml()}${bandHtml(m)}${rows.slice(0, ROWS).map(rowHtml)}${foot}`;
   }
   // the Email screen: every message kept (the newest 50), in the Inbox or in Trash
   function listBodyHtml() {
     const m = ours(), v = shown();
     const rows = rowsIn(v);
-    if (v && box === 'trash') return toolsHtml(v) + undoHtml() + oopsHtml() + (rows.length ? rows.map(rowHtml).join('') : stateHtml('trash', 'Trash is empty', 'Email you delete shows here.', '', 'mail-trash-empty'));
+    if (v && box === 'trash') return html`${toolsHtml(v)}${undoHtml()}${oopsHtml()}${rows.length ? rows.map(rowHtml) : stateHtml('trash', 'Trash is empty', 'Email you delete shows here.', '', 'mail-trash-empty')}`;
     const tools = v && (rows.length || v.trash.length) ? toolsHtml(v) : '';
     const st = statusOf(m, rows.length, v);
-    return tools + undoHtml() + (st !== null ? st : oopsHtml() + bandHtml(m) + rows.map(rowHtml).join(''));
+    return html`${tools}${undoHtml()}${st !== null ? st : html`${oopsHtml()}${bandHtml(m)}${rows.map(rowHtml)}`}`;
   }
   const subOf = () => { const m = ours(); return m && m.on && m.box ? boxWords(m) : 'OysBio Mail'; };
 
   function listScreen() {
-    return `${h.top(true)}<div class="pad mail-pad">
-    ${h.head('Email', `<span id="mail-sub">${h.esc(subOf())}</span>`)}
+    return html`${h.top(true)}<div class="pad mail-pad">
+    ${h.head('Email', html`<span id="mail-sub">${h.esc(subOf())}</span>`)}
     <section class="card list mail-list" id="mail-body" aria-live="polite">${listBodyHtml()}</section>
     ${h.noteHtml()}
     <div class="row"><button class="btn ghost" data-act="go" data-view="home" type="button">Back</button>${siteLink('Write', 'btn', 'mail-write')}</div>
@@ -192,10 +193,10 @@ export function makeMailUi(h) {
   // one message: who wrote it, the plain text, what came with it; star, unread and delete at the top; replying is OysBio Mail's
   function messageScreen() {
     const v = h.view();
-    const back = `<button class="pill back" data-act="mail-back" type="button" aria-label="Back">${h.ic('back')}</button>`;
+    const back = html`<button class="pill back" data-act="mail-back" type="button" aria-label="Back">${h.ic('back')}</button>`;
     if (!v.msg) {
-      return `${h.top(true)}<div class="pad mail-pad"><div class="head">${back}<div><h1>Email</h1></div></div>
-      <section class="card mail-msg">${v.err ? stateHtml('alert', 'This message did not open', v.err, '', 'mail-open-error') : '<div class="skeleton"></div><div class="skeleton tall"></div>'}</section>
+      return html`${h.top(true)}<div class="pad mail-pad"><div class="head">${back}<div><h1>Email</h1></div></div>
+      <section class="card mail-msg">${v.err ? stateHtml('alert', 'This message did not open', v.err, '', 'mail-open-error') : html`<div class="skeleton"></div><div class="skeleton tall"></div>`}</section>
       <div class="row"><button class="btn ghost" data-act="mail-back" type="button">Back</button></div></div>`;
     }
     const m = v.msg, who = senderOf(m);
@@ -208,15 +209,15 @@ export function makeMailUi(h) {
     if (m.more) notes.push(m.from === 'stored' ? 'The text of this message is stored with OysBio Mail.' : 'The message goes on in OysBio Mail.');
     const files = [...(m.att || []).map((a) => ({ n: a.n, line: sizeWords(a.sz) })), ...(m.dr || []).map((d) => ({ n: d.n, line: `${sizeWords(d.sz)} · not received, ${DROPPED[d.r] || 'not stored'}`, gone: true }))];
     const text = m.text && m.text.trim() ? m.text : m.more ? '' : 'This message has no text.';
-    return `${h.top(true)}<div class="pad mail-pad mail-read">
+    return html`${h.top(true)}<div class="pad mail-pad mail-read">
     <div class="head">${back}<div class="grow"><h1 class="mail-subject" title="${h.esc(subjectOf(m))}">${h.esc(subjectOf(m))}</h1></div>${actsHtml(v.key)}</div>
     <section class="card mail-msg" aria-label="Message">
-      <div class="mail-from">${avOf(m)}<span class="grow"><b>${h.esc(who.name)}</b>${who.address ? `<span class="small muted mail-addr">${h.esc(who.address)}</span>` : ''}</span><span class="small muted mail-date">${h.esc(fullWhen(m.d))}</span></div>
-      ${marks.length ? `<div class="mail-marks">${marks.map((x) => `<span class="mail-mark ${h.esc(x.tone)}">${h.esc(x.text)}</span>`).join('')}</div>` : ''}
-      ${m.out && m.auth ? `<p class="small muted mail-auth" title="The sender checks OysBio Mail saw">${h.esc(authWords(m.auth))}</p>` : ''}
+      <div class="mail-from">${avOf(m)}<span class="grow"><b>${h.esc(who.name)}</b>${who.address ? html`<span class="small muted mail-addr">${h.esc(who.address)}</span>` : ''}</span><span class="small muted mail-date">${h.esc(fullWhen(m.d))}</span></div>
+      ${marks.length ? html`<div class="mail-marks">${marks.map((x) => html`<span class="mail-mark ${h.esc(x.tone)}">${h.esc(x.text)}</span>`)}</div>` : ''}
+      ${m.out && m.auth ? html`<p class="small muted mail-auth" title="The sender checks OysBio Mail saw">${h.esc(authWords(m.auth))}</p>` : ''}
       <div class="mail-text" id="mail-text" tabindex="0" data-test="mail-text">${textHtml(text)}</div>
-      ${notes.length ? `<p class="small muted mail-note">${h.esc(notes.join(' '))}</p>` : ''}
-      ${files.length ? `<div class="mail-files"><div class="mail-files-head"><span class="small muted">${files.length} attachment${files.length > 1 ? 's' : ''}</span>${siteLink('Open in OysBio Mail', 'mail-link', 'mail-att-open')}</div>${files.slice(0, 3).map((f) => `<div class="mail-file${f.gone ? ' gone' : ''}">${h.ic('file')}<span class="grow">${h.esc(f.n)}</span><span class="small muted">${h.esc(f.line)}</span></div>`).join('')}${files.length > 3 ? `<p class="small muted mail-more">and ${files.length - 3} more</p>` : ''}</div>` : ''}
+      ${notes.length ? html`<p class="small muted mail-note">${h.esc(notes.join(' '))}</p>` : ''}
+      ${files.length ? html`<div class="mail-files"><div class="mail-files-head"><span class="small muted">${files.length} attachment${files.length > 1 ? 's' : ''}</span>${siteLink('Open in OysBio Mail', 'mail-link', 'mail-att-open')}</div>${files.slice(0, 3).map((f) => html`<div class="mail-file${f.gone ? ' gone' : ''}">${h.ic('file')}<span class="grow">${h.esc(f.n)}</span><span class="small muted">${h.esc(f.line)}</span></div>`)}${files.length > 3 ? html`<p class="small muted mail-more">and ${files.length - 3} more</p>` : ''}</div>` : ''}
     </section>
     <div class="row"><button class="btn ghost" data-act="mail-back" type="button">Back</button>${siteLink('Reply in OysBio Mail', 'btn', 'mail-reply')}</div>
   </div>`;
@@ -225,19 +226,19 @@ export function makeMailUi(h) {
   function actsHtml(k) {
     const r = typeof k === 'string' && ID_RE.test(k) ? rowOf(k) : null;
     if (!r) return '';
-    const key = h.esc(k), tool = (what, icon, label, cls = '', extra = '') => `<button class="pill icon${cls}" type="button" data-act="mail-do" data-do="${what}" data-key="${key}" aria-label="${label}" title="${label}"${extra}>${h.ic(icon)}</button>`;
-    return `<div class="mail-acts">${tool(r.star ? 'unstar' : 'star', 'star', r.star ? 'Remove star' : 'Star', r.star ? ' starred' : '', ` aria-pressed="${!!r.star}"`)}${tool('unread', 'mail', 'Mark as unread')}${r.bin ? tool('restore', 'restore', 'Move to Inbox') : tool('trash', 'trash', 'Delete', ' danger')}</div>`;
+    const key = h.esc(k), tool = (what, icon, label, cls = '', extra = '') => html`<button class="pill icon${cls}" type="button" data-act="mail-do" data-do="${what}" data-key="${key}" aria-label="${label}" title="${label}"${extra}>${h.ic(icon)}</button>`;
+    return html`<div class="mail-acts">${tool(r.star ? 'unstar' : 'star', 'star', r.star ? 'Remove star' : 'Star', r.star ? ' starred' : '', html` aria-pressed="${!!r.star}"`)}${tool('unread', 'mail', 'Mark as unread')}${r.bin ? tool('restore', 'restore', 'Move to Inbox') : tool('trash', 'trash', 'Delete', ' danger')}</div>`;
   }
 
   // ---- reading ----
   function paint() {
-    if (onTab()) { const l = document.getElementById('list'); if (l) l.innerHTML = homeHtml(); }
+    if (onTab()) { const l = document.getElementById('list'); if (l) setHTML(l, homeHtml()); }
     if (h.view().name === 'mail') {
-      const b = document.getElementById('mail-body'); if (b) b.innerHTML = listBodyHtml();
+      const b = document.getElementById('mail-body'); if (b) setHTML(b, listBodyHtml());
       const s = document.getElementById('mail-sub'); if (s) s.textContent = subOf();
     }
     const t = document.querySelector('[data-tab="mail"]');
-    if (t) { t.innerHTML = tabHtml(); t.setAttribute('aria-label', tabAria()); }
+    if (t) { setHTML(t, tabHtml()); t.setAttribute('aria-label', tabAria()); }
   }
   // after a repaint: the focus back where it was (a row, its menu, a tool)
   function focusOn(sel) {
@@ -440,7 +441,7 @@ export function makeMailUi(h) {
   // the notifications list changed (popup.js loadInbox): the count on the tab, and read when the tab is on view
   function inboxChanged() {
     const t = document.querySelector('[data-tab="mail"]');
-    if (t) { t.innerHTML = tabHtml(); t.setAttribute('aria-label', tabAria()); }
+    if (t) { setHTML(t, tabHtml()); t.setAttribute('aria-label', tabAria()); }
     if (shows()) seen();
   }
   // an account switch, a lock: nothing of the last account stays on view

@@ -14,6 +14,7 @@ import * as ms from '../src/core/mail-sync.js';
 import { makeMailSync, MAIL_SYNC_LIMITS } from '../src/mail-sync.js';
 import { MAIL_CHAT, MAIL_NET, SEALED_TOPIC, decodeSealed } from '../src/core/mail-inbox.js';
 import { markOf, idOf } from '../src/core/inbox.js';
+import { html, text, isSafeHTML } from '../src/core/safe-html.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..'), SRC = path.join(ROOT, 'src');
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8').replace(/\r/g, '');
@@ -668,7 +669,8 @@ test('the wiring: one host, one fetch, the signed text only; the background chec
 
 test('the popup: a menu on every row, Delete with Undo, Select and Select all, the open letter\'s tools; each change one call', async () => {
   const { makeMailUi } = await import('../src/popup-mail.js');
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const esc = text;
+  const asText = (o) => new Proxy(o, { get: (t, k) => (typeof t[k] === 'function' ? (...a) => { const v = t[k](...a); return isSafeHTML(v) ? String(v) : v; } : t[k]) });
   const me = person('arnold07').low;
   const rows = [rowOf(A), rowOf(B), rowOf(C), rowOf(D, { read: true })];
   let loc = {};
@@ -678,7 +680,7 @@ test('the popup: a menu on every row, Delete with Undo, Select and Select all, t
   const tick = () => new Promise((res) => setTimeout(res, 20));
   globalThis.document = { getElementById: () => null, querySelector: () => null };
   const h = {
-    esc, ic: (n) => `[${n}]`, rings: () => '', avatar: () => '', head: (t, s) => `<h1>${t}</h1>${s}`, top: () => '', noteHtml: () => '',
+    esc, ic: (n) => html`[${n}]`, rings: () => '', avatar: () => '', head: (t, s) => html`<h1>${t}</h1>${s}`, top: () => '', noteHtml: () => '',
     unreadOf: () => 0, nameOf: () => null, loadInbox: () => {}, render: () => {},
     go: (name, args = {}) => { view = { name, ...args }; },
     call: async (action, args) => {
@@ -688,7 +690,7 @@ test('the popup: a menu on every row, Delete with Undo, Select and Select all, t
     },
     st: () => ({ unlocked: true, selected: 0, accounts: [{ address: me }], network: { key: 'mainnet' } }), view: () => view, tab: () => 'mail', allNow: () => false,
   };
-  const m = makeMailUi(h);
+  const m = asText(makeMailUi(h));
   const marks = () => calls.filter(([a]) => a === 'mailMark').map(([, x]) => [x.action, x.keys]);
   m.after('home');
   await tick();

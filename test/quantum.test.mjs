@@ -490,7 +490,7 @@ test('QV-1c: a first signature from an empty journal always needs the lookup, an
   assert.match(quote, /const fresh = j\.max < 0 && ctx\.nonce > 0;/);
   assert.match(quote, /vault: ctx\.v\.address, fresh, customRpc \}/);
   const ui = fs.readFileSync(path.join(HERE, '..', 'src', 'popup.js'), 'utf8');
-  assert.match(ui, /qq\.fresh \? `<div class="note warn">This browser has not signed for this vault before/);
+  assert.match(ui, /qq\.fresh \? html`<div class="note warn">This browser has not signed for this vault before/);
   // Review goes on with a check that is not finished, by itself, a bounded number of times
   assert.match(ui, new RegExp(`const Q_CONTINUE = '${Q.LOOKUP_CONTINUE}';`));
   assert.match(ui, /if \(round >= Q_ROUNDS \|\| !m\.startsWith\(Q_CONTINUE\)\) throw e;/);

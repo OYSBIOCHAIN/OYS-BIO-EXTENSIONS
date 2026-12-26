@@ -1,10 +1,13 @@
 // OysBio Mail in the wallet (0.10.21): the rules of the Email tab that need no key. The background (mail-watch.js) reads the chain and opens
-// what is for the account; this file only decodes, sorts, words and turns text safe. No network, no keys, no imports: the popup uses it too.
+// what is for the account; this file only decodes, sorts, words and turns text safe. No network, no keys, no import but core/safe-html.js: the
+// popup uses it too.
 //   - Mail is read from the chain itself, as anybody can: the Sealed events of the OysBio Chat contract on OysBio Chain (69797), where the
 //     mail relay posts every message in parts of 8,192 bytes, and the public key records of the mailboxes. No server is told who reads.
 //   - Every event names the block of the one before it (`previous`), so a walk back from the newest jumps over blocks with nothing in them.
 //   - A message is only ever shown as plain text: mail HTML is turned into text here and never rendered, links are not clickable, and no
 //     remote picture is loaded.
+
+import { strictText } from './safe-html.js';
 
 export const MAIL_NET = 69797;
 export const MAIL_CHAT = '0x577560e8de875c80d0cc69f85d147a380377fd68';
@@ -186,7 +189,7 @@ export function bodyOf(content) {
   return { text: '', more: false, from: 'empty' };
 }
 /** Plain text as HTML for a pre-wrap block: every character that means something in HTML escaped, nothing a link or a tag. */
-export const textHtml = (text) => String(text ?? '').replace(/[&<>"'`=]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;', '=': '&#61;' })[c]);
+export const textHtml = (text) => strictText(text);
 
 // ---- words ----
 export const sizeWords = (n) => {
@@ -198,16 +201,31 @@ export const sizeWords = (n) => {
 const shortAddr = (a) => (ADDR_RE.test(String(a || '')) ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 // the local part of an @oys.bio address that could be an OysBio Name, else ''
 export const oysLocal = (m) => { const x = /^([a-z0-9]{5,10})@oys\.bio$/.exec(String(m || '').trim().toLowerCase()); return x ? x[1] : ''; };
+// text with width and compatibility forms folded ("＠", "ｏｙｓ.ｂｉｏ" read as "@", "oys.bio"), lower case
+const folded = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
+// a display name that holds an address or names OysBio; an address of oys.bio
+const readsAsAddress = (s) => { const t = folded(s); return t.includes('@') || t.replace(/[^a-z0-9]/g, '').includes('oysbio'); };
+const namesOysBio = (address) => /@oys\.bio$/.test(folded(address));
 /**
  * Who a kept message is from, in words: { name, address, marks: [{ text, tone }] }. Outside mail shows its own claim of a name with the
- * address it came from and the mark "From outside OysBio"; wallet mail shows the @oys.bio name only when OysBio Names confirms it
- * and the sender's own mail key signed the message (sig 'wallet').
+ * address it came from and the mark "From outside OysBio" (a claim that reads as an address or names OysBio comes second, after the
+ * address); wallet mail shows the @oys.bio name only when OysBio Names confirms it and the sender's own mail key signed the message
+ * (sig 'wallet').
  */
 export function senderOf(m) {
   if (m.out) {
     const name = oneLine(m.fn || '', 80), address = oneLine(m.fm || '', 120);
     const marks = [{ text: 'From outside OysBio', tone: 'out' }];
     if (m.auth && m.auth.dmarc === 'fail') marks.push({ text: 'Failed the sender check', tone: 'bad' });
+    // an @oys.bio From line from outside is real only when the domain's own check (DMARC) passed at the gateway
+    if (namesOysBio(address) && !(m.auth && m.auth.dmarc === 'pass')) marks.push({ text: 'Claims an @oys.bio address', tone: 'bad' });
+    // the display name of outside mail is free text its sender types: one that reads as an address or names OysBio ("kirana21@oys.bio",
+    // "OysBio Support") is only a claim, so the list row and the message show the real address first and the claim second, the way an
+    // unconfirmed name of wallet mail is shown (T-1; audit AJ-2, 26 Dec 2026)
+    if (name && name.toLowerCase() !== address.toLowerCase() && readsAsAddress(name)) {
+      marks.push({ text: 'Name not confirmed', tone: 'warn' });
+      return { name: address || 'Unknown sender', address: `Says ${name}`, marks };
+    }
     return { name: name || address || 'Unknown sender', address: name ? address : '', marks };
   }
   const local = oysLocal(m.fm), marks = [];

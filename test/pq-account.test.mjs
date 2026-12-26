@@ -608,7 +608,7 @@ test('the popup draws every hybrid screen from the background answer', async () 
   globalThis.close = () => {}; globalThis.requestAnimationFrame = () => 0;
   chrome.runtime.sendMessage = async (m) => ui(m.action, m.args);
   await clean();
-  await load('popup.js', 'popup-pq.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__pq={screens,approveScreen,set:(s,v)=>{st=s;view=v;}};', loader: 'js' })); } }]);
+  await load('popup.js', 'popup-pq.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';globalThis.__pq={screens:new Proxy(screens,{get:(t,k)=>(...a)=>String(t[k](...a))}),approveScreen:(...a)=>String(approveScreen(...a)),set:(s,v)=>{st=s;view=v;}};', loader: 'js' })); } }]);
   const words = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
   const st = await ui('state');
   const offer = await (async () => { node.pq.delete(ME); const r = await ui('pqInfo'); return r; })();

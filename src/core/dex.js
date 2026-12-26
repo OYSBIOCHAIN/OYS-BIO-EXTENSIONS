@@ -5,7 +5,7 @@
 // two tokens or two pools through WOYS. A token is approved for the exact amount of the swap, never more.
 import { createPublicClient, http, encodeFunctionData, getAddress, isAddress, parseUnits, erc20Abi } from 'viem';
 import { chainOf } from './networks.js';
-import { ROUTER_ABI, WOYS_ABI, withSlippage } from './swap-core.js';
+import { ROUTER_ABI, WOYS_ABI, withSlippage, swapCall } from './swap-core.js';
 
 export const NATIVE = 'native';
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
@@ -127,16 +127,9 @@ export function swapTxs(n, from, q, deadline) {
   const out = [];
   if (q.needsApproval) out.push({ to: getAddress(q.from), value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [R, amountIn] }), gas: SWAP_GAS.approve, approval: true });
   const gas = SWAP_GAS.base + SWAP_GAS.hop * BigInt(path.length - 1);
-  let data;
-  let value = 0n;
-  if (q.from === NATIVE) {
-    data = encodeFunctionData({ abi: ROUTER_ABI, functionName: 'swapExactETHForTokens', args: [minOut, path, me, deadline] });
-    value = amountIn;
-  } else if (q.to === NATIVE) {
-    data = encodeFunctionData({ abi: ROUTER_ABI, functionName: 'swapExactTokensForETH', args: [amountIn, minOut, path, me, deadline] });
-  } else {
-    data = encodeFunctionData({ abi: ROUTER_ABI, functionName: 'swapExactTokensForTokens', args: [amountIn, minOut, path, me, deadline] });
-  }
-  out.push({ to: R, value, data, gas });
+  // the router's "supporting fee-on-transfer" forms check what really reaches the wallet against the minimum, so a
+  // token that keeps part of every transfer cannot pay less than "Minimum received" (audit 26 Dec 2026, AK-3)
+  const c = swapCall({ from: q.from, to: q.to, exactOut: false, amountIn, minOut, path, recipient: me, deadline });
+  out.push({ to: R, value: c.value, data: encodeFunctionData({ abi: ROUTER_ABI, functionName: c.functionName, args: c.args }), gas });
   return out;
 }
