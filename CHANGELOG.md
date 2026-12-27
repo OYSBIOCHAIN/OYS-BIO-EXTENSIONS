@@ -9,7 +9,7 @@
 - src/core/pins.js is again the app's registry byte for byte (the new NFT market contracts, and the earlier ones for cancel and withdraw only). The wallet's own screens do not use these entries.
 - No new permission and no new host.
 
-## 0.10.24 — 2026-12-27
+## 0.10.24 — not released in the store (included in 0.10.25)
 
 - Wallet names: the example in the Pay screens, in the name field and in the messages is now "yourname". No other change; no new permission and no new host.
 

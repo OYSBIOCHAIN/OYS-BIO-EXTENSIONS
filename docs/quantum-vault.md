@@ -46,7 +46,7 @@ it with another wallet or a script. In order:
    - run the read-only lookup script of the wallet's source against any OysBio node: your own full node, an archive
      node, or the public RPC (`https://rpc.oys.bio`, Testnet `https://testnet-rpc.oys.bio`):
 
-         cd wallet && npm ci
+         npm ci        # in a checkout of the wallet source
          node tools/vault-lookup.mjs --rpc <node url> --vault <your vault address>
 
      It needs no recovery phrase and sends nothing. It reads the salt and the current key from the vault, then every

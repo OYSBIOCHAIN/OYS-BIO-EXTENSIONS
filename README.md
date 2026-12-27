@@ -74,7 +74,16 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   transfers, approvals, unlimited allowances and "all NFTs" permissions. Blind signing (`eth_sign`) is refused.
 - Lists the permissions you gave to contracts and revokes them.
 
-**Private transactions (an optional trial on OysBio Chain until June 2027, and the testnet)**
+**Wallet names and hybrid signatures (OysBio Chain Mainnet and Testnet)**
+- An account can take a name such as `yourname`, 5 to 10 letters (a-z) or digits. A name is optional. The first one is free and
+  needs no coins; each further name costs 1,000 OYS once (Testnet: tOYS) and never expires. Send and Chat accept a name and
+  always show the address that the wallet read from the contract next to it.
+- An account can be protected by two keys: every transaction then carries an ECDSA and an ML-DSA-44 signature (type `0x50`). The
+  recovery phrase holds both keys. This is optional; gas is higher, and off-chain approvals such as token permits stop working
+  for that account.
+- The home shows one total of the account and its quantum vault (see below); a tap shows both parts.
+
+**Private transactions (an optional trial on OysBio Chain without a fixed end, and the testnet)**
 - **Private** opens in the wallet's own window, or in the browser's side panel: open a private balance, add coins, send
   to one wallet or to a list, take coins out, and read the history. The zero-knowledge proofs are made on your computer, inside the extension, so no website is
   involved. Taking coins out costs 5% of the amount; a private transfer costs 0.01 OYS, whatever the amount.
@@ -109,6 +118,8 @@ your 12 words, then remove the ZIP version on `chrome://extensions`.
   opens it on your computer with keys made from one signature, which are never kept. A message is shown as plain
   text only. Writing, replying and attachments open email.oys.bio. New mail is counted in the notifications without
   the sender, the subject or the text.
+- Mark as read, star and delete match email.oys.bio (Settings, Notifications, Sync with OysBio Mail; on by default). Delete
+  moves a message to Trash; the wallet never deletes one for good.
 
 **Notifications**
 - Every minute the wallet looks for what came in for the selected account on OysBio Chain: public and private
@@ -170,8 +181,8 @@ permissions scan and Swap are on OysBio Chain.
 | **Keys at rest** | Recovery phrases, private keys and the password stay in the browser, encrypted with AES-256-GCM under a key derived from your password with PBKDF2-SHA-256 (1,000,000 rounds) |
 | **Unlocked wallet** | Lives only in session storage; locks itself after 1 minute to 4 hours, as you choose, and when the browser closes |
 | **Keystore files** | Decrypted inside the wallet with their own password; neither the file nor that password is kept. Work factors are limited so a crafted file cannot freeze the wallet |
-| **Permissions** | `storage`, `alarms` and `sidePanel`; `notifications` only when you turn on alerts of the computer (Chrome asks you then). Host permissions for the four OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
-| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (for private transfers also the proofs and the signed orders, which name nobody; for Chat the messages to and from your address, and private messages already locked, to the relay), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
+| **Permissions** | `storage`, `alarms` and `sidePanel`; `notifications` only when you turn on alerts of the computer (Chrome asks you then). Host permissions for the five OysBio servers in [src/manifest.json](src/manifest.json). Other networks are reached over HTTPS through their own RPC; plain HTTP only to localhost and 127.0.0.1. No analytics, no remote code |
+| **What leaves the browser** | Your public addresses, to the OysBio servers for balances and history (for private transfers also the proofs and the signed orders, which name nobody; for Chat the messages to and from your address, and private messages already locked, to the relay; for Email the read, star and delete marks, to email.oys.bio), and on another network to that network's RPC (built in: PublicNode, Base, Arbitrum, Optimism, dRPC; or the one you set). See the [privacy policy](https://oys.bio/wallet-privacy) |
 
 Found a vulnerability? Please do not open a public issue: see [SECURITY.md](SECURITY.md).
 
