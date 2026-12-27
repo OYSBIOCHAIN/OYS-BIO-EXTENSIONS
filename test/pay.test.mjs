@@ -290,7 +290,7 @@ test('the popup offers Pay, scans in a tab, names the fee vault and never offers
   assert.match(s, /new URL\('\.\/qr-decode\.js', import\.meta\.url\)/, 'the decoder is a file of the extension, never a remote script');
   assert.ok(s.includes('the OysBio fee vault'));
   assert.ok(!s.includes('OysBio Mail account'));
-  assert.ok(s.includes('arnold07') && !s.includes('arnold07'.replace('l', '')));
+  assert.ok(s.includes('yourname') && !/arnol?d07/.test(s));
   assert.ok(s.includes('Coming soon'));
   assert.match(s, /if \(p\.value == null\) return \['payOys'/, 'a top-up link without an amount goes to the amount form');
   assert.match(s, /readPayment\(text\);\s*const \{ network \} = checkPayment\(p, st\.networks, st\.network\.id\)/, 'every code is checked before anything is shown');

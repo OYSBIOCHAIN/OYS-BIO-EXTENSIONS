@@ -4,7 +4,7 @@
 //
 // What a scanned code or a pasted link may be, and nothing else:
 //   - a plain 0x address (a mixed-case one must carry a valid EIP-55 checksum);
-//   - an OysBio Name such as arnold07 (5 to 10 of a-z and 0-9, plain ASCII), resolved later the way Send resolves it;
+//   - an OysBio Name such as yourname (5 to 10 of a-z and 0-9, plain ASCII), resolved later the way Send resolves it;
 //   - EIP-681 coin payment:    ethereum:<address>[@<chainId>][?value=<wei>]
 //   - EIP-681 token transfer:  ethereum:<token>[@<chainId>]/transfer?address=<to>&uint256=<smallest units>
 //   - the oysbio.com payment:  ethereum:<OysBioPay>@<chainId>/pay?bytes32=<ref>&bytes32=<product>&value=<wei>
@@ -156,7 +156,7 @@ export function readPayment(input) {
   if (/^[A-Za-z0-9]{1,40}$/.test(text)) {
     const name = text.toLowerCase();
     if (/^(?=.{5,10}$)(?!0x)[a-z0-9]+$/.test(name)) return { kind: 'name', name };
-    throw new Error('This is not an address, a wallet name (5 to 10 letters and numbers, like arnold07) or a payment link. Nothing was read.');
+    throw new Error('This is not an address, a wallet name (5 to 10 letters and numbers, like yourname) or a payment link. Nothing was read.');
   }
   const m = /^ethereum:(?:pay-)?(.*)$/i.exec(text);
   if (!m) {

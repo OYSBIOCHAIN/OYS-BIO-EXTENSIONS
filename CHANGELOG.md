@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.24 — 2026-12-27
+
+- Wallet names: the example in the Pay screens, in the name field and in the messages is now "yourname". No other change; no new permission and no new host.
+
 ## 0.10.23 — 2026-12-26
 
 - Chat in the wallet's own window has the design of app.oys.bio/chat: a chat list and a conversation (one at a time in a narrow window, with a back arrow), search (it also finds archived chats), filter chips, pin (up to 5 chats), an archive folder, mute, unread counts, mark as read or unread, Hide from this device, menus for a row, a message and the header, reply, copy, message info, select many, a jump-to-bottom button with a count, day separators, and only true message states (sending; on chain, with a link to the transaction; failed, with Retry, Edit and Remove); contact and group info panels. Pinned, archived, muted, read and hidden chats and messages are kept in this browser only, separately for each wallet, never written to the chain and never sent anywhere; the messages themselves stay on the chain. The files come from the app byte for byte: pages/Chat.vue, components/Icon.vue, lib/chat-view.js (new, added to sync-private.mjs) and lib/pq-core.js; private-app.sha256 pins the new copies.
@@ -60,7 +64,7 @@
 - Swap and Bridge are one screen with a switch at the top (Swap | Bridge). The private route of the bridge is a switch at the bottom of the bridge form.
 - Chat is a tab of the home list on OysBio networks: Tokens, NFTs, Chat, Activity. It shows the messages that came in, one row per writer, newest first, and a lime count of new ones on the tab. A row opens Chat at that conversation; Open Chat opens the chat page. A private message shows no text in the list.
 - The line under the home buttons is for incoming private transfers; new messages are counted on the Chat tab.
-- Wallet names: the example in the name field is arnold07.
+- Wallet names: the name field shows a valid example.
 - Chat and notification rows show "0x" in addresses correctly.
 - No new permission.
 
@@ -76,7 +80,7 @@
 - Quantum vault: a vault transfer works when the explorer cannot be reached. The wallet then checks the vault's key through the network itself, shows the progress in Review and signs only after the whole check is done.
 - Private page: before it takes a state of the private service, the page compares it with the anchor contract on the chain (Mainnet 0x5be375ec24c660085100de723fda465ece66bbdc, Testnet 0x0635133c12fbfe215da53fdc37afa4e1c8616aee), read from the public node of the network (rpc.oys.bio, testnet-rpc.oys.bio) at a final block. A state that differs from the one on the chain, or is older, is refused and nothing is sent; while a new state is still on its way to the chain, the page waits a few seconds.
 - Private page: the same text as app.oys.bio: audited internally; an external audit will be commissioned once funding is available.
-- Chat: an OysBio name (for example arnold07) can be typed as the recipient of a chat, a public message or a group member. The wallet reads the name's address on chain through its own node and shows it beside the name; a name that is not registered or has expired is refused.
+- Chat: an OysBio name (for example yourname) can be typed as the recipient of a chat, a public message or a group member. The wallet reads the name's address on chain through its own node and shows it beside the name; a name that is not registered or has expired is refused.
 - Chat: when a name looks like another name, or changed hands a short time ago, the chat shows the same warning as the Send screen at the top of the conversation, and a message, payment or group invitation to that name goes out only on a second press. The warning comes from the explorer; the address is still read from the wallet's own node.
 - Bridge: Across answers are checked on the whole 32-byte address word, not only its last 20 bytes; an answer that does not match is refused and nothing is sent.
 - No new permission.
@@ -102,7 +106,7 @@
 
 ## 0.10.12 — 2026-12-23
 
-- Wallet names (Testnet): an optional name for an account, 5 to 10 letters (a-z) or digits (0-9) and nothing else (for example arnold07), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.
+- Wallet names (Testnet): an optional name for an account, 5 to 10 letters (a-z) or digits (0-9) and nothing else (for example yourname), held on chain by OysBio Names. Pick one right after creating a wallet, or later from Accounts; Skip keeps the wallet exactly as it is, and a wallet without a name works the same everywhere.
 - The name is shown in the header, the account list and Receive (large name, the full address under it, a copy button for each, the QR code of the address).
 - Send accepts a name: the wallet reads its address from the contract, always shows the address next to the name with "name verified on chain", and warns the first time you send to a name.
 - The first name is free to take and its renewal (every 365 days) is free: the account signs, the OysBio relay pays the fee. Any free name the account holds can be renewed free, one free renewal per account each year. Names that look alike (0/o, 1/l/i, 5/s, 8/b, rn/m, vv/w, cl/d) cannot both be taken, and a name never starts with 0x, so it cannot be mistaken for an address.

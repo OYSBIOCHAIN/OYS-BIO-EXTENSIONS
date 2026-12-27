@@ -1086,7 +1086,7 @@ const PAY_WHAT = { pay: 'This oysbio.com payment is made on', token: 'This token
 async function payRead(text, from) {
   const p = readPayment(text);
   const { network } = checkPayment(p, st.networks, st.network.id);
-  if (p.kind === 'name' && !network.oysbio) throw new Error('Wallet names such as arnold07 are on the OysBio networks. Switch to OysBio Mainnet, or use the 0x address. Nothing was read.');
+  if (p.kind === 'name' && !network.oysbio) throw new Error('Wallet names such as yourname are on the OysBio networks. Switch to OysBio Mainnet, or use the 0x address. Nothing was read.');
   const back = view.name === 'payScan' ? 'payScan' : 'pay';
   if (network.key !== st.network.key) return go('payNet', { intent: { text, from }, target: network.key, back, what: PAY_WHAT[p.kind] || 'This payment is made on' });
   busy = true;
@@ -1345,7 +1345,7 @@ const screens = {
     return html`${top(!view.first)}<form class="pad" data-form="name-pick">
     ${view.first ? html`<div class="head"><div><h1>Pick a name for your wallet</h1><p class="muted">Optional and free. Easier to remember than 0x…</p></div></div>` : view.paid ? head('Buy another name', html`${esc(coinsOf(view.paid.price, view.paid.symbol))} once, paid from this account. No yearly fee, never expires.`, 'names') : head('Add a wallet name', 'Optional and free. Easier to remember than 0x…', 'accounts')}
     <div class="card field-group nm-pick">
-      <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="arnold07" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
+      <div><label for="nmq">Wallet name</label><input id="nmq" name="name" maxlength="10" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="yourname" value="${esc(p.q)}"${p.work ? ' disabled' : ' autofocus'}></div>
       ${nameLineHtml(p)}
       ${nameAltsHtml(p)}
       <p class="small muted">For ${esc(a.name)} <span class="mono">${esc(short(a.address))}</span> on ${esc(st.network.name)}. ${view.paid ? html`This account already holds a name. This one costs <b>${esc(coinsOf(view.paid.price, view.paid.symbol))} once</b> (to the fee vault) plus network fees. It never expires: no yearly fee, no renewal.` : 'The first name is free for 365 days and renews free; another name is bought once and never expires.'} Shorter names take this device longer to prepare (5 characters: a few minutes). The wallet works the same without one.</p>
@@ -1408,7 +1408,7 @@ const screens = {
       <button class="nav-row" data-act="go" data-view="payMail" type="button"><span class="fi">${ic('box')}</span><span class="grow"><b>Mail storage</b><span class="small muted">${MAIL_STORAGE.mb} MB for a year · 1,000 OYS</span></span>${ic('next')}</button>
       ${on ? html`<button class="nav-row" data-act="${on.key === n.key ? 'go' : 'pay-oys'}" data-view="payOys" type="button"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans from 25 OYS a month · top up</span></span>${ic('next')}</button>` : html`<div class="nav-row static"><span class="fi">${ic('globe')}</span><span class="grow"><b>${esc(PAY_SITE)}</b><span class="small muted">Plans and balance top-up</span></span><span class="tag st">Coming soon</span></div>`}
       </div>
-      <form class="pay-link" data-form="pay-link"><label for="pl">Paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · arnold07" required value="${esc(view.typed || '')}"><button class="btn ghost" type="submit">Read</button></div></form>
+      <form class="pay-link" data-form="pay-link"><label for="pl">Paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · yourname" required value="${esc(view.typed || '')}"><button class="btn ghost" type="submit">Read</button></div></form>
       ${noteHtml()}
       <p class="small muted r-fine">Every payment opens a review first: the full address, the fee and the total. Nothing is sent until you approve.</p>
     </div>`;
@@ -1418,7 +1418,7 @@ const screens = {
       ${head('Scan a QR code', 'Payment codes and links only', 'pay')}
       <div id="scan-slot">${scanBoxHtml()}</div>
       <div class="row" id="scan-acts">${scanActsHtml()}</div>
-      <form class="pay-link" data-form="pay-link"><label for="pl">Or paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · arnold07" required><button class="btn ghost" type="submit">Read</button></div></form>
+      <form class="pay-link" data-form="pay-link"><label for="pl">Or paste a payment link</label><div class="pl-row"><input id="pl" name="link" maxlength="512" autocomplete="off" spellcheck="false" placeholder="ethereum:… · 0x… · yourname" required><button class="btn ghost" type="submit">Read</button></div></form>
       <input type="file" id="scan-img" accept="image/*" data-change="scan-file" hidden>
       ${noteHtml()}
     </div>`,
