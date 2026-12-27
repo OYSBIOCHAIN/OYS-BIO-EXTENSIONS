@@ -1,6 +1,6 @@
 # OysBio Wallet Privacy Policy
 
-Version of 25 December 2026 (wallet 0.10.22). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
+Version of 28 December 2026 (wallet 0.10.23). This is the same policy as https://oys.bio/wallet-privacy. The wallet is
 published in the Chrome Web Store.
 
 ## In short
@@ -25,7 +25,7 @@ reporting described in SECURITY.md of that repository.
 | Settings: account names, network, lock time, currency, networks and RPC addresses you added | Extension storage | Your settings |
 | Sites you connected, and the account each may see | Extension storage | Remembering your approvals; you can disconnect a site at any time |
 | Tokens you added, transactions you sent, bridge transfers, permissions you gave | Extension storage | Showing your tokens, activity and the state of your transfers |
-| Names you gave to addresses in Chat; notification settings and marks of what was already announced (private marks encrypted with your wallet's key) | Extension storage | Showing names; announcing each message or transfer once |
+| Names you gave to addresses in Chat, and which chats you pinned, archived, muted, read or hid; notification settings and marks of what was already announced (private marks encrypted with your wallet's key) | Extension storage | Showing names and your chats as you left them; announcing each message or transfer once |
 | The list of new messages and transfers | Browser memory only | The Notifications list and the badge |
 | Email tab (optional): the newest 50 messages of each account whose Email tab was opened, as plain text, what was read, and how far the chain was read | Extension storage, sealed with the key of your password under a name that is not the address | Showing your mail; gone with Erase this wallet |
 | Email tab: the public mail keys of other OysBio Mail mailboxes, as published on OysBio Chain (nothing of your wallet) | Extension storage | Checking who sent a message; gone with Erase this wallet |
