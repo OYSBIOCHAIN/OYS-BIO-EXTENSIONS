@@ -6,8 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-Chain.git",
-    "directory": "wallet"
+    "url": "git+https://github.com/OYSBIOCHAIN/OYS-BIO-EXTENSIONS.git"
   },
   "homepage": "https://oys.bio",
   "type": "module",
