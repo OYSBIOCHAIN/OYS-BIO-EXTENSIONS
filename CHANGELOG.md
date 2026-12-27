@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.25 — 2026-12-28
+
+- New ground behind the welcome, unlock and home screens: a small isometric station on the network's floor instead of the film. It is one inline drawing (tools/make-stage.mjs) with lights that move by CSS only. On home a lime light leaves the station after this account sent coins and comes in after it received the coin of an OysBio network, once per transaction and only for the last 10 minutes; private transfers give no sign. With reduced motion set on the computer nothing moves. src/media is gone and the store package is about a quarter smaller. Softer colour transitions on all screens. Tests: test/stage.test.mjs (new).
+- Private transfers: the notification "Private transfer received" comes only after the step stands in the public anchor contract in a final block, read from the RPC set in the wallet. Before, two signatures of the validators were enough. When the chain cannot be read, nothing is announced and the next look asks again. The note about a transfer that waits to be claimed now says that this is what the private service says.
+- Private page: a transfer is shown as done only when the state in the anchor contract shows it. Otherwise it reads as not confirmed, and asking again sends the same order, so its coins can be spent only once. The files come from the app byte for byte; private-app.sha256 pins the new copies.
+- Bridge: the service address and the asset ids of the private route are kept as their SHA-256, and only routers the wallet knows by name are offered. The values that are accepted are the same as before; saved transfers keep working. Tests: test/bridge.test.mjs.
+- src/core/pins.js is again the app's registry byte for byte (the new NFT market contracts, and the earlier ones for cancel and withdraw only). The wallet's own screens do not use these entries.
+- No new permission and no new host.
+
 ## 0.10.24 — 2026-12-27
 
 - Wallet names: the example in the Pay screens, in the name field and in the messages is now "yourname". No other change; no new permission and no new host.

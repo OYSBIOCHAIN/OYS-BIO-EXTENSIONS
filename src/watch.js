@@ -161,6 +161,10 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     const info = await svc.get('/info');
     if (!info.open || !info.final || info.chainId !== n.id) return { items: [], seen: mark, tag: known };
     const state = sc.checkStatement(await svc.get('/statement'), { chainId: n.id });
+    // OYS-573: signatures alone do not tell which of two ledgers it is. Nothing is announced before the anchor contract on the chain has the same step
+    // in a final block, read from the wallet's own node: on its way to the chain the marks stay and the next look asks again; another step there, or a
+    // chain that cannot be read, throws, and nothing is told.
+    if ((await sc.checkAnchor(state, { chainId: n.id, call: (m, p) => sc.rpcAt(n.rpc, m, p) })) !== 'ok') return { items: [], seen: mark, tag: known, same: true };
     const tag = [state.feed.pages, state.feed.chain, state.feed.open, state.tree.root, state.tree.size, state.registrations.count].join('|');
     if (Number.isSafeInteger(mark) && known === tag) return { items: [], seen: mark, tag, same: true };
     const dir = await new sc.Directory(n.id).update(state, (p) => svc.bytes(`/directory/${p}`));

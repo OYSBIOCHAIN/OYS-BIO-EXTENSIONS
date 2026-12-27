@@ -31,7 +31,7 @@ export async function bridgeInfo() {
     const s = sp.assets[a.id] || {};
     return { id: a.id, chain: clean(a.chain, 24), symbol: clean(a.symbol, 12), decimals: a.decimals, evm: !!a.evm, chainId: s.chainId || null, token: s.chainId ? (pinsX.tokens || {})[a.id] || null : null, addressHint: clean(a.addressHint, 24) };
   });
-  // the server names the intents route by its wire id; openRouters maps it to `intents`, the name used here
+  // only the routers this wallet knows by name are offered
   const routers = openRouters(x.standard && x.standard.routers).filter((r) => ROUTER_NAMES[r]);
   return { enabled: true, assets, routers, feeBps: x.feeBps, maxLossBps: sp.maxLossBps, privateOn: true };
 }

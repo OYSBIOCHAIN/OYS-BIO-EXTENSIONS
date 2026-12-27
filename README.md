@@ -189,7 +189,7 @@ node pack.mjs store   # release/: the Chrome Web Store package
 
 | Path | Content |
 | :-- | :-- |
-| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons, font and the film of the rings |
+| [`src/`](src) | The extension: `manifest.json`, `popup.*` (screens), `background.js` (service worker: keys, signing, RPC), `inpage.js` and `content.js` (the provider for web pages), `core/` (vault, accounts, keystore files, assets, networks, swap, bridge, private transactions, quantum vault), `private/` (the page for private transfers and the programs for its proofs), icons and font |
 | [`test/`](test) | Unit tests; keystore files and keys are generated when the tests run (`make-keystore.mjs`); `private-tx-vectors.json` holds throwaway keys made for the test vectors only |
 | [`.github/`](.github) | CI, and the store releases: a pushed tag `v<version>` runs the tests, builds the package and submits it for review to the Chrome Web Store |
 | [`tools/`](tools), [`store/`](store) | The store package, the store texts and pictures, and `tools/vault-lookup.mjs`, a read-only check of a quantum vault against any RPC (see [`docs/quantum-vault.md`](docs/quantum-vault.md)) |

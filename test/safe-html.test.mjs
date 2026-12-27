@@ -117,7 +117,7 @@ test('httpUrl and imageUrl: only web addresses go into href, only the wallet\'s 
     assert.equal(httpUrl(bad), '', String(bad));
   // a checked address is still escaped as an attribute value
   assert.equal(s(html`<a href="${httpUrl('https://x.example/?q="><img>')}">`), '<a href="https://x.example/?q=&quot;&gt;&lt;img&gt;">');
-  for (const ok of ['data:image/png;base64,iVBORw0KGgo=', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/webp;base64,AAAA', 'icons/coin.svg', 'icons/chain-base.png', 'media/rings.webm'])
+  for (const ok of ['data:image/png;base64,iVBORw0KGgo=', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/webp;base64,AAAA', 'icons/coin.svg', 'icons/chain-base.png', 'icons/logo.svg'])
     assert.equal(imageUrl(ok), ok);
   for (const bad of ['javascript:alert(1)', 'data:text/html;base64,PGI+', 'data:image/svg+xml,<svg onload=alert(1)>', 'data:image/png;base64,AA"onerror="x', 'icons/../../keys', '../icons/x.png', 'https://tracker.example/p.gif', '/icons/x.png', 'icons/x y.png', null, 3])
     assert.equal(imageUrl(bad), '', String(bad));

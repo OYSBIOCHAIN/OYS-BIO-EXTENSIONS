@@ -96,7 +96,7 @@ export function wordsOf(item) {
   // OysBio Mail (0.10.21): never the sender, the subject or the text, here or in an alert; only the mailbox it came to
   if (item.kind === 'mail') return { title: 'New email', line: boxOf(item) ? `For ${boxOf(item)}@oys.bio` : 'In your OysBio mailbox', net: n.name };
   if (item.kind === 'transfer') return { title: `Private transfer received: ${item.amount} ${n.symbol}`, line: item.from ? `From ${short(item.from)}, by its private address.` : 'In your private balance.', net: n.name };
-  return { title: `A private transfer waits for you: ${item.amount} ${n.symbol}`, line: 'Open Private to make it yours.', net: n.name };
+  return { title: `A private transfer waits for you: ${item.amount} ${n.symbol}`, line: 'So the private service says. Open Private to check it and make it yours.', net: n.name };
 }
 // An alert of the computer can show on a locked screen and stays in its history, outside the wallet: for what is private it names neither the
 // writer nor the amount (internal review 21 Dec 2026). A public message names its writer, as the chain does.

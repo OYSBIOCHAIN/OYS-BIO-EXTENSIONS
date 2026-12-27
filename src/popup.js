@@ -11,6 +11,7 @@ import { activityState } from './core/activity-status.js';
 import { VAULT as PRIVATE_VAULT, NETWORKS as PRIVATE_NETWORKS, LIMITS as PRIVATE_LIMITS, parseRecipients, parseAmount, formatAmount, recipientProblem, amountProblem } from './core/private-tx-core.js';
 import { payContractOf, PLANS, PLAN_KEYS, MAIL_STORAGE, SITE as PAY_SITE, cleanCode, refOf, productOf, coinAmount, weiText, readPayment, checkPayment, requestLink, requestTokenLink, requestAmount } from './core/pay.js';
 import { makeMailUi } from './popup-mail.js';
+import { showMovement } from './stage.js';
 
 const app = document.getElementById('app');
 // Is the screen taller than the window? Then its last buttons stay in view and need a ground of their own (popup.css, .pad.tall). Routes,
@@ -2649,8 +2650,11 @@ async function loadAssets(force) {
   if (st.network.oysbio) call('oysTotal').then((r) => { if (key === pfKey) { tot = { ...r, key }; paint(); } }).catch(() => { if (key === pfKey) { tot = null; paint(); } });
   // prices are the same for every network and account; a failure only leaves the values out
   if (!st.network.testnet) call('prices').then((r) => { px = r; paint(); }).catch(() => {});
-  call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); }).then(() => watchActivity(key));
+  call('activityFeed').then((r) => { if (key === pfKey) { feed = r; paint(); } }).catch(() => { feed = { rows: null }; paint(); }).then(() => { if (key === pfKey) { moved(); watchActivity(key); } });
 }
+
+// a light on the ground of the popup when this account sent or received coins (stage.js)
+const moved = () => showMovement({ address: st.accounts[st.selected].address, network: st.network.key, sent: st.activity, rows: st.network.oysbio && feed ? feed.rows : [] }).catch(() => {});
 
 // What the wallet sent and the network has not confirmed yet (0.10.20): while the popup shows the account, the background reads
 // the receipts (three at a time, core/activity-status.js) every 5 s, at most 12 times after each send or opening; then the alarm
@@ -2682,7 +2686,7 @@ function watchActivity(key) {
         await render().catch(() => {});
       } else {
         // the explorer list (OysBio Chain) is read again once a send is in a block
-        if (done && feed && feed.rows) call('activityFeed').then((f) => { if (key === pfKey && f.rows) { feed = f; paintActivity(); } }).catch(() => {});
+        if (done && feed && feed.rows) call('activityFeed').then((f) => { if (key === pfKey && f.rows) { feed = f; paintActivity(); moved(); } }).catch(() => {});
         paintActivity();
       }
       if (actPending()) await new Promise((res) => setTimeout(res, 5000));
@@ -4000,16 +4004,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
     paintActivity();
   }
 });
-
-// the film of the rings behind the balance: still for people who asked for less motion, at rest while it is not seen
-const film = document.getElementById('rings');
-if (film) {
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const SEEN = ['home', 'welcome', 'unlock'];
-  const play = () => { if (!calm.matches && SEEN.includes(app.dataset.screen)) film.play().catch(() => {}); else film.pause(); };
-  new MutationObserver(play).observe(app, { attributes: true, attributeFilter: ['data-screen'] });
-  calm.addEventListener('change', play);
-}
 
 // Closed on Private or Chat and opened again within ten minutes: the wallet opens there again (0.10.0). Back on that page forgets it.
 // Not while a site waits for an answer, and not while the wallet is locked: those screens come first.

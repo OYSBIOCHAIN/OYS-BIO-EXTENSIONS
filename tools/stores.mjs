@@ -135,7 +135,7 @@ What is in the package
   src/private/ by build-private.mjs (Vue single-file components compiled at build time; nothing is compiled in the browser)
 - circuits/*.wasm: the WebAssembly programs of the private page, copied from src/private/circuits/ (their SHA-256 are in
   src/private/circuits.json, bundled into private.js)
-- icons/, fonts/, media/, popup.html, popup.css: copied from src/
+- icons/, fonts/, popup.html, popup.css: copied from src/
 
 No remote code is loaded: the proving keys the private page downloads are data, checked against a SHA-256 in the package.
 `;

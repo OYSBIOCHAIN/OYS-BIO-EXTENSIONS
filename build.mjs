@@ -10,7 +10,6 @@ const OUT = path.join(HERE, 'dist');
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'icons'), { recursive: true });
 fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true });
-fs.cpSync(path.join(SRC, 'media'), path.join(OUT, 'media'), { recursive: true });
 
 const STORE = process.argv.includes('--store');
 // hybrid signatures (ECDSA + ML-DSA-44) are in every build since 0.10.15, behind the runtime gate of core/pq-account.js (no build flag)

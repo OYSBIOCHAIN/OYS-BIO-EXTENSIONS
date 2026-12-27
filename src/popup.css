@@ -1,6 +1,6 @@
 /* OysBio Wallet, the night look (0.9.0): the forest at night of oys.bio, the explorer and the app, in the size of a
-   popup. One ground from edge to edge, light from above, content in quiet glass windows. The two rings of the logo,
-   one of metal and one of glass, hang as a chain behind the balance. The ivory button is the one thing to do on a
+   popup. One ground from edge to edge, light from above, content in quiet glass windows. Behind the balance your account
+   stands as one small station on the network's floor. The ivory button is the one thing to do on a
    screen; lime marks what is live and nothing else. */
 @font-face {
   font-family: "Host Grotesk";
@@ -38,6 +38,8 @@
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --ease: cubic-bezier(.2, .7, .2, 1);
   --shadow: inset 0 1px 0 rgba(232, 246, 236, .07), 0 18px 34px -26px rgba(0, 0, 0, .9);
+  /* a 64 px tile of blue noise at one or two levels of 255: it breaks up the steps of a slow gradient and is not seen as grain */
+  --dither: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAgMAAADXB5lNAAAADFBMVEX///////////8AAAD1GyhhAAAABHRSTlMAAQIB92BeuQAABCVJREFUeNoFwd9PGgccAPCvFoum4MAzovMQVzR7oatXj2IjNCLoYbzzF13Sh2vVuaUvutz1sGIUo5OGJpW56YN7sf4L4lx82JZI75ASYYKHyiJorWZmSZOJUGkTTfb5gP/uR9rKydV7SXPER5vVMOCgsPG2oehM6/uH2WjGAqvBlk2prtnILiNkc+ibE0AK38SOgpGKpMmx6vlMKQcqyVG4oOPVxA15it0agTf9J1797ZbtQnFYXeepqYYhVP+aj5Ufog3aKBqngmDNMqkK+eV1F4FrFm8zSTCSL+3su3wx/0j/Dl8vXwCVJ/5GlH2doNXLbvNuLh+YKEnV7lxd2+RUBte0+QDKD+8kwvNwoeiWymrS7RZg5/pFWvbK3ns/94TpndEBKmNlREoQVvJsXcHJ4WF49WFz8K3bOyYdrD4nKmU8+Ml4rYsjC/bUVyYMj5/ArXL5mSS0c15ntnavRRIs9JgSxL9YMVqZQadDFTINGAJGChGPy7JD2qyyLhUFwY6E8FaCsVpY1VJKWANy5bmhoQGtMkVqeUWJxQy4w+XeSGaPkQXSOcGPFcOonMc487bKlh8OWmlsDRCfp7OrVivkHGWS+lG3Fbx49BfDeDqiyKxN7EpSEWDVJtIptKhudq+bLVRxPXC8B/d3kOlce2XiIsc8hLK2OpEWTS8QDNX1NReE4deRClsohGl6UJ+F/O4yCWxe+ENQa4vPoqJLY7SqwLL/WEHSdHiVRQi9ZH8SFnGFxpdcodmNjz9gTosG6qYPzvYKKb5ZV5qzZXwO2PmnqHQaFdpmKa7EIGE3QKs8C5TNJZLxrhAZe1SFQT31/L9LzBWo/yQG2jdLNTA33tlkGQdvjeWLcLr+fhQoxUlZ/HqKE+KOmvmeplHI5ux/vHyC/Ny4f4MO1hxcA7kZawmEcUqQC2m7Bk/AwFfhGSPrfN/DqqXHbSo9CCx6akWnhD+PMn0xHtPCkqWC0/0WQWRofwMVGXSA5DSpNFgI77e4d+9OW2EAsoz1IoZnTfqg8JrjUrNQqfqS1N4qJorj9GLNlH8b8nGeamx5wSyTPl6RMBRArnJw4cFMsOrB73l4jpufAGK9lMSTh4ot89ijp3KbFaK9XNofULgC+Ha+kkkaoWGFpJdunrrJWeJArJTHoNO6oWAZ/4ZofRttnHJ8Dy135Y221B4SuafXdLnKeUj6shzuR1cL42jMS2biwJPzAfUoVvWsI3ssDxVogVChc2GpyDBnXfNRz9HfMOBwc4hTR2ElWuVSd/01wKsvg4/tj9sXl1xXksvRSyAMPY46WVMcZUtLPiGKVsiw5C3Pbo4j+Wa/tEhEoWL63nraiBfEnFcHouMvH0QdAr0TKDrXBX7qQztwCowHIwGZ56lzfEaqeea2fw7qScWPx9uiNI+68Mu2lpj/Admvy2mcYwawAAAAAElFTkSuQmCC");
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -45,22 +47,63 @@ html, body { margin: 0; }
 html { background: var(--ground); }
 body {
   position: relative; width: 380px; height: 580px; overflow: hidden; color: var(--ink);
-  background: radial-gradient(420px 260px at 50% -90px, #0d423c 0%, rgba(13, 66, 60, 0) 100%), linear-gradient(180deg, #05211e 0%, var(--ground) 62%);
+  background: var(--dither), radial-gradient(470px 300px at 50% -90px, rgba(13, 66, 60, 1) 0%, rgba(13, 66, 60, .962) 12.5%, rgba(13, 66, 60, .854) 25%, rgba(13, 66, 60, .691) 37.5%, rgba(13, 66, 60, .5) 50%, rgba(13, 66, 60, .309) 62.5%, rgba(13, 66, 60, .146) 75%, rgba(13, 66, 60, .038) 87.5%, rgba(13, 66, 60, 0) 100%), linear-gradient(180deg, #05211e 0%, #04201c 14%, #041b18 34%, #031714 52%, var(--ground) 72%);
   font: 14px/1.5 "Host Grotesk", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 #app { display: flex; flex-direction: column; height: 580px; position: relative; overflow: hidden; z-index: 1; }
 #app > * { position: relative; z-index: 1; }
 
-/* the chain of rings: a film of its own layer, so that a screen drawn again never starts it again. Black in the film is
-   nothing (screen); the edges fade into the ground. */
-#stage { position: absolute; inset: 0 0 auto 0; height: 240px; opacity: 0; transition: opacity .35s var(--ease); mix-blend-mode: screen; pointer-events: none;
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .25) 0, #000 74px, #000 150px, transparent 100%); mask-image: linear-gradient(180deg, rgba(0, 0, 0, .25) 0, #000 74px, #000 150px, transparent 100%); }
-#stage video { display: block; width: 380px; height: 240px; object-fit: cover; }
-body:has(#app[data-screen="home"]) #stage { opacity: .86; }
-body:has(#app[data-screen="welcome"]) #stage, body:has(#app[data-screen="unlock"]) #stage { opacity: 1; }
-body:has(#app[data-screen="privateDone"]) #stage { opacity: .3; }
-body:has(#net-sheet) #stage { opacity: .2; }
+/* the stage: your account as one small station on the network's floor (tools/make-stage.mjs draws it into popup.html). It is a
+   layer of its own, so that a screen drawn again never starts it again. Still SVG; only the lights move, by transform and
+   opacity, and only on the screens that show it. */
+#stage { position: absolute; inset: 0 0 auto 0; height: 290px; overflow: hidden; visibility: hidden; opacity: 0; transition: opacity .35s var(--ease), visibility 0s .35s; pointer-events: none; contain: strict;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .3) 0, #000 56px, #000 168px, transparent 280px); mask-image: linear-gradient(180deg, rgba(0, 0, 0, .3) 0, #000 56px, #000 168px, transparent 280px); }
+/* the words stand on the darker part of the ground */
+#stage::before { content: ""; position: absolute; left: -90px; top: 60px; width: 420px; height: 210px; background: radial-gradient(closest-side, rgba(3, 21, 19, .62) 40%, transparent); }
+#station { position: absolute; left: 100%; top: 0; width: 0; height: 0; transform: translate(-66px, 105px) scale(.86); transition: transform .6s var(--ease); }
+#station svg { position: absolute; left: 0; top: 0; overflow: visible; }
+#station .ln { stroke: #7fa79a; stroke-width: .9; stroke-linejoin: round; }
+#station path.ln:not([fill]) { fill: none; }
+#station .floor { fill: none; stroke-width: .8; opacity: .2; }
+#station .free { stroke-dasharray: 3 3.4; stroke-linecap: round; }
+#station .gl { fill: none; stroke: #062420; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#station .full { transition: opacity .3s ease; }
+#station .lock, #station .mine { transition: opacity .3s ease .15s; }
+#stage .full, #stage .lock, #stage .mine { opacity: 0; }
+body:has(#app:is([data-screen="home"], [data-screen="welcome"], [data-screen="unlock"])) #stage { opacity: 1; visibility: visible; transition: opacity .35s var(--ease); }
+/* no wallet yet: an empty place; locked: the padlock, and nothing moves; open: your wallet, and the line is live */
+body:has(#app[data-screen="welcome"]) #station { transform: translate(-63px, 134px) scale(1.2); }
+body:has(#app[data-screen="unlock"]) #station { transform: translate(-108px, 140px) scale(1.55); }
+/* a narrow side panel: smaller, above the words */
+@media (max-width: 359px) {
+  #station { transform: translate(-44px, 92px) scale(.72); }
+  body:has(#app[data-screen="welcome"]) #station { transform: translate(-44px, 88px) scale(.72); }
+}
+body:has(#app:not([data-screen="welcome"])) #stage .empty { opacity: 0; }
+body:has(#app:not([data-screen="welcome"])) #stage .full { opacity: 1; }
+body:has(#app[data-screen="unlock"]) #stage .lock, body:has(#app:not([data-screen="welcome"], [data-screen="unlock"])) #stage .mine { opacity: 1; }
+body:has(#net-sheet) #stage { opacity: .3; }
+/* the light on the line: a short streak inside a lane that lies on the floor under the station */
+.lane { position: absolute; left: 0; top: 0; width: 210px; height: 2px; margin: 9.2px 0 0 -105px; overflow: hidden; transform: rotate(27.97deg); }
+.lane .light { position: absolute; left: 0; top: 0; width: 30px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #d9f7e8); transform: translateX(-32px); }
+body:has(#app[data-screen="home"]) .lane:not(.in, .out) .light { animation: oys-pass 9s linear 1.2s 7; } /* about a minute, then the line rests: the side panel stays open for hours */
+@keyframes oys-pass { 0% { transform: translateX(-32px); opacity: 0; } 14% { opacity: 1; } 52%, 100% { transform: translateX(212px); opacity: 1; } }
+/* something true happened: coins came in (the light comes to the station) or left it */
+.lane.in, .lane.out { height: 3px; margin-top: 8.7px; }
+.lane.in .light, .lane.out .light { height: 3px; width: 44px; background: linear-gradient(90deg, transparent, var(--lime) 70%); transform: translateX(-46px); }
+#stage[data-sign] .lane:not(.in, .out) { visibility: hidden; }
+#stage[data-sign="in"] .lane.in .light { animation: oys-in 1.5s cubic-bezier(.3, .1, .4, 1) both; }
+#stage[data-sign="out"] .lane.out .light { animation: oys-out 1.5s cubic-bezier(.5, 0, .7, .6) .35s both; }
+@keyframes oys-in { 0% { transform: translateX(-46px); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateX(84px); opacity: 1; } }
+@keyframes oys-out { 0% { transform: translateX(84px); } 100% { transform: translateX(212px); } }
+#stage[data-sign="in"] .tile { animation: oys-hop .7s var(--ease) 1.15s both; }
+#stage[data-sign="out"] .tile { animation: oys-hop .6s var(--ease) both; }
+@keyframes oys-hop { 0%, 100% { transform: none; } 40% { transform: translateY(-5px); } }
+#stage .rim { transition: fill .4s ease; }
+#stage[data-sign="in"] .rim { fill: var(--lime); transition-delay: 1.15s; }
+#stage[data-sign="out"] .rim { fill: var(--lime); }
+@media (prefers-reduced-motion: reduce) { #station, #stage * { transition: none; animation: none !important; } }
 
 h1 { font-size: 22px; line-height: 1.15; margin: 0 0 6px; font-weight: 500; letter-spacing: -.025em; text-wrap: balance; }
 h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; letter-spacing: -.005em; }
@@ -94,7 +137,7 @@ a { color: var(--brand); }
 /* lime marks the live state only: the network the wallet is on */
 .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 3px rgba(185, 240, 85, .16); }
 
-/* welcome and unlock: the rings take the upper half, the greeting stands at the left under the logo */
+/* welcome and unlock: the station takes the upper half, the greeting stands at the left under the logo */
 .hero { display: flex; flex-direction: column; height: 246px; padding: 12px 4px 0; }
 .hero .stacked { width: 172px; height: auto; display: block; }
 .kicker { margin: 8px 0 0 2px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
@@ -124,12 +167,12 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .acct svg.ic { width: 13px; height: 13px; opacity: .7; }
 .acct-wallet { font-weight: 450; color: var(--muted); }
 .acct-wallet::after { content: "·"; margin-left: 7px; }
-.balance { display: flex; align-items: baseline; margin-top: auto; font-size: 46px; font-weight: 500; letter-spacing: -.045em; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 2px 22px rgba(3, 21, 19, .9), 0 0 2px rgba(3, 21, 19, .5); white-space: nowrap; }
+.balance { display: flex; align-items: baseline; margin-top: auto; font-size: 46px; font-weight: 500; letter-spacing: -.045em; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .balance small { font-size: 16px; font-weight: 500; color: var(--t2); margin-left: 8px; letter-spacing: -.01em; }
 .balance:has([data-size="m"]) { font-size: 38px; }
 .balance:has([data-size="s"]) { font-size: 31px; }
 .balance:has([data-size="xs"]) { font-size: 26px; flex-wrap: wrap; }
-.wallet-card .fiat { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; margin-top: 3px; font-size: 13.5px; font-weight: 500; color: var(--t2); font-variant-numeric: tabular-nums; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); }
+.wallet-card .fiat { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; margin-top: 3px; font-size: 13.5px; font-weight: 500; color: var(--t2); font-variant-numeric: tabular-nums; }
 .wallet-card .muted-band { color: var(--muted); font-weight: 400; }
 .wallet-card .fiat .chg { font-size: 12.5px; }
 .addr-row { display: flex; align-items: center; gap: 8px; margin: 5px 0 0 -8px; min-height: 26px; }
@@ -178,7 +221,7 @@ a.action { text-decoration: none; }
 .small-facts li span { font-size: 11.5px; }
 .actions.three { grid-template-columns: repeat(3, 1fr); }
 
-/* the holdings: one sheet from edge to edge that the rings' light falls on */
+/* the holdings: one sheet from edge to edge */
 #app[data-screen="home"] .holdings { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0; background: linear-gradient(180deg, rgba(14, 54, 48, .86), rgba(5, 28, 25, .6)); box-shadow: inset 0 1px 0 rgba(232, 246, 236, .08); }
 #app[data-screen="home"] .tabs { margin: 0 14px; }
 #app[data-screen="home"] .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 2px 14px 10px; background: none; border: 0; border-radius: 0; box-shadow: none; }
@@ -350,7 +393,7 @@ img.av.coin { object-fit: cover; box-shadow: none; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 0; }
 .nft { border: 1px solid var(--line); padding: 0; border-radius: 16px; overflow: hidden; cursor: pointer; font: inherit; text-align: left; color: #fff; display: flex; flex-direction: column; transition: transform .2s var(--ease); }
 .nft:hover { transform: translateY(-2px); }
-.nft-art { height: 96px; display: grid; place-items: center; font-size: 22px; font-weight: 650; background: radial-gradient(circle at 30% 20%, rgba(255, 255, 255, .22), transparent 60%); }
+.nft-art { height: 96px; display: grid; place-items: center; font-size: 22px; font-weight: 650; background: radial-gradient(circle at 30% 20%, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, .212) 9%, rgba(255, 255, 255, .188) 18%, rgba(255, 255, 255, .152) 27%, rgba(255, 255, 255, .11) 36%, rgba(255, 255, 255, .068) 45%, rgba(255, 255, 255, .032) 54%, rgba(255, 255, 255, .008) 63%, rgba(255, 255, 255, 0) 72%); }
 .nft-meta { background: rgba(3, 21, 19, .72); padding: 8px 10px; font-size: 12px; display: block; width: 100%; }
 .nft-meta b, .nft-meta span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nft-meta span { opacity: .75; }
@@ -427,7 +470,7 @@ img.av.coin { object-fit: cover; box-shadow: none; }
 .s-pick .mono { font-size: 11.5px; }
 /* the review */
 .rev { padding: 0; overflow: hidden; }
-.rev-sum { padding: 14px 16px 14px; text-align: center; background: radial-gradient(220px 110px at 50% 0, rgba(169, 233, 201, .13), transparent); }
+.rev-sum { padding: 14px 16px 14px; text-align: center; background: radial-gradient(250px 100% at 50% 0, rgba(169, 233, 201, .13) 0%, rgba(169, 233, 201, .125) 12.5%, rgba(169, 233, 201, .111) 25%, rgba(169, 233, 201, .09) 37.5%, rgba(169, 233, 201, .065) 50%, rgba(169, 233, 201, .04) 62.5%, rgba(169, 233, 201, .019) 75%, rgba(169, 233, 201, .005) 87.5%, rgba(169, 233, 201, 0) 100%); }
 .rev-sum .av, .rev-sum .nic { width: 36px; height: 36px; margin: 0 auto 8px; }
 .rev-sum b { display: block; font-size: 34px; font-weight: 500; letter-spacing: -.04em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .rev-sum b small { font-size: 16px; color: var(--t2); letter-spacing: 0; margin-left: 7px; font-weight: 500; }
@@ -491,7 +534,7 @@ html.in-tab { background: #020d0c; min-height: 100%; }
 html.in-tab body { margin: 48px auto; border-radius: 24px; border: 1px solid var(--line); box-shadow: var(--shadow); }
 
 /* the buttons at the end of a screen stay in view when the content above is taller than the popup */
-.pad > .row:last-child { position: sticky; bottom: 0; z-index: 2; padding-top: 12px; background: linear-gradient(to bottom, transparent, var(--bg) 12px); box-shadow: 0 14px 0 var(--bg); }
+.pad > .row:last-child { position: sticky; bottom: 0; z-index: 2; padding-top: 12px; background: linear-gradient(to bottom, rgba(4, 29, 26, 0), rgba(4, 29, 26, .146) 3px, rgba(4, 29, 26, .5) 6px, rgba(4, 29, 26, .854) 9px, var(--bg) 12px); box-shadow: 0 14px 0 var(--bg); }
 /* nothing to fade when the screen has room */
 .pad:not(.tall) > .row:last-child { background: none; box-shadow: none; }
 
@@ -565,7 +608,7 @@ label .link { font-size: 11.5px; margin-left: 6px; }
 
 #app > .sheet-wrap { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; justify-content: flex-end; }
 .scrim { position: absolute; inset: 0; border: 0; padding: 0; margin: 0; background: rgba(2, 16, 14, .58); cursor: default; animation: oys-fade .18s ease-out; }
-.sheet { position: relative; display: flex; flex-direction: column; height: calc(100% - 26px); background: linear-gradient(180deg, #0a2d29, #05201d); border-radius: 24px 24px 0 0; border-top: 1px solid rgba(232, 246, 236, .14); box-shadow: 0 -24px 60px -20px rgba(0, 0, 0, .9); animation: oys-rise .22s cubic-bezier(.2, .8, .2, 1); }
+.sheet { position: relative; display: flex; flex-direction: column; height: calc(100% - 26px); background: linear-gradient(180deg, #0a2d29, #05201d); border-radius: 24px 24px 0 0; border-top: 1px solid rgba(232, 246, 236, .14); box-shadow: 0 -24px 60px -24px rgba(0, 8, 7, .65); animation: oys-rise .22s cubic-bezier(.2, .8, .2, 1); }
 .sheet::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line-strong); }
 .sheet-head { position: relative; display: flex; align-items: center; justify-content: center; padding: 20px 52px 12px; }
 .sheet-head h2 { margin: 0; font-size: 16px; font-weight: 550; letter-spacing: -.01em; }
@@ -751,13 +794,12 @@ details.calldata pre.msg { margin-top: 8px; max-height: 140px; }
 html.in-panel, html.in-panel body { width: 100%; height: 100%; }
 html.in-panel body { width: 100%; min-width: 320px; height: 100vh; }
 html.in-panel #app { height: 100vh; }
-html.in-panel #stage video { width: 100%; }
 
 /* One wallet (0.10.8): the account and its quantum vault as one OYS figure; a tap shows the two parts */
 .balance .bal-coin { width: .62em; height: .62em; margin-right: 10px; align-self: center; flex: none; }
 button.balance.tot { background: none; border: 0; padding: 0; color: inherit; font-family: inherit; cursor: pointer; text-align: left; }
 button.balance.tot:focus-visible { outline: 2px solid var(--lime, #c8f26b); outline-offset: 3px; border-radius: 8px; }
-.wallet-card .split { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; margin-top: 2px; max-width: 100%; font-size: 12px; font-weight: 500; color: var(--t2); white-space: normal; text-shadow: 0 1px 12px rgba(3, 21, 19, .95); font-variant-numeric: tabular-nums; }
+.wallet-card .split { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; margin-top: 2px; max-width: 100%; font-size: 12px; font-weight: 500; color: var(--t2); white-space: normal; font-variant-numeric: tabular-nums; }
 .wallet-card .split > span { white-space: nowrap; }
 .mini-coin { position: relative; display: inline-flex; flex: none; width: 14px; height: 14px; }
 .mini-coin img { width: 14px; height: 14px; }
@@ -829,9 +871,9 @@ button.btn.pq-move { margin-top: 4px; }
 .split-q:hover { color: var(--ink); }
 /* 0.10.15: Welcome and Unlock carry "| Wallet" inline, as every other screen does */
 .hero .brand { margin: 0; }
-/* the Total and the account/vault line stay readable over the rings */
-.balance small { color: var(--ink); text-shadow: 0 1px 2px rgba(3, 21, 19, .95), 0 1px 14px rgba(3, 21, 19, .95); }
-.wallet-card .split, .wallet-card .fiat { color: var(--ink); text-shadow: 0 1px 2px rgba(3, 21, 19, .95), 0 1px 14px rgba(3, 21, 19, .95); }
+/* the Total and the account/vault line in full ink */
+.balance small { color: var(--ink); }
+.wallet-card .split, .wallet-card .fiat { color: var(--ink); }
 /* a main button that cannot be pressed yet (Take this name, Review…) clearly looks it: an outline, no ivory */
 button.btn:not(.ghost):disabled, button.btn:not(.ghost):disabled:hover { opacity: 1; background: transparent; color: var(--muted); border: 1px dashed rgba(232, 246, 236, .26); box-shadow: none; cursor: not-allowed; }
 /* small links and icon buttons: at least 32 px tall to tap, without moving the layout */
@@ -915,11 +957,11 @@ a[href*="wallet-privacy"] { padding-block: 9px; }
 #app[data-screen="quantum"] .actions.three { padding: 0; }
 #app[data-screen="quantum"] .action { gap: 5px; }
 #app[data-screen="quantum"] .action .fi { width: 42px; height: 42px; }
-/* Receive with a name and Welcome fit one screen; "Wallet" stays readable over the rings */
+/* Receive with a name and Welcome fit one screen */
 .qr-card:has(.r-oname) { padding: 14px 16px 12px; }
 .qr-card:has(.r-oname) .qr { width: 164px; height: 164px; margin-bottom: 10px; }
 #app[data-screen="welcome"] .hero { height: 190px; margin-bottom: 6px; }
-.hero .brand .product { color: var(--ink); text-shadow: 0 1px 8px rgba(3, 26, 23, .9); }
+.hero .brand .product { color: var(--ink); }
 /* Home follow-ups: the card grows instead of squeezing the account button; the total is a 32 px target;
    the OYS line "In the account · +X in vault" wraps instead of being cut */
 .wallet-card { height: auto; min-height: 158px; }

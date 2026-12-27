@@ -10,6 +10,12 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { bridgeInfo, fitsAsset, bridgePrepare } = await import('../src/core/bridge.js');
 const { PINS } = await import('../src/core/pins.js');
+const { sha256 } = await import('@noble/hashes/sha2');
+const { bytesToHex, utf8ToBytes } = await import('@noble/hashes/utils');
+
+// The pins keep the service address and the asset ids as their SHA-256 (OYS-741), so the tests pin names of their own.
+const API = 'https://quotes.example', assetName = (id) => `example:${id}`, sha = (s) => bytesToHex(sha256(utf8ToBytes(s)));
+{ const p = PINS[69797].xchain; assert.match(p.apiHash, /^[0-9a-f]{64}$/); p.apiHash = sha(API); for (const id of Object.keys(p.assetHashes)) p.assetHashes[id] = sha(assetName(id)); }
 
 test('the bridge code shared with the app is the app\'s own files (full project only)', (t) => {
   const app = path.join(HERE, '..', '..', 'explorer', 'web', 'src', 'lib');
@@ -38,9 +44,9 @@ test('addresses fit the destination: EVM, Solana, TRON, Dogecoin', () => {
 function xchainInfo(over = {}) {
   const p = PINS[69797].xchain;
   return {
-    enabled: true, chainId: 69797, router: 'Intents', api: p.api, confidentiality: p.confidentiality, feeBps: p.feeBps, feeRecipient: p.feeRecipient, maxLossBps: 500, quoteTtlSec: 3600,
-    standard: { routers: ['relay', 'across', 'debridge', 'near'] },
-    assets: Object.entries(p.assets).map(([id, asset]) => ({ id, asset, chain: id.startsWith('base') ? 'Base' : id.startsWith('sol') ? 'Solana' : 'Other', symbol: 'X', decimals: 18, evm: !!PINS[69797].xchain.standard.assets[id].chainId, chainId: PINS[69797].xchain.standard.assets[id].chainId || null, token: (p.tokens || {})[id] || null })),
+    enabled: true, chainId: 69797, router: 'Intents', api: API, confidentiality: p.confidentiality, feeBps: p.feeBps, feeRecipient: p.feeRecipient, maxLossBps: 500, quoteTtlSec: 3600,
+    standard: { routers: ['relay', 'across', 'debridge', 'intents', 'another'] },
+    assets: Object.keys(p.assetHashes).map((id) => ({ id, asset: assetName(id), chain: id.startsWith('base') ? 'Base' : id.startsWith('sol') ? 'Solana' : 'Other', symbol: 'X', decimals: 18, evm: !!PINS[69797].xchain.standard.assets[id].chainId, chainId: PINS[69797].xchain.standard.assets[id].chainId || null, token: (p.tokens || {})[id] || null })),
     ...over,
   };
 }
@@ -50,7 +56,7 @@ test('bridge info: the built-in service and assets accepted; another fee recipie
   answering(xchainInfo());
   const ok = await bridgeInfo();
   assert.equal(ok.enabled, true);
-  assert.deepEqual(ok.routers, ['relay', 'across', 'debridge', 'intents'], 'the wire id near is called intents inside');
+  assert.deepEqual(ok.routers, ['relay', 'across', 'debridge', 'intents'], 'a router this wallet does not know is not offered');
   const base = ok.assets.find((a) => a.id === 'base-usdc');
   assert.equal(base.chainId, 8453);
   assert.equal(base.token, '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');
@@ -58,9 +64,11 @@ test('bridge info: the built-in service and assets accepted; another fee recipie
   answering(xchainInfo({ feeRecipient: '0x' + '66'.repeat(20) }));
   assert.equal((await bridgeInfo()).enabled, false);
   const evil = xchainInfo();
-  evil.assets[0] = { ...evil.assets[0], asset: 'nep141:evil.near' };
+  evil.assets[0] = { ...evil.assets[0], asset: 'example:evil' };
   answering(evil);
   assert.equal((await bridgeInfo()).enabled, false);
+  answering(xchainInfo({ api: 'https://quotes.example.org' }));
+  assert.equal((await bridgeInfo()).enabled, false, 'another service is refused');
 });
 
 test('prepare: refused before any quote for a non-EVM origin, the same asset, no amount or an address of another chain', async () => {
