@@ -2,6 +2,8 @@
   <a href="https://wallet.oys.bio"><img src=".github/assets/oysbio-wallet-github-banner.png" alt="OysBio Wallet: your keys stay in your browser. Every request explained in words." width="100%"></a>
 </p>
 
+<h3 align="center">$OYS - Powering a healthier world</h3>
+
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/oysbio-wallet/ehlhmoebnkcbjifpooeaalihnacjoodc"><img src=".github/assets/pill-addchrome.png" alt="Add to Chrome" height="40"></a>&nbsp;
   <a href="https://wallet.oys.bio"><img src=".github/assets/pill-site.png" alt="wallet.oys.bio" height="40"></a>&nbsp;
