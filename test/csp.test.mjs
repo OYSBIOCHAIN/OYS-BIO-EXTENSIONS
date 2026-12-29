@@ -1,7 +1,7 @@
-// OYS-825 (wallet 0.10.10): the extension pages carry their own Content-Security-Policy, stricter than the manifest's.
-// The manifest keeps `connect-src https:` because the background worker reads the RPC a user adds; the popup talks only to
-// the background, and the private page only to the API of the two OysBio explorers and (0.10.16) to the public RPC of the two
-// OysBio networks, for the anchor contract of the private service (test/anchor.test.mjs).
+// the extension pages carry their own Content-Security-Policy, stricter than the manifest's.
+// The manifest keeps `connect-src https:` because the background worker reads the RPC a user adds; the popup talks only to the
+// background, and the private page only to the API of the two OysBio explorers and to the public RPC of the two OysBio networks,
+// for the anchor contract of the private service (test/anchor.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

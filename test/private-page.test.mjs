@@ -46,8 +46,7 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
     await buildPrivate(out, { bundle: true, minify: true, target: 'chrome111', legalComments: 'none', define: {} });
     for (const f of ['private.html', 'private.js', 'private.css', 'private-worker.js']) assert.ok(fs.statSync(path.join(out, f)).size > 200, f);
     const page = read(out, 'private.html');
-    // the policy names the two explorers and the two RPC nodes it may read (OYS-825; the nodes for the anchor check, 0.10.16); nothing else
-    // in the page names another site
+    // the policy names the two explorers and the two RPC nodes it may read; nothing else in the page names another site
     assert.match(page, /<meta http-equiv="Content-Security-Policy" content="[^"]*connect-src 'self' https:\/\/explorer\.oys\.bio https:\/\/explorer-testnet\.oys\.bio https:\/\/rpc\.oys\.bio https:\/\/testnet-rpc\.oys\.bio">/);
     const html = page.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
     assert.doesNotMatch(html, /https?:\/\/|\son[a-z]+=|<script(?![^>]*src=)/i);
@@ -58,7 +57,7 @@ test('the build: no code from elsewhere, nothing that a strict page would refuse
 test('a long list is not cut off by the lock of the wallet: work on the page and every proof count as use', () => {
   const prover = code(read(PAGE, 'prover.js')), w = code(read(PAGE, 'wallet.js')), bg = code(read(WALLET, 'src', 'background.js'));
   assert.match(prover, /open = setInterval\(stay, 21_000\), limit = setTimeout\(.*PROVE_LIMIT\);\s+stay\(\);/); assert.match(prover, /finally\(\(\) => \{ clearInterval\(open\); clearTimeout\(limit\); \}\)/);
-  assert.match(prover, /PROVE_LIMIT = \d+ \* 60_000/); // WC5: a stalled key download ends, so it cannot keep the wallet unlocked
+  assert.match(prover, /PROVE_LIMIT = \d+ \* 60_000/); // a stalled key download ends, so it cannot keep the wallet unlocked
   assert.match(read(PAGE, 'Page.vue'), /\['pointerdown', 'keydown'\]\) addEventListener\(e, \(\) => \{ stay\(\); remember\(\); \}/);
   assert.match(w, /if \(!wallet\.unlocked \|\| Date\.now\(\) - asked < 20_000\) return;/); // nothing is asked of a locked wallet
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/); // and a wallet whose time is over locks before it counts the use
@@ -83,8 +82,8 @@ test('WP1: the side-panel button asks before it closes the window while a list i
   assert.match(v, /function toSide\(\) \{\s*if \(!mayLeave\(\)\) return;/);
 });
 
-// OYS-932 (0.10.11): the prover worker checks every circuit file against SHA-256 values fixed in its own build (shielded-pins.js),
-// and those values are the wallet's own circuits.json, so a changed file is refused even when a list beside it was changed too.
+// the prover worker checks every circuit file against SHA-256 values fixed in its own build (shielded-pins.js), and those values
+// are the wallet's own circuits.json, so a changed file is refused even when a list beside it was changed too.
 test('the worker pins the circuit files, and the pins are the ones of circuits.json', async () => {
   assert.ok(FILES.includes('lib/shielded-pins.js'));
   const { SHIELDED_PINS, PINNED_SHA256 } = await import(new URL('../src/private/app/lib/shielded-pins.js', import.meta.url));

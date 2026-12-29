@@ -25,7 +25,7 @@ const OUT = {
   store: `oysbio-wallet-${version}-store.zip`,
   firefox: `oysbio-wallet-${version}-firefox.zip`,
   'firefox-source': `oysbio-wallet-${version}-firefox-source.zip`,
-  // since 4 Dec 2026 the wallet is offered through the stores alone, so this package never goes to the website
+  // the wallet is offered through the store alone, so this package never goes to the website
   site: `oysbio-wallet-${version}.zip`,
 };
 

@@ -1,7 +1,7 @@
-// OysBio Mail in the wallet: the reading half of the OysBio Mail server copy of mail-crypto.mjs (the wallet mail design 2, 3, 3.5).
+// OysBio Mail in the wallet: the reading half of mail-panel/server/shared/mail-crypto.mjs (WALLET-MAIL-SPEC.md 2, 3, 3.5).
 //
 // A copy, not a new design. Every function below has the body of the function of the same name in that file, character for
-// character (test/mail-inbox.test.mjs compares them with test/ref/mail-crypto.mjs, and that copy with the mail server file
+// character (test/mail-inbox.test.mjs compares them with test/ref/mail-crypto.mjs, and that copy with the mail-panel file
 // when it is next to the wallet), with three differences only:
 //   - inflateBounded uses the browser's DecompressionStream('deflate-raw') instead of fflate (the wallet has no fflate), and
 //     stops reading as soon as the output passes the bound, so a deflate bomb ends near MAX_JSON as before;
@@ -523,7 +523,7 @@ export function continuationOk(part0, part, i) {
   }
 }
 
-// ---- finding my mail in a public feed of part-0 heads (like OysBio Chat) ----
+// finding my mail in a public feed of part-0 heads (like OysBio Chat)
 /**
  * Read the public head of part 0, shape checks only (no keys): part0 is the full 8192-byte part 0, or its first HEAD_SCAN
  * (1199) bytes or more, so a feed may serve just the start (head and both view tags). Bytes or hex.

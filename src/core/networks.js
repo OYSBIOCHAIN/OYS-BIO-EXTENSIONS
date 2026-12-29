@@ -1,10 +1,9 @@
 import { defineChain } from 'viem';
 
-// The networks the wallet knows. OysBio Chain (mainnet and testnet) has the OysBio explorer behind it: token list,
-// NFTs, history, approvals and OysBio DeFi. The other EVM networks (Ethereum, its L2s and BNB Chain, since 0.5.0 of
-// 30 November 2026) are read and used straight through their RPC: the coin, the tokens
-// you add, sending, and sites that ask for them. Every RPC can be replaced, and other EVM networks can be added.
-// dex: the OysBio DeFi contracts this wallet trusts on each OysBio network (router, factory, WOYS) and the app's address.
+// The networks the wallet knows. OysBio Chain (mainnet and testnet) has the OysBio explorer behind it: token list, NFTs, history,
+// approvals and OysBio DeFi. The other EVM networks are read and used straight through their RPC: the coin, the tokens you add,
+// sending, and sites that ask for them. Every RPC can be replaced, and other EVM networks can be added. dex: the OysBio DeFi
+// contracts this wallet trusts on each OysBio network (router, factory, WOYS) and the app's address.
 // They are fixed here on purpose: the wallet refuses an explorer that names other contracts.
 export const NETWORKS = {
   mainnet: {
@@ -62,17 +61,16 @@ export function checkCustomNetwork({ name, rpc, chainId, symbol, explorer }, { f
   if (Object.values(NETWORKS).some((n) => n.id === id)) throw new Error('This network is built into the wallet: change its RPC under Networks instead.');
   const nm = String(name || '').trim().replace(/[<>"'`]/g, '').replace(/\s+/g, ' ');
   if (!nm || nm.length > 32) throw new Error('Enter a network name of up to 32 characters.');
-  // Latin letters, digits and a few signs only: a Cyrillic "Е" or a zero-width character could otherwise make a name
-  // look exactly like a built-in one (audit 3 Dec 2026)
+  // Latin letters, digits and a few signs only: a Cyrillic "Е" or a zero-width character could otherwise make a name look exactly
+  // like a built-in one
   if (!/^[A-Za-z0-9 .,()\-_+#&/]+$/.test(nm)) throw new Error('Use Latin letters, digits and spaces in the network name.');
-  // a network added by a site or by hand cannot take the name of a built-in one (audit 1 Dec 2026: "Base" on another
-  // chain ID would look like Base in the network picker), nor that name with "Mainnet", "Network" or "Chain" added
-  // (audit 3 Dec 2026: "Ethereum Mainnet"), nor the OysBio name at all
+  // a network added by a site or by hand cannot take the name of a built-in one, nor that name with "Mainnet", "Network" or
+  // "Chain" added, nor the OysBio name at all
   const taken = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const bare = (s) => taken(s).replace(/(mainnet|network|chain|one|rpc|official)/g, '');
   if (/oysbio|oysblo|oys810|0ysbio/.test(taken(nm))) throw new Error('Only the networks built into the wallet carry the OysBio name. Choose another name.');
   if (Object.values(NETWORKS).some((n) => [n.name, n.short].some((x) => taken(x) === taken(nm) || (bare(x) && bare(x) === bare(nm))))) throw new Error('This name belongs to a network built into the wallet. Choose another name.');
-  // a site may not point the wallet at a node on this computer; the user can, by hand (audit 3 Dec 2026)
+  // a site may not point the wallet at a node on this computer; the user can, by hand
   if (fromSite && /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(String(rpc || '').trim())) throw new Error('A site cannot add a network that uses a node on this computer. Add it by hand under Networks if you run that node.');
   const sym = String(symbol || '').trim().toUpperCase();
   if (!/^[A-Z0-9.]{1,8}$/.test(sym)) throw new Error('Enter the coin symbol: up to 8 letters or digits, for example POL.');

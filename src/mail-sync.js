@@ -1,14 +1,20 @@
-// OysBio Mail state in the wallet (0.10.22): what a letter of the Email tab became in OysBio Mail (read, starred, in Trash, deleted),
-// and what the user changes in the wallet, sent back. The rules are in core/mail-sync.js; the letters themselves still come from the
+// OysBio Mail state in the wallet: what a letter of the Email tab became in OysBio Mail (read, starred, in Trash, deleted), and
+// what the user changes in the wallet, sent back. The rules are in core/mail-sync.js; the letters themselves still come from the
 // chain only (mail-watch.js), and nothing of a letter is sent.
 //   - The one host asked is email.oys.bio: POST /api/wallet-state/query and /api/wallet-state/update, with no cookie (credentials
-//     omitted), nothing cached, no referrer. A request carries the account's address, the time, a random nonce, the ids of letters
-//     for an update, and the account's signature of a text bound to email.oys.bio (core/mail-sync.js stateText); the answer is the
+//     omitted), nothing cached, no referrer. A request carries the account's address, the time, a random nonce, the ids of
+//     letters
+//     for an update, and the account's signature of a text bound to email.oys.bio (core/mail-sync.js stateText); the answer is
+//     the
 //     state of the account's letters. The signature is made here with the unlocked account's own key, with no window.
-//   - Only for the selected account whose Email tab was opened once, only when "Sync with OysBio Mail" is on (Settings, Notifications),
-//     only while the mail watch runs (the alarm of every minute) or the Email tab is on view: a query at most once a minute; changes
-//     a few seconds after the last click. Errors are silent: the wallet waits longer each time and the chain's list stays as it is.
-//   - Kept per account, sealed with the key of the wallet's password under a name that is not the address: the last state the server
+//   - Only for the selected account whose Email tab was opened once, only when "Sync with OysBio Mail" is on (Settings,
+//     Notifications),
+//     only while the mail watch runs (the alarm of every minute) or the Email tab is on view: a query at most once a minute;
+//     changes
+//     a few seconds after the last click. Errors are silent: the wallet waits longer each time and the chain's list stays as it
+//     is.
+//   - Kept per account, sealed with the key of the wallet's password under a name that is not the address: the last state the
+//     server
 //     gave for the letters of the tab, and the changes not sent yet. It is gone with a reset; a new password seals it again.
 import * as ms from './core/mail-sync.js';
 import { MAIL_NET } from './core/mail-inbox.js';

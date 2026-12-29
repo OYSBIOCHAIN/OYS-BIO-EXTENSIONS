@@ -17,14 +17,13 @@ const size = (v) => { const x = big(v); return x == null ? MOST : x; };
 const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]).map((x) => (x && typeof x === 'object' ? x : {}));
 
 /** { lines: [html], more: number } of what a signature gives away; no lines when nothing is known about it. */
-// Only the fields that the types name are signed; anything else in the message is decoration and must not choose the words
-// (internal review, 21 December 2026, M3: an extra "allowed": false made an unlimited permit read "Takes back the permission").
+// Only the fields that the types name are signed; anything else in the message is decoration and must not choose the words.
 // Every level is cut to its own type, the structs inside the message too; without types nothing is known.
 function only(types, type, v, depth = 0) {
   if (depth > 40 || v == null) return v; // 40: a Seaport BulkOrder tree can be 24 levels deep and its orders sit below
   const arr = /^(.*)\[\d*\]$/.exec(type);
-  // every entry: the summary sorts by risk, so an unlimited one at place 1001 is named first all the same (final audit
-  // 21 Dec 2026, CL5); the size is bounded by MAX_TYPED
+  // every entry: the summary sorts by risk, so an unlimited one at place 1001 is named first all the same; the size is bounded by
+  // MAX_TYPED
   if (arr) return Array.isArray(v) ? v.map((x) => only(types, arr[1], x, depth + 1)) : undefined;
   const fields = Object.prototype.hasOwnProperty.call(types, type) && Array.isArray(types[type]) ? types[type] : null;
   if (!fields) return typeof v === 'object' ? undefined : v; // a plain value, never an object of a type nobody named
@@ -41,7 +40,7 @@ function signedPart(t) {
 }
 // a Seaport amount: from startAmount to endAmount over the life of the order
 // which items of a Seaport offer: itemType 0 and 1 are coins and tokens, 2 and 3 one NFT, 4 and 5 any NFT of a group, where
-// criteria 0 means any item of the collection (final audit 21 Dec 2026, CI6)
+// criteria 0 means any item of the collection
 const which = (x) => {
   const t = Number(x.itemType), id = esc(String(x.identifierOrCriteria ?? '?').slice(0, 80));
   if (t === 0 || t === 1) return '';
@@ -74,7 +73,7 @@ export function permitLines(t, most = 40) {
     lines = [html`Sends ${amount(m.value)} of the token ${address(d.verifyingContract)} from ${address(m.from)} to ${address(m.to)}.`];
   } else if (type === 'OrderComponents') {
     lines = orderLines(m);
-  } else if (type === 'BulkOrder') { // Seaport: a tree of up to 2^24 orders signed at once; every real order in it gets its words (WC6)
+  } else if (type === 'BulkOrder') { // Seaport: a tree of up to 2^24 orders signed at once; every real order in it gets its words
     lines = leaves(m.tree).filter((o) => list(o.offer).length || list(o.consideration).length).flatMap(orderLines);
   } else if (type === 'SafeTx') {
     lines = [html`A transaction of the multisig ${address(d.verifyingContract)}: calls ${address(m.to)} and sends <b>${esc(String(m.value ?? '?').slice(0, 80))}</b> (smallest units of the coin) with it.`,

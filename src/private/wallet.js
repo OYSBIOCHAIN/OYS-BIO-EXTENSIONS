@@ -1,7 +1,8 @@
-// The wallet, for its own pages (Private and Chat). The pages of the app ask a wallet through its provider; here the same questions go to the
-// background of this extension. The background signs only what these pages may ask for (background.js, "the pages inside the wallet"): the
-// fixed key text of version 2, the registration of the private address, the way back of what waits or comes from version 1, a payment to the
-// private vault, and for the chat (0.10.0) its fixed key text and the two calls of the chat contract of this network (publish a key, send).
+// The wallet, for its own pages (Private and Chat). The pages of the app ask a wallet through its provider; here the same
+// questions go to the background of this extension. The background signs only what these pages may ask for (background.js, "the
+// pages inside the wallet"): the fixed key text of version 2, the registration of the private address, the way back of what waits
+// or comes from version 1, a payment to the private vault, and for the chat its fixed key text and the two calls of the chat
+// contract of this network (publish a key, send).
 import { reactive } from 'vue';
 import { hexToString } from 'viem';
 import { NET } from './net.js';
@@ -79,17 +80,19 @@ export async function signTypedData(json) {
   if (!yes) throw new Error('You cancelled. Nothing was signed.');
   return (await ui('pvOrder', { ...at(), typed: json, sign: true })).signature;
 }
-// a transaction to the chat contract of this network, or a payment to its private vault: nothing else, also when the explorer names another
-// contract (internal review 21 Dec 2026)
+// a transaction to the chat contract of this network, or a payment to its private vault: nothing else, also when the explorer
+// names another contract
 const VAULT = String((PRIVATE[NET.chainId] || {}).vault || '').toLowerCase();
+// expect: the account the page made this for (a message is sealed for its sender); another account chosen meanwhile sends nothing
 export const sendTransaction = (tx) => {
   const to = String(tx.to || '').toLowerCase();
+  if (tx.expect && String(tx.expect).toLowerCase() !== wallet.account) return Promise.reject(new Error('The wallet uses another account now. Nothing was sent. Open this again with the account it was made for.'));
   if (to === NET.chat) return chatTransaction(tx);
   if (VAULT && to === VAULT) return vaultPayment(tx);
   return Promise.reject(new Error('This page sends only to the chat contract and the private vault of this network. Nothing was sent.'));
 };
 async function chatTransaction({ data, value = 0n }) {
-  // the account shown is the one that sends: another account chosen meanwhile is refused (internal review 21 Dec 2026)
+  // the account shown is the one that sends: another account chosen meanwhile is refused
   const owner = wallet.account, v = BigInt(value || 0), q = await ui('ctQuote', { network: NET.key, owner, data, value: v.toString() });
   const coins = v > 0n ? `${q.amount} ${NET.symbol}` : '';
   if (!q.enough) throw new Error(`Not enough ${NET.symbol} for ${coins ? 'the amount and ' : ''}the network fee. Nothing was sent.`);
@@ -112,7 +115,7 @@ async function vaultPayment({ value }) {
     note: 'Your address and the amount are public.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
-  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it (W6)
+  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
 }
 export async function waitForReceipt(hash, { isStopped = () => false } = {}) {
   for (let i = 0; i < 60 && !isStopped(); i++) {

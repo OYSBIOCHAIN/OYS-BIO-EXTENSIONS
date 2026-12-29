@@ -1,6 +1,6 @@
-// OysBio hybrid accounts (wallet 0.10.15, shown only where the network's fork is active): transactions of type 0x50 signed with both an ML-DSA-44 key
-// and the ordinary secp256k1 key of the account. The node side is docs/hybrid-pq-accounts.md in the chain repo and
-// branch lab/pq-accounts of the node; test/pqtx.test.mjs checks byte parity with the Go node.
+// OysBio hybrid accounts (shown only where the network's fork is active): transactions of type 0x50 signed with both an ML-DSA-44
+// key and the ordinary secp256k1 key of the account. The node side is docs/hybrid-pq-accounts.md in the chain repo;
+// test/pqtx.test.mjs checks byte parity with the Go node.
 //
 //   seed = BIP-39 seed of the phrase (no passphrase), as for the ordinary accounts
 //   xi   = keccak256(abi.encode("OysBio PQ account v1", seed, chainId, genesisHash, accountIndex))

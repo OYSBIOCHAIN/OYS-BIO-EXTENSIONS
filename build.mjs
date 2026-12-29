@@ -12,7 +12,7 @@ fs.mkdirSync(path.join(OUT, 'icons'), { recursive: true });
 fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true });
 
 const STORE = process.argv.includes('--store');
-// hybrid signatures (ECDSA + ML-DSA-44) are in every build since 0.10.15, behind the runtime gate of core/pq-account.js (no build flag)
+// hybrid signatures (ECDSA + ML-DSA-44) are in every build, behind the runtime gate of core/pq-account.js (no build flag)
 const common = { bundle: true, minify: true, target: 'chrome111', legalComments: 'none', logLevel: 'warning', define: { __OYS_SOON__: STORE ? 'false' : 'true' } };
 await build({ ...common, entryPoints: [path.join(SRC, 'background.js'), path.join(SRC, 'popup.js')], outdir: OUT, format: 'esm' });
 await build({ ...common, entryPoints: [path.join(SRC, 'content.js'), path.join(SRC, 'inpage.js')], outdir: OUT, format: 'iife' });

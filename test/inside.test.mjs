@@ -121,7 +121,7 @@ test('the background finds public, locked and relayed messages for the account, 
     const u = new URL(url), p = u.pathname.replace(/^\/api/, '');
     asked.push(u.origin + u.pathname);
     const ok = (j) => ({ ok: true, status: 200, json: async () => j });
-    if (u.origin === 'https://rpc.oys.bio') return ok({ jsonrpc: '2.0', id: 1, result: '0x4c4b40' }); // the head of the wallet's own node (OYS-782)
+    if (u.origin === 'https://rpc.oys.bio') return ok({ jsonrpc: '2.0', id: 1, result: '0x4c4b40' }); // the head of the wallet's own node
     if (p === '/chat/messages') return ok({ messages: api.in.slice().reverse() });
     if (p === '/chat/sealed') return ok({ messages: api.sealed.slice().reverse() });
     if (p === '/chat/key') {
@@ -243,18 +243,18 @@ test('Private and Chat open in the wallet\'s window, and the build carries the p
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
 
-// ---- internal review of 21 December 2026 (0.10.2) ----
 test('an open Chat or Private page does not keep the wallet unlocked, and the chat sends from the account it showed', () => {
   const bg = read(SRC, 'background.js');
-  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck'\]\);/); // WL1 (22 Dec evening): the page's own looks do not keep the wallet open
-  assert.match(bg, /function boxTurn\(fn\)/); // WL2: one write of the box at a time
-  assert.match(bg, /function saveVault\(vault\) \{\s*return boxTurn\(/);
+  assert.match(bg, /const PASSIVE = new Set\(\['inboxRead', 'inboxList', 'pvRead', 'peek', 'closing', 'preview', 'activityCheck'\]\);/); // the page's own looks do not keep the wallet open
+  assert.match(bg, /function boxTurn\(fn\)/); // one write of the box at a time
+  assert.match(bg, /function changeVault\(change, [^)]*\) \{\s*return boxTurn\(/); // read, change and write in one turn
+  assert.doesNotMatch(bg, /saveVault\(/);
   // G1: unlock opens the box and sets the session key in the same turn
   assert.match(bg, /async unlock\(\{ password \}\) \{[\s\S]{0,400}?await boxTurn\(async \(\) => \{\s+l = await local\(\);[\s\S]{0,160}?openBox\([\s\S]{0,80}?await S\.set\(\{ vault: data, keyRaw/);
   // G2: a site's transaction keeps the account it was asked for
   assert.match(bg, /\{ tx: keptTx\(params\[0\]\), network: n\.key, what, who: txWho \}/);
   assert.match(bg, /p\.kind === 'private' \|\| p\.kind === 'tx'\) && p\.payload\.who && p\.payload\.who !== address\.toLowerCase\(\)/);
-  // G4: the wallet never counts the validators
+  // the wallet never counts the validators
   for (const file of ['popup.js', 'background.js', 'core/private-tx.js']) assert.doesNotMatch(read(SRC, ...file.split('/')).split('\n').filter((l) => !/^\s*\/\//.test(l)).map((l) => l.replace(/\s\/\/ [^'"`]*$/, '')).join('\n'), /['"`][^'"`\n]*?(?:\b(?:two|2|three|3) validators|of 3 (?:signed|validators)|Two validators|Fewer than two)/, file); // texts, not comments
   assert.match(bg, /lockIfIdle\(\)\s+\.then\(\(\) => \(PASSIVE\.has\(msg\.action\) \? null : touch\(\)\)\)/);
   // what the page asks by itself, every 30 s: only passive actions
@@ -371,7 +371,7 @@ test('WP3: the notification list and its marks are per account, and a waiting en
   assert.deepEqual(after.map((i) => i.read), [true, false]);
 });
 
-// ---- OYS-782 (marker clamped to the node's head) and OYS-820 (ids with a per-device salt) ----
+// marker clamped to the node's head, and ids with a per-device salt
 test('a block far beyond the head of the wallet\'s node neither silences later messages nor sets the marker', async () => {
   const { chatFinds, HEAD_MARGIN } = await import('../src/core/inbox.js');
   const me = '0x' + 'a1'.repeat(20), open = () => ({ from: '0x' + 'b2'.repeat(20), public: true, text: 'x' });

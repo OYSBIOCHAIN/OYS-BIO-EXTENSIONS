@@ -1,7 +1,7 @@
-// OysBio Mail state in the wallet (0.10.22): the Email tab follows email.oys.bio (read, starred, in Trash, deleted), and what the user
-// changes in the wallet goes back. Against a stand-in of the frozen server contract (POST /api/wallet-state/query and /update): the
-// signed text is rebuilt here on its own and the signature recovered, the nonce used once, the time checked. No network.
-// Made-up people only (arnold07): the key comes from fixed test words.
+// OysBio Mail state in the wallet: the Email tab follows email.oys.bio (read, starred, in Trash, deleted), and what the user
+// changes in the wallet goes back. Against a stand-in of the frozen server contract (POST /api/wallet-state/query and /update):
+// the signed text is rebuilt here on its own and the signature recovered, the nonce used once, the time checked. No network.
+// Made-up people only: the key comes from fixed test words.
 //   node --test test/mail-sync.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,7 +116,7 @@ function rig({ rows = [], label = 'arnold07', watchOn = true, signWith = null } 
 }
 const nid = (id) => idOf(SALT, MAIL_NET, 'mail', id);
 
-// ======================= the rules (core/mail-sync.js) =======================
+// the rules (core/mail-sync.js)
 
 test('the id: the key of the Sealed event of the letter, "<tx>:<logIndex>" in lower case, the logIndex in decimal', () => {
   const tx = '0x' + 'AB'.repeat(32);
@@ -282,7 +282,7 @@ test('what an answer means, how long to wait, the clock of the server', () => {
   for (const h of [null, '', 'soon', undefined]) assert.equal(ms.skewOf(h, T0), 0);
 });
 
-// ======================= the background (mail-sync.js) against the stand-in =======================
+// the background (mail-sync.js) against the stand-in
 
 const sixRows = () => [rowOf(A), rowOf(B), rowOf(C), rowOf(D), rowOf(E), rowOf(F)];
 const sixOnServer = (r) => { r.server.put(A, 'inbox', true, true); r.server.put(B, 'trash'); r.server.dead.add(C); r.server.put(D, 'archive', true); r.server.put(E, 'spam'); r.server.put(F, 'inbox'); };
@@ -626,7 +626,7 @@ test('a new password seals the state again; a reset or a new password during a r
   }
 });
 
-// ======================= the wiring =======================
+// the wiring
 
 test('the wiring: one host, one fetch, the signed text only; the background checks every change; the privacy policy says it', () => {
   const sync = read(SRC, 'mail-sync.js'), core = read(SRC, 'core', 'mail-sync.js'), code = (s) => s.replace(/^\s*\/\/.*$/gm, '');
@@ -665,7 +665,7 @@ test('the wiring: one host, one fetch, the signed text only; the background chec
   assert.match(priv, /^- Stop matching read, starred and deleted email with email\.oys\.bio: Settings, Notifications, Sync with OysBio Mail\.$/m);
 });
 
-// ======================= the popup (popup-mail.js) =======================
+// the popup (popup-mail.js)
 
 test('the popup: a menu on every row, Delete with Undo, Select and Select all, the open letter\'s tools; each change one call', async () => {
   const { makeMailUi } = await import('../src/popup-mail.js');

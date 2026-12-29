@@ -1,25 +1,27 @@
-// The wallet's notifications (0.10.0): what came in for the account while the chat and the private balance were closed. A message of
-// OysBio Chat (public, or locked for this account), a private transfer received, or one that waits for the account. This file only sorts,
-// counts and words; background.js asks the explorer, and the libraries of the app open what needs a key.
-//   - The list stays in the browser's memory (chrome.storage.session) and is gone when the browser closes: it names who wrote to whom.
-//   - What has been seen is kept as numbers: the newest block of the messages, and, sealed with the key of the wallet's password, the newest
-//     private note. A first look at an account only sets them: nothing that came before the wallet looked is announced.
-//   - An alert of the computer never holds the text of a message, not even of a public one: anybody can write anything to an address.
+// The wallet's notifications: what came in for the account while the chat and the private balance were closed. A message of
+// OysBio Chat (public, or locked for this account), a private transfer received, or one that waits for the account. This file
+// only sorts, counts and words; background.js asks the explorer, and the libraries of the app open what needs a key.
+//   - The list stays in the browser's memory (chrome.storage.session) and is gone when the browser closes: it names who wrote
+//     to whom.
+//   - What has been seen is kept as numbers: the newest block of the messages, and, sealed with the key of the wallet's password,
+//     the newest private note. A first look at an account only sets them: nothing that came before the wallet looked is announced.
+//   - An alert of the computer never holds the text of a message, not even of a public one: anybody can write anything to an
+//     address.
 import { sha256 } from '@noble/hashes/sha2';
 import { hmac } from '@noble/hashes/hmac';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
 export const MOST_ITEMS = 50;
-// OYS-782: a block the explorer names beyond the head of the wallet's own node (plus this margin) is not believed: it would put the marker so far
-// ahead that no later message is announced.
+// a block the explorer names beyond the head of the wallet's own node (plus this margin) is not believed: it would put the marker
+// so far ahead that no later message is announced.
 export const HEAD_MARGIN = 64;
 export const KINDS = ['public', 'private', 'transfer', 'waiting', 'mail'];
 const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(String(a || ''));
 const short = (a) => (isAddr(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 
-// OYS-820: the id of an entry is an HMAC-SHA256 of its natural key under a random salt of this device (kept in storage.local), so what an alert
-// or the list holds does not show an amount, a place in the book or a transaction hash. Same device and same key: same id, so nothing is
-// announced twice; another device: another id.
+// the id of an entry is an HMAC-SHA256 of its natural key under a random salt of this device (kept in storage.local), so what an
+// alert or the list holds does not show an amount, a place in the book or a transaction hash. Same device and same key: same id,
+// so nothing is announced twice; another device: another id.
 export const newSalt = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
 export const alertId = (salt, key) => bytesToHex(hmac(sha256, hexToBytes(String(salt)), utf8ToBytes(String(key)))).slice(0, 32);
 
@@ -34,7 +36,7 @@ export function chatFinds(raws, { me, chainId, mark, open, kind = 'in', head = n
   const cap = Number.isSafeInteger(head) && head >= 0 ? head + HEAD_MARGIN : Infinity;
   raws = raws.filter((m) => (Number(m.block) || 0) <= cap);
   const newest = raws.reduce((b, m) => Math.max(b, Number(m.block) || 0), 0);
-  const seen = Math.min(Math.max(Number(mark) || 0, newest), cap); // a marker that was kept too far ahead (before this check) comes back to the head
+  const seen = Math.min(Math.max(Number(mark) || 0, newest), cap); // a marker that was kept too far ahead comes back to the head
   if (mark === null || mark === undefined) return { items: [], seen };
   const items = [];
   for (const m of raws) {
@@ -78,8 +80,8 @@ export function addItems(list, fresh, at = Date.now()) {
 }
 export const unread = (list) => list.filter((i) => !i.read).length;
 export const badgeText = (list) => { const n = unread(list); return n ? (n > 99 ? '99+' : String(n)) : ''; };
-// read: what the user opened (a network and a screen: the chat reads the messages, the private page the transfers)
-// WP3: the list of the account that is selected; every entry carries its account
+// read: what the user opened (a network and a screen: the chat reads the messages, the private page the transfers) the list of
+// the account that is selected; every entry carries its account
 export const forAccount = (list, address) => { const me = String(address || '').toLowerCase(); return list.filter((i) => !i.account || i.account === me); };
 export function markRead(list, { chainId, view, account }) {
   const kinds = view === 'chat' ? ['public', 'private'] : view === 'private' ? ['transfer', 'waiting'] : view === 'mail' ? ['mail'] : KINDS;
@@ -98,8 +100,8 @@ export function wordsOf(item) {
   if (item.kind === 'transfer') return { title: `Private transfer received: ${item.amount} ${n.symbol}`, line: item.from ? `From ${short(item.from)}, by its private address.` : 'In your private balance.', net: n.name };
   return { title: `A private transfer waits for you: ${item.amount} ${n.symbol}`, line: 'So the private service says. Open Private to check it and make it yours.', net: n.name };
 }
-// An alert of the computer can show on a locked screen and stays in its history, outside the wallet: for what is private it names neither the
-// writer nor the amount (internal review 21 Dec 2026). A public message names its writer, as the chain does.
+// An alert of the computer can show on a locked screen and stays in its history, outside the wallet: for what is private it names
+// neither the writer nor the amount. A public message names its writer, as the chain does.
 const PRIVATE_ALERT = {
   private: ['Private message', 'Open Chat in OysBio Wallet to read it.'],
   transfer: ['Private transfer received', 'Open Private in OysBio Wallet to see it.'],

@@ -78,7 +78,7 @@ test('keys come from the recovery phrase, one master per network and genesis; th
   const b = Q.vaultOf(ABANDON, 69798, GENESIS);
   assert.equal(a.master, b.master);
   assert.equal(a.address, b.address);
-  // checked against CreateX on OysBio Chain Testnet (eth_call of deployCreate2 with OysBioQuantumVault 0.1.1), 9 Dec 2026
+  // checked against CreateX on OysBio Chain Testnet (eth_call of deployCreate2 with OysBioQuantumVault 0.1.1)
   assert.equal(a.address, '0xEC31990621ac2e645af470391c98989E90CC7657');
   const restarted = Q.vaultOf(ABANDON, 69798, '0x' + '01'.repeat(32));
   assert.notEqual(restarted.master, a.master, 'a restart of the testnet from a new genesis brings new keys, never the used ones');
@@ -217,11 +217,9 @@ test('creating a vault is bound to the fee the vault screen showed (OYS-817)', (
   assert.match(create, /sendFrom\(account, n, \{ to: CREATEX[^\n]*\}, shown\)/, 'the creation is sent with the shown fee as its cap');
 });
 
-// ---- 0.10.8: audit/continuous-20261222/quantum-vault-mainnet.md QV-1, QV-2, QV-4, QV-5, QV-10 ----
-
 test('QV-2: the Mainnet vault address of a fixed phrase is pinned, and every released derivation is kept', () => {
   const main = Q.vaultOf(ABANDON, 69797, Q.QUANTUM_NETWORKS.mainnet.genesis);
-  // checked against CreateX on OysBio Mainnet (eth_call of deployCreate2 with OysBioQuantumVault 0.1.1), 22 Dec 2026
+  // checked against CreateX on OysBio Mainnet (eth_call of deployCreate2 with OysBioQuantumVault 0.1.1)
   assert.equal(main.address, '0x9386Ea1c886e9146b08323746603D3cfca0E5b86');
   assert.equal(main.derivation, 'master-v2/vault-0.1.1');
   assert.ok(Q.DERIVATIONS.length >= 1);
@@ -409,7 +407,7 @@ test('QV-1b: the lookup window starts a margin before the key became current (on
   const w2 = lookupWorld({ rows, executed: executed.slice(1), api: 'pages' });
   assert.equal(await Q.findPublished(w2.io, look), null);
   assert.equal(w2.reads.pages, 9, 'every page, to the first short one');
-  // an event from a block the network does not have yet (QR11)
+  // an event from a block the network does not have yet
   await assert.rejects(Q.findPublished(lookupWorld({ rows, executed: [...executed.slice(0, 2), { nonce: 2n, blockNumber: 5000n }] }).io, look), (e) => e instanceof Q.LookupRefused && /blocks it does not have/.test(e.message));
 });
 
@@ -431,7 +429,7 @@ test('QV-1b: the lookup refuses, and nothing is signed, when it cannot be sure',
   await assert.rejects(Q.findPublished(loop.io, look), /broken list of vault calls/);
   // the explorer far behind the network
   await assert.rejects(Q.findPublished(lookupWorld({ head: 1000, indexed: 1000 - Q.LOOKUP_MAX_LAG - 1 }).io, look), /blocks behind the network/);
-  // QR3: no usable "indexed" (missing, -1 after a reset, a string, a fraction)
+  // no usable "indexed" (missing, -1 after a reset, a string, a fraction)
   for (const api of ['calls', 'pages']) {
     for (const indexed of [undefined, -1, '1000', 999.5, null]) {
       await assert.rejects(Q.findPublished(lookupWorld({ head: 1003, indexed, noIndexed: indexed === undefined, api }).io, look), (e) => e instanceof Q.LookupRefused && /how far it has read the chain/.test(e.message), `${api} ${indexed}`);
@@ -439,7 +437,7 @@ test('QV-1b: the lookup refuses, and nothing is signed, when it cannot be sure',
   }
   // an explorer ahead of the RPC is fine
   assert.equal(await Q.findPublished(lookupWorld({ head: 990, indexed: 1000 }).io, look), null);
-  // QR4: the address list without its page size
+  // the address list without its page size
   for (const pageSize of [undefined, '25', 0]) {
     const w = lookupWorld({ rows: many.slice(0, 30), api: 'pages' });
     w.io.page = async (p) => ({ txs: many.slice((p - 1) * 20, p * 20), pageSize, indexed: 1000 });
@@ -474,7 +472,7 @@ test('QV-1c: a first signature from an empty journal always needs the lookup, an
   const pub = bg.slice(bg.indexOf('async function quantumPublished('), bg.indexOf('async function quantumAdopt('));
   assert.match(pub, /return findPublished\(io,/);
   assert.match(pub, /&page=\$\{p\}/);
-  // OYS-972 (0.10.16): a network without an explorer is read through the network, not refused
+  // a network without an explorer is read through the network, not refused
   assert.doesNotMatch(pub, /if \(!n\.explorer\) throw/);
   assert.match(pub, /if \(n\.explorer\) \{\n\s+\/\/ the vault's execute\(\) calls only/);
   for (const k of ['executedIn', 'createdIn', 'mark', 'saveMark', 'block']) assert.match(pub, new RegExp(`\\n    ${k}: `), k);
@@ -497,10 +495,9 @@ test('QV-1c: a first signature from an empty journal always needs the lookup, an
   assert.match(ui, /const Q_ROUNDS = 40;/);
 });
 
-// OYS-972 (0.10.16): a made-up network read without the explorer. `chain` maps a block to its transactions,
-// `executedAt` are the vault's Executed events, `createdAt` the block where the vault was created. `executed` is what
-// the first event read gives (null: it fails, as the public RPC does for a range from block 0). The clock is fake:
-// each request takes `ms`, and sleeping moves the clock.
+// a made-up network read without the explorer. `chain` maps a block to its transactions, `executedAt` are the vault's Executed
+// events, `createdAt` the block where the vault was created. `executed` is what the first event read gives (null: it fails, as
+// the public RPC does for a range from block 0). The clock is fake: each request takes `ms`, and sleeping moves the clock.
 function netWorld({ head = 1000, chain = {}, executed = null, executedAt = [], createdAt = -1, explorer = 'down', mark = null, ms = 0, failBlocks = null, failLogs = false } = {}) {
   const st = { clock: 0, mark, head };
   const reads = { blocks: [], logs: [], sleeps: [], saved: [] };
@@ -549,7 +546,7 @@ test('OYS-972: with the explorer down, the vault\'s window is read block by bloc
   assert.equal(w.reads.blocks[0], 900 - Q.LOOKUP_MARGIN, 'from a margin before key #2 ran');
   assert.equal(w.reads.logs.length, 0, 'the events gave the window: no log search');
   assert.ok(Math.max(...w.reads.blocks) < 950 + Q.LOOKUP_RPC_BATCH, 'stops at the batch that holds it');
-  // a network without an explorer is read the same way (it used to refuse)
+  // a network without an explorer is read the same way
   const none = netWorld({ chain, executed: key3, explorer: 'none' });
   assert.equal((await Q.findPublished(none.io, lookOf(v, index))).hash, '0xfeed');
   // the explorer's other refusals go the same way: unreachable, behind, a broken list, no "indexed"
@@ -797,8 +794,6 @@ test('QV-9: a new RPC for a vault network checks its genesis again', () => {
   const g = bg.slice(bg.indexOf('async function quantumGenesis('), bg.indexOf('async function quantumGenesis(') + 900);
   assert.match(g, /\$\{n\.key\}\|\$\{n\.rpc\}/, 'the check is remembered per network AND per RPC');
 });
-
-// ---- review of 0.10.8 (audit/continuous-20261222/wallet-0.10.8-review.md): QR6, QR12 ----
 
 test('QR6: a failed dry run refuses on a vault revert, and is only skipped when the RPC cannot run it', async () => {
   const { ContractFunctionRevertedError, ContractFunctionExecutionError, encodeErrorResult } = await import('viem');

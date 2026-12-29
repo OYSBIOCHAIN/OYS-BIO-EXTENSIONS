@@ -1,4 +1,4 @@
-// Pay (next wallet release): what the Pay button may pay, and the only payment codes and links the wallet reads.
+// Pay: what the Pay button may pay, and the only payment codes and links the wallet reads.
 // Pure: no chrome.*, no network. The popup uses it for the Pay screens, the scanner and "Request an amount"; the background
 // checks every call of OysBioPay with payTxOf before it builds the transaction, so no screen can make it call anything else.
 //
@@ -12,11 +12,14 @@
 // Any other function, scheme, chain or number is refused with a plain message. A link never makes a blind contract call.
 import { encodeFunctionData, getAddress, keccak256, stringToHex } from 'viem';
 
-// ---------------------------------------------------------------- pinned addresses (one place, no other source)
+// pinned addresses (one place, no other source)
 
-/** OysBioPay, the oysbio.com payment contract, per chain id (null: not deployed there, "Coming soon"). Mainnet: block 840,479,
- *  tx 0x26cda298527d785b4ecdbdf4eb0fee9af38ec34184add8567288f7b05fa60c41; Testnet: block 945,952, tx 0x48755fa9…3d23. Both verified
- *  (exact) on the explorer; owner 0x34F8b465F2008aDF9E691336F681D872de18aA95 (25 December 2026). */
+/**
+ * OysBioPay, the oysbio.com payment contract, per chain id (null: not deployed there, "Coming soon"). Mainnet: block 840,479,
+ *  tx 0x26cda298527d785b4ecdbdf4eb0fee9af38ec34184add8567288f7b05fa60c41; Testnet: block 945,952, tx 0x48755fa9…3d23. Both
+ *  verified
+ *  (exact) on the explorer; owner 0x34F8b465F2008aDF9E691336F681D872de18aA95.
+ */
 export const PAY_CONTRACTS = Object.freeze({ 69797: '0x33127A76F6F5f213E0366599fFF35E394e618af7', 69798: '0xb18e35B6748aDcE7c29843793c1c05AFB0615F01' });
 /** The pinned OysBioPay address of a chain, checksummed, or null. */
 export function payContractOf(chainId) {
@@ -62,7 +65,7 @@ const MAX_UINT256 = (1n << 256n) - 1n;
 /** Longer than this is not a payment code. */
 export const MAX_TEXT = 512;
 
-// ---------------------------------------------------------------- oysbio.com: code, ref, product
+// oysbio.com: code, ref, product
 
 export const CODE_RE = /^[a-z0-9-]{4,64}$/;
 /** The top-up code as oysbio.com hashes it (lower case), or null. Only plain ASCII is lower-cased: a look-alike letter stays wrong. */
@@ -90,7 +93,7 @@ export function planOfProduct(product) {
   return PRODUCTS.get(String(product || '').toLowerCase()) || null;
 }
 
-// ---------------------------------------------------------------- amounts
+// amounts
 
 /** A coin amount typed in a Pay form ("25", "0.5") as wei, or an Error message. */
 export function coinAmount(text, symbol = 'OYS') {
@@ -134,7 +137,7 @@ function linkAddress(raw, what) {
   return getAddress(raw);
 }
 
-// ---------------------------------------------------------------- reading a code or a link
+// reading a code or a link
 
 const NOT_ASCII = 'This code has spaces or characters from other alphabets, which a payment link or a wallet name never has. It may imitate a real one. Nothing was read.';
 /**
@@ -272,7 +275,7 @@ export function checkPayment(p, networks, current) {
   return { network };
 }
 
-// ---------------------------------------------------------------- the transaction (background) and the request (Receive)
+// the transaction (background) and the request (Receive)
 
 /**
  * The OysBioPay call for a reviewed oysbio.com payment, or throws. Only the address pinned for this chain, only a known product,

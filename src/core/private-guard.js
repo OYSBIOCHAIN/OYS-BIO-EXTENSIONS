@@ -1,4 +1,4 @@
-// What a web page may ask of the private transactions (0.8.0, Testnet). Pure functions: the background asks them before a
+// What a web page may ask of the private transactions (Testnet). Pure functions: the background asks them before a
 // request is shown and again before anything is signed.
 //
 // 1. The text that makes the history key ("Open my private OYS history", API.md section 4). Its signature is a secret:
@@ -17,12 +17,15 @@
 // 4. The registration of a private address of version 2 (typed data PrivateAddress): payments to the account go to the keys
 //    in it. Only the app may ask (it is the page that has the signature of the text above anyway), and the wallet signs its
 //    own object, rebuilt from the fields with the fixed sentence.
-// 5. The text that takes a balance of version 1 (shielded/ledger/ledger.js claimText). Whoever has the signature can carry it out, so only
-//    the app may ask, only on the Testnet, and only for the way back to the same address: with a private address in the text the balance
-//    would go to whoever holds its keys, and the wallet could not say who that is. (The page never asks for that: a private address that is
+// 5. The text that takes a balance of version 1 (shielded/ledger/ledger.js claimText). Whoever has the signature can carry it
+//    out, so only
+//    the app may ask, only on the Testnet, and only for the way back to the same address: with a private address in the text the
+//    balance
+//    would go to whoever holds its keys, and the wallet could not say who that is. (The page never asks for that: a private
+//    address that is
 //    registered gets the balance by itself.)
-// 6. The key request of the privacy pools (typed data PrivateBalance, app.oys.bio/testnet/privacy; explorer/web/src/lib/
-//    privacy-core.js keyRequest; OYS-101, wallet 0.10.10). Its signature is the seed of the keys of the pool balance:
+// 6. The key request of the privacy pools (typed data PrivateBalance; explorer/web/src/lib/privacy-core.js keyRequest). Its
+//    signature is the seed of the keys of the pool balance:
 //    whoever has it can spend that balance. Only https://app.oys.bio may ask, only on the Testnet, only with the exact
 //    fields for the pinned entrypoint (core/pins.js); the wallet signs its own object. Any other request that contains
 //    its sentence, typed data or a text to sign, is refused, from the app as well.

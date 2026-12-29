@@ -1,10 +1,14 @@
-// OysBio Mail in the wallet (0.10.21): the rules of the Email tab that need no key. The background (mail-watch.js) reads the chain and opens
-// what is for the account; this file only decodes, sorts, words and turns text safe. No network, no keys, no import but core/safe-html.js: the
-// popup uses it too.
-//   - Mail is read from the chain itself, as anybody can: the Sealed events of the OysBio Chat contract on OysBio Chain (69797), where the
-//     mail relay posts every message in parts of 8,192 bytes, and the public key records of the mailboxes. No server is told who reads.
-//   - Every event names the block of the one before it (`previous`), so a walk back from the newest jumps over blocks with nothing in them.
-//   - A message is only ever shown as plain text: mail HTML is turned into text here and never rendered, links are not clickable, and no
+// OysBio Mail in the wallet: the rules of the Email tab that need no key. The background (mail-watch.js) reads the chain and
+// opens what is for the account; this file only decodes, sorts, words and turns text safe. No network, no keys, no import but
+// core/safe-html.js: the popup uses it too.
+//   - Mail is read from the chain itself, as anybody can: the Sealed events of the OysBio Chat contract on OysBio Chain (69797),
+//     where the
+//     mail relay posts every message in parts of 8,192 bytes, and the public key records of the mailboxes. No server is told who
+//     reads.
+//   - Every event names the block of the one before it (`previous`), so a walk back from the newest jumps over blocks with
+//     nothing in them.
+//   - A message is only ever shown as plain text: mail HTML is turned into text here and never rendered, links are not clickable,
+//     and no
 //     remote picture is loaded.
 
 import { strictText } from './safe-html.js';
@@ -13,7 +17,7 @@ export const MAIL_NET = 69797;
 export const MAIL_CHAT = '0x577560e8de875c80d0cc69f85d147a380377fd68';
 export const MAIL_RELAY = '0x82eb0a2e02f263d0c80ebd3053bd446ad17f42b1';
 export const MAIL_NAMES = '0xa459cb73a9b8d8d8201b989647585eea740c9245';
-// the public Ed25519 key that signs mail from outside OysBio (email.oys.bio/api/info, 25 Dec 2026)
+// the public Ed25519 key that signs mail from outside OysBio
 export const GATEWAY_E = '0x9843c0a8ae7684d184fd9435934a76fe702feb54f9a56f1a7bdf78c70e452e14';
 // keccak256("Sealed(bytes32,bytes,uint64)"), lastSealed(), addressOf(string): checked against viem in test/mail-inbox.test.mjs
 export const SEALED_TOPIC = '0xc9bc7169a36ddb34c1539b8096614085a61662e10c3d5111335e954d878ac8d3';
@@ -219,9 +223,9 @@ export function senderOf(m) {
     if (m.auth && m.auth.dmarc === 'fail') marks.push({ text: 'Failed the sender check', tone: 'bad' });
     // an @oys.bio From line from outside is real only when the domain's own check (DMARC) passed at the gateway
     if (namesOysBio(address) && !(m.auth && m.auth.dmarc === 'pass')) marks.push({ text: 'Claims an @oys.bio address', tone: 'bad' });
-    // the display name of outside mail is free text its sender types: one that reads as an address or names OysBio ("kirana21@oys.bio",
-    // "OysBio Support") is only a claim, so the list row and the message show the real address first and the claim second, the way an
-    // unconfirmed name of wallet mail is shown (T-1; audit AJ-2, 26 Dec 2026)
+    // the display name of outside mail is free text its sender types: one that reads as an address or names OysBio
+    // ("kirana21@oys.bio", "OysBio Support") is only a claim, so the list row and the message show the real address first and the
+    // claim second, the way an unconfirmed name of wallet mail is shown
     if (name && name.toLowerCase() !== address.toLowerCase() && readsAsAddress(name)) {
       marks.push({ text: 'Name not confirmed', tone: 'warn' });
       return { name: address || 'Unknown sender', address: `Says ${name}`, marks };
@@ -231,8 +235,8 @@ export function senderOf(m) {
   const local = oysLocal(m.fm), marks = [];
   if (m.sig === 'unverified') marks.push({ text: 'Sender not verified', tone: 'warn' });
   else if (m.sig === 'pending') marks.push({ text: 'Checking the sender', tone: 'quiet' });
-  // the relay posts sealed copies that any mailbox built, so the address and the name inside one are only a claim until the mail key
-  // of that address checks out (audit T-1, 25 Dec 2026): before that the list and the message show the address, never the name
+  // the relay posts sealed copies that any mailbox built, so the address and the name inside one are only a claim until the mail
+  // key of that address checks out: before that the list and the message show the address, never the name
   if (m.nm && local && m.sig === 'wallet') return { name: `${local}@oys.bio`, address: shortAddr(m.fa), marks };
   if (!m.nm || !local) marks.unshift({ text: 'Name not confirmed', tone: 'warn' });
   return { name: shortAddr(m.fa) || 'Unknown sender', address: local ? `Says ${local}@oys.bio` : '', marks };

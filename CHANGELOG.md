@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.26 — 2026-12-29
+
+- Two windows: a payment, a swap, a Revoke, a connection and a signature are bound to the account that the window showed. When another account was chosen in a second window, nothing is signed, the request stays, and the approval window is drawn again. Tests: test/fv3-window.test.mjs, test/fv3-audit.test.mjs (new).
+- Swap: the review names the highest network fee and is made only when the price of gas can be read; that price bounds what is signed. Revoke: the first press shows the fee on the button, the second one sends, never above that fee. Tests: test/fv3-audit.test.mjs.
+- Bridge, Across routes: the wallet follows what the delivery contract holds after each instruction, and accepts a route only when the delivered asset, and the coin after an unwrap, go to the recipient at the end. Answers of routers are limited in size. Tests: test/hostile-data.test.mjs (new).
+- Typed data (eth_signTypedData_v4): the data must fit its own types exactly. A field named twice, a field the message does not hold, and data nested or repeated beyond any known use are refused with a sentence for the site. The size of a message counts its bytes, and an amount or a gas limit is at most 32 bytes long. Tests: test/hostile-data.test.mjs.
+- Names and symbols of tokens and collections: characters that hide or turn text are written out, for example [U+202E], as in messages and typed data.
+- Hybrid signatures: the list of service addresses for which the wallet does not turn them on follows the registry of the chain; a test compares the two in the full project. Tests: test/fv3-audit.test.mjs, test/pq-account.test.mjs.
+- Vault: accounts, keys, recovery phrases and names that two windows add or change at the same moment are written one after the other, so all of them are kept. Tests: test/vault-queue.test.mjs (new).
+- Chat and Private pages: the current files of app.oys.bio, byte for byte (private-app.sha256 pins the new copies). A message, a payment or a chat key goes only with the account it was made for. A message that was sent but whose confirmation was not seen reads "Not confirmed yet", without Retry.
+- Private page: the wallet compares the proving key that the private service names with the keys built into the wallet, and stops with a clear sentence when it does not know it.
+- The icon in the browser's toolbar (16 and 32 pixels) is drawn with a heavier line, so its two rings stay clear at that size.
+- src/core/pins.js is again the app's registry byte for byte (entries of app pages that the wallet's own screens do not use).
+- No new permission and no new host.
+
 ## 0.10.25 — 2026-12-28
 
 - New ground behind the welcome, unlock and home screens: a small isometric station on the network's floor instead of the film. It is one inline drawing (tools/make-stage.mjs) with lights that move by CSS only. On home a lime light leaves the station after this account sent coins and comes in after it received the coin of an OysBio network, once per transaction and only for the last 10 minutes; private transfers give no sign. With reduced motion set on the computer nothing moves. src/media is gone and the store package is about a quarter smaller. Softer colour transitions on all screens. Tests: test/stage.test.mjs (new).

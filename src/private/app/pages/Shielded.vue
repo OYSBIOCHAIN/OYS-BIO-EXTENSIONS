@@ -1,11 +1,12 @@
 <script setup>
-// Private transactions version 2: notes and zero-knowledge proofs. On the Testnet, and on the Mainnet as an optional trial with limits. The coins lie in the private vault of the chain; adding and
-// withdrawing are visible there, what happens in between is a proof that the validators check without seeing who pays whom or how
-// much (audit/shielded-20261215/SPEC.md, shielded/service/DESIGN.md).
+// Private transactions version 2: notes and zero-knowledge proofs. On the Testnet, and on the Mainnet as an optional trial with
+// limits. The coins lie in the private vault of the chain; adding and withdrawing are visible there, what happens in between is a
+// proof that the validators check without seeing who pays whom or how much.
 //
 // What this page does not leave to the server (lib/shielded-client.js):
 //   - it shows only a state that a quorum of the validators signed; every page of the feed and of the list is checked against it;
-//   - the keys come from one signature of a fixed text, asked for twice before anything is registered or added (F1), and stay in this tab;
+//   - the keys come from one signature of a fixed text, asked for twice before anything is registered or added, and stay in this
+//     tab;
 //   - the proof is made here, in a worker; the service gets the order with its proof, nothing else;
 //   - the private address of a 0x address comes from the list with its owner's signature.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue';
@@ -26,7 +27,7 @@ import { prove, stop as stopProver } from '../lib/shielded-prover.js';
 import ChatNote from '../components/ChatNote.vue';
 import { pqFromApi } from '../lib/pq-core.js';
 
-// Two things can be done: put coins in, and send them on. Where a send arrives is a choice inside it (owner, 20 December 2026): in the private balance of
+// Two things can be done: put coins in, and send them on. Where a send arrives is a choice inside it: in the private balance of
 // the receiver ('send'), or as ordinary coins in a wallet, paid by the vault in public ('withdraw').
 const TABS = [['add', 'Add'], ['send', 'Send']];
 const main = !isTestnet(); // the Mainnet: real coins, a trial
@@ -55,7 +56,7 @@ const done = ref(null);
 const held = ref(null); // an order with its proof whose answer is not known yet
 const agreed = ref(false); // the Mainnet: the terms of the trial, before the first coins go in
 const adding = ref(null); // { from, hash, amount (wei), block }
-const loose = ref(null); // the account that gets no private address: its wallet signs the key text in two ways (F1), or it is in a country where this is not offered
+const loose = ref(null); // the account that gets no private address: its wallet signs the key text in two ways, or it is in a country where this is not offered
 const looseWhy = ref('loose'); // 'loose' | 'region' | 'blocked'
 const otherKeys = ref(null); // the list has other keys of this address: { number }
 const pieces = ref(false); // the balance is in too many notes for this order
@@ -77,7 +78,7 @@ const prefix = computed(() => (info.value ? c.NETWORKS[sc.CHAIN].prefix : 'oyst'
 // the limits of the vault for deposits, where it is a contract: { until, most, held } in seconds and gwei
 const limits = computed(() => { const d = info.value?.deposits; return d ? { until: d.until, most: BigInt(d.most), held: d.held === null ? null : BigInt(d.held) } : null; });
 const ended = computed(() => !!limits.value && Math.floor(Date.now() / 1000) + offset >= limits.value.until);
-// an end more than twenty years away is none: the operator ends the trial himself, and says so before (owner, 17 December 2026)
+// an end more than twenty years away is none: a real end is announced before
 const openEnd = computed(() => !!limits.value && limits.value.until - Date.now() / 1000 > 20 * 366 * 86_400);
 const room = computed(() => (limits.value && limits.value.held !== null ? (limits.value.most > limits.value.held ? limits.value.most - limits.value.held : 0n) : null));
 const endText = computed(() => (limits.value ? new Date(limits.value.until * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : ''));
@@ -89,7 +90,7 @@ const fmt = (gwei) => sc.show(gwei);
 const clock = (ts) => new Date(ts * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const now = () => Math.floor(Date.now() / 1000) + offset;
 // The end of an order: by the service's clock, but never more than 2 minutes past what this device's own clock allows.
-// The time of /info is not signed, so a service that says it is later than it is gets no longer-lived order (audit I5).
+// The time of /info is not signed, so a service that says it is later than it is gets no longer-lived order.
 const deadlineFrom = (at) => Math.min(at + sc.validFor(info.value.limits.deadline), Math.floor(Date.now() / 1000) + sc.validFor(info.value.limits.deadline) + 120);
 const gwei = (text) => sc.toGwei(v1.parseAmount(text));
 // "1.500" is one and a half here and fifteen hundred in many countries: in a list nobody looks at each line, so such an amount is asked about
@@ -144,9 +145,9 @@ function newer(n) {
   if (!top || n.seq > top.seq) { top = n; keep(seenKey(), `${n.seq}/${n.at}`); }
   return (s.value = top);
 }
-// A state is taken only when the anchor contract on the chain has the same step at its place (sc.checkAnchor; round 5 of the audit, OYS-573
-// and OYS-587), in a final block. The chain is read through the explorer of the network (POST /call), the host this page comes from or its sister
-// host; where the explorer does not take the call (the wallet's own page) or answers for another block, from the public node of the network.
+// A state is taken only when the anchor contract on the chain has the same step at its place (sc.checkAnchor), in a final block.
+// The chain is read through the explorer of the network (POST /call), the host this page comes from or its sister host; where the
+// explorer does not take the call (the wallet's own page) or answers for another block, from the public node of the network.
 // While the step is on its way to the chain (seconds), the page keeps the state it already shows.
 const chainCall = async (method, params) => {
   try {
@@ -180,14 +181,14 @@ function inLine(work) {
 }
 const readList = () => inLine(async () => { const state = await fresh(); dir = await checked((dir || new sc.Directory()).update(state, read('directory'))); });
 
-// B4 (hybrid accounts, docs/hybrid-pq-accounts.md 8.12): for a hybrid account the OysBio Wallet signs, on a site, only
-// the fixed key text of the private balance (from app.oys.bio). The orders of this page (the registration and the
-// withdrawal of a waiting balance, both typed data, and the claim-back text) stay refused, so the page says so and sends
-// them to the wallet's own Private page instead of asking for a signature that cannot come.
+// for a hybrid account the OysBio Wallet signs, on a site, only
+// the fixed key text of the private balance (from app.oys.bio). The orders of this page (the registration and the withdrawal of a
+// waiting balance, both typed data, and the claim-back text) stay refused, so the page says so and sends them to the wallet's own
+// Private page instead of asking for a signature that cannot come.
 // Inside the wallet this same file is that Private page (wallet/sync-private.mjs copies it; build-private.mjs gives it the
-// wallet's own lib/wallet.js, whose orders the wallet signs itself for its own page): there nothing is refused and no
-// notice is shown. The wallet build is told apart by the extension page it runs in, and by its wallet object (unlocked,
-// exists), which the explorer's wallet object does not have.
+// wallet's own lib/wallet.js, whose orders the wallet signs itself for its own page): there nothing is refused and no notice is
+// shown. The wallet build is told apart by the extension page it runs in, and by its wallet object (unlocked, exists), which the
+// explorer's wallet object does not have.
 const IN_WALLET = (typeof location !== 'undefined' && location.protocol === 'chrome-extension:') || ('unlocked' in wallet && 'exists' in wallet);
 const myPq = ref(null);
 const hybrid = computed(() => !IN_WALLET && !!(myPq.value && myPq.value.active && myPq.value.enrolled && wallet.account && myPq.value.address.toLowerCase() === wallet.account.toLowerCase()));
@@ -227,8 +228,9 @@ async function open(again = false, old = 0) {
     // what waits under the address (version 1, or coins added before a registration) becomes private with the registration; a wallet that
     // is refused below can still take it out
     if (!listed || renew) waiting.value = await readWaiting(account);
-    // the first time the text is signed twice: a wallet that signs it in two ways is refused here, before anything is registered or added
-    // (review F1). The keys of a registered wallet are compared with the list; when they differ, one more signature tells which case it is.
+    // the first time the text is signed twice: a wallet that signs it in two ways is refused here, before anything is registered
+    // or added. The keys of a registered wallet are compared with the list; when they differ, one more signature tells which case
+    // it is.
     const twice = !listed || renew;
     if (twice && refused.value) throw Object.assign(new Error(refusal.value.text), { code: 'region' }); // nothing is signed; what waits can be taken out
     let asked = 0;
@@ -288,7 +290,7 @@ async function ownBlocked(account) {
 }
 // A refused wallet takes out what waits under its address with a signed withdraw order of version 1, back to the same address.
 const WAIT_FEE = v1.LIMITS.withdrawFee;
-// the withdrawal fee in force now (a later line of the list starts at its own time: audit I7)
+// the withdrawal fee in force now
 const cutNow = computed(() => c.cutRule(sc.CHAIN, now()) || c.CUT[sc.CHAIN]);
 const waitMin = computed(() => BigInt(info.value?.limits?.minWaitingWithdrawal ?? 10n ** 8n) * v1.GWEI);
 const waitOut = computed(() => (waiting.value && waiting.value.amount * v1.GWEI >= waitMin.value + WAIT_FEE ? waiting.value.amount * v1.GWEI - WAIT_FEE : 0n));
@@ -744,7 +746,7 @@ async function move(kind) {
       if (!proving.value) return;
       if (m.progress === 'download') Object.assign(proving.value, { stage: 'download', got: m.got, total: m.total, name: m.name });
       else Object.assign(proving.value, { stage: 'prove', t0: performance.now() });
-    });
+    }, info.value?.circuits?.[p.shape]);
     if (keys !== k) return;
     proving.value = null;
     const text = sc.toBase64url(c.encodeOrder(c.withProof(built.order, proof)));
@@ -757,8 +759,9 @@ async function move(kind) {
   }
   if (held.value && !held.value.again) await deliver();
 }
-// "final" is only what the service says. An order is done when a state that stands on the anchor contract (fresh) holds it: its coins are spent
-// there and the history shows it. A service with a second ledger can answer "final" for the other one, and that state is refused (OYS-573).
+// "final" is only what the service says. An order is done when a state that stands on the anchor contract (fresh) holds it: its
+// coins are spent there and the history shows it. A service with a second ledger can answer "final" for the other one, and that
+// state is refused.
 const CONFIRM = { tries: 12, pause: 1500 };
 async function onTheChain(h) {
   let why = null;
@@ -798,7 +801,7 @@ async function deliver() {
     if (held.value !== h) return;
     h.again = true;
     if (e.code === 'busy' || e.code === 'offline' || e.code === 'unknown' || e.code === 'waiting') { msg.value = `${e.message} Ask again sends the same order: its coins can be spent only once.`; return; }
-    // an answer that says nothing about an earlier try of the same order (review M1): the feed shows whether its coins are spent
+    // an answer that says nothing about an earlier try of the same order: the feed shows whether its coins are spent
     if (!sc.settled(e.code, h.tries)) {
       const seen = await refresh().then((x) => x ?? null, () => null);
       if (held.value !== h) return;
@@ -837,7 +840,7 @@ async function add() {
     if (gone() || !keys) throw new Error('Your wallet uses another account now. Open its balance first.');
     if (dir.find(from)?.pk !== keys.pk) throw new Error('Newer keys were registered for this address. Close your balance and open it again before you add coins. Nothing was sent.');
     if (info.value.pause || ended.value) throw new Error('The vault does not take deposits at the moment. Nothing was sent.');
-    const hash = await sendTransaction({ to: c.VAULT, value });
+    const hash = await sendTransaction({ to: c.VAULT, value, expect: from });
     if (gone()) throw new Error('Your wallet uses another account now. If it sent the coins, they belong to the private balance of the account that sent them.');
     addAmount.value = '';
     adding.value = { from, hash, amount: value, block: 0, had: view.balance };
@@ -912,12 +915,12 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
 
 <template>
   <div>
-    <PageHead :crumbs="['Private transfers']" title="Private transfers." quiet="Proven, not shown."
+    <PageHead art="private" :crumbs="['Private transfers']" title="Private transfers." quiet="Proven, not shown."
       :sub="`Pay ${S} from a private balance with a zero-knowledge proof made on your device. The validators check the proof; they do not see who pays whom or how much.`" />
     <div class="wrap desk pg-wrap">
       <div v-if="loadError" class="notice err" data-test="sh-error"><b>This page could not load.</b> {{ loadError }}</div>
       <Loading v-else-if="!info" />
-      <section v-else-if="!on" class="card pg-na" data-test="sh-closed">
+      <section v-else-if="!on" class="card pg-na" data-test="sh-closed"><Spot k="lock" />
         <div>
           <template v-if="main">
             <h3>Not open at the moment</h3>
@@ -978,7 +981,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
 
             <section v-if="me" class="card">
               <div class="card-h"><h2>History</h2><span class="tag-r">read on this device</span></div>
-              <p v-if="!view.history.length" class="pg-empty" data-test="sh-empty"><b>Nothing here yet</b>Add coins from this wallet, or let somebody send you some.</p>
+              <p v-if="!view.history.length" class="pg-empty" data-test="sh-empty"><Spot k="empty" /><b>Nothing here yet</b>Add coins from this wallet, or let somebody send you some.</p>
               <ul v-else class="sh-book" data-test="sh-book">
                 <li v-for="e in view.history" :key="`${e.kind}${e.pos}`" :data-kind="e.kind">
                   <time>{{ clock(e.time) }}</time>
@@ -1168,7 +1171,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
                 <p>The address is on the public list of blocked addresses, so this did not become private. It can go back to the same address on the chain, less a fee of {{ v1.formatAmount(WAIT_FEE) }} {{ S }}.</p>
                 <div><button type="button" class="btn sm" data-test="sh-blocked-out" @click="takeOut">Withdraw {{ v1.formatAmount(waitOut) }} {{ S }} to this address</button></div>
               </div>
-              <div v-if="done" class="sh-done" role="status" data-test="sh-done">
+              <div v-if="done" class="sh-done" role="status" data-test="sh-done"><Spot k="done" sm />
                 <template v-if="done.waited"><b>{{ v1.formatAmount(done.waited) }} {{ S }} will go back to {{ who(done.to) }}</b><p>The private service has taken it in. It is done when the coins are at this address: the payout is a public payment on the chain. {{ leaves(done.waited / v1.GWEI) }}</p></template>
                 <template v-else-if="done.back && done.v"><b>{{ fmt(done.v) }} {{ S }} from version 1 goes back to {{ who(done.to) }}</b><p>This withdrawal is public: everybody can read the address and the amount on the chain. The private service has taken it in, and it is done when the coins are at this address. {{ leaves(done.v) }}</p></template>
                 <template v-else-if="done.back"><b>The balance of version 1 of {{ who(done.to) }} is taken</b><p>The private service says that it is not on its way out any more: it was paid to this address, which the chain shows, or it became a private piece of it.</p></template>
@@ -1224,7 +1227,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
           </div>
           <div class="pg-col">
             <section class="card" data-test="sh-disclosure">
-              <div class="card-h"><h2>The disclosure key</h2><span class="tag-r mono">{{ s.key.tag }}</span></div>
+              <div class="card-h"><h2>The disclosure key</h2><span class="tag-r mono sh-tag">{{ s.key.tag }}</span></div>
               <dl class="sh-rules">
                 <div><dt>What it is</dt><dd>Every transfer carries a record of who paid whom and how much, sealed to one public key. The proof shows that the record is right. An offline disclosure key can open a single transfer when the law requires it.</dd></div>
                 <div><dt>Who holds it</dt><dd data-test="sh-holders">{{ main ? sc.trial.holders : sc.TEXTS.holders }}</dd></div>
@@ -1252,157 +1255,158 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
 
 <style scoped>
 .sh-balb { display: grid; gap: 10px; padding: 34px 30px 32px; }
-.sh-num { display: block; font: 500 clamp(40px, 5vw, 68px)/1 var(--display); letter-spacing: -.06em; font-variant-numeric: tabular-nums; color: var(--t1); overflow-wrap: anywhere; }
+.sh-num { display: block; font: 500 var(--fs-h1)/var(--lh-h1) var(--display); letter-spacing: var(--ls-h1); font-variant-numeric: tabular-nums; color: var(--t1); overflow-wrap: anywhere; }
 .sh-num i { font: 500 .34em var(--mono); letter-spacing: 0; color: var(--t3); }
 .sh-hidden span { display: inline-block; filter: blur(14px); user-select: none; opacity: .7; }
-.sh-sub { margin: 0; max-width: 56ch; font-size: 15px; line-height: 1.6; color: var(--t2); }
+.sh-sub { margin: 0; max-width: 56ch; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--t2); }
 .sh-addr { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
-.sh-link { border: 0; background: none; padding: 8px 6px; margin: -8px -6px; color: var(--t2); font: 500 13px var(--font); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 4px; cursor: pointer; }
-.sh-link.mono { font-family: var(--mono); font-size: 12.5px; }
+.sh-link { border: 0; background: none; padding: 8px 6px; margin: -8px -6px; color: var(--t2); font: 500 var(--fs-small) var(--font); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 4px; cursor: pointer; }
+.sh-link.mono { font-family: var(--mono); font-size: var(--fs-mono); }
 .sh-link:hover { color: var(--t1); text-decoration-color: currentColor; }
 .sh-link[disabled] { opacity: .5; cursor: not-allowed; }
 
 .sh-book { list-style: none; margin: 0; padding: 0; max-height: 620px; overflow: auto; }
 .sh-book > li { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 4px 18px; align-items: baseline; padding: 15px 26px; border-top: 1px solid var(--hair); }
 .sh-book > li:first-child { border-top: 0; }
-.sh-book time { font: 400 12.5px var(--mono); color: var(--t3); }
-.sh-book b { font: 500 15px var(--font); color: var(--t1); }
-.sh-book small { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--t3); }
+.sh-book time { font: 400 var(--fs-mono) var(--mono); color: var(--t3); }
+.sh-book b { font: 500 var(--fs-body) var(--font); color: var(--t1); }
+.sh-book small { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t3); }
 .sh-rules a { color: var(--t1); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 3px; }
 .sh-book a { color: var(--t2); text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 3px; }
-.sh-amt { font: 500 18px var(--display); letter-spacing: -.028em; font-variant-numeric: tabular-nums; color: var(--t2); }
+.sh-amt { font: 500 var(--fs-h3) var(--display); letter-spacing: var(--ls-h3); font-variant-numeric: tabular-nums; color: var(--t2); }
 .sh-amt.plus { color: var(--t1); }
-.sh-amt.off { font-size: 15px; color: var(--t3); }
-.sh-list { margin: 3px 0; font-size: 13px; color: var(--t2); }
+.sh-amt.off { font-size: var(--fs-body); color: var(--t3); }
+.sh-list { margin: 3px 0; font-size: var(--fs-small); color: var(--t2); }
 .sh-list summary { width: max-content; cursor: pointer; color: var(--t3); }
 .sh-list ol { list-style: none; margin: 8px 0 6px; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
-.sh-list li { display: flex; justify-content: space-between; gap: 14px; max-width: 360px; font-size: 12.5px; }
+.sh-list li { display: flex; justify-content: space-between; gap: 14px; max-width: 360px; font-size: var(--fs-small); }
 
-.sh-who { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.55; }
+.sh-who { width: 100%; border-collapse: collapse; font-size: var(--fs-small); line-height: var(--lh-small); }
 .sh-who :is(th, td) { padding: 15px 26px 15px 0; text-align: left; vertical-align: top; border: 0; border-top: 1px solid var(--hair); background: none; color: var(--t2); font-weight: 400; white-space: normal; text-transform: none; letter-spacing: 0; }
-.sh-who thead th { border-top: 0; font: 500 10.5px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }
+.sh-who thead th { border-top: 0; font: 500 var(--fs-label)/var(--lh-label) var(--mono); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--t3); }
 .sh-who :is(th, td):first-child { width: 118px; padding-left: 26px; }
-.sh-who tbody th { font: 500 14.5px/1.55 var(--font); color: var(--t1); }
-.sh-who .hot b { font: 500 22px/1.1 var(--display); letter-spacing: -.035em; color: var(--t1); }
+.sh-who tbody th { font: 500 var(--fs-small)/var(--lh-small) var(--font); color: var(--t1); }
+html.night .sh-tag { text-transform: none; } /* a value of the chain is written as it is */
+.sh-who .hot b { font: 500 var(--fs-h3)/var(--lh-h3) var(--display); letter-spacing: var(--ls-h3); color: var(--t1); }
 
 .sh-res { display: grid; gap: 18px; padding: 22px 26px 26px; }
 .sh-res dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 26px; margin: 0; }
-.sh-res dt { font-size: 13.5px; color: var(--t3); }
-.sh-res dd { margin: 4px 0 0; font: 500 20px var(--display); letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--t1); overflow-wrap: anywhere; }
-.sh-res > p { margin: 0; max-width: 62ch; font-size: 14.5px; line-height: 1.62; color: var(--t2); }
+.sh-res dt { font-size: var(--fs-small); color: var(--t3); }
+.sh-res dd { margin: 4px 0 0; font: 500 var(--fs-h3) var(--display); letter-spacing: var(--ls-h3); font-variant-numeric: tabular-nums; color: var(--t1); overflow-wrap: anywhere; }
+.sh-res > p { margin: 0; max-width: 62ch; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--t2); }
 
 .sh-rules { margin: 0; padding: 4px 26px 8px; }
-.sh-rules > div { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 4px 22px; padding: 14px 0; border-top: 1px solid var(--hair); font-size: 14.5px; line-height: 1.6; }
+.sh-rules > div { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 4px 22px; padding: 14px 0; border-top: 1px solid var(--hair); font-size: var(--fs-small); line-height: var(--lh-small); }
 .sh-rules > div:first-child { border-top: 0; }
 .sh-rules dt { color: var(--t3); }
 .sh-rules dd { margin: 0; color: var(--t2); }
 
 .sh-ticket { align-self: start; position: sticky; top: 92px; gap: 0; }
 .sh-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 20px; padding: 4px; border-radius: 999px; background: #eaf0e4; }
-.sh-tabs button { height: 42px; border: 0; border-radius: 999px; background: none; color: var(--t2); font: 500 14.5px var(--font); cursor: pointer; transition: color .2s, background-color .2s; }
+.sh-tabs button { height: 42px; border: 0; border-radius: 999px; background: none; color: var(--t2); font: 500 var(--fs-small) var(--font); cursor: pointer; transition: color .2s, background-color .2s; }
 .sh-tabs button:hover { color: var(--t1); }
 .sh-tabs button.on { background: #072e2b; color: #fff; }
 .sh-tabs button[disabled] { cursor: default; }
 .sh-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: none; margin: 0; }
 /* closed: what the page can do, one row each, with what everybody can see of it */
 .sh-acts { margin: 0 0 20px; }
-.sh-acts h2 { margin: 0 0 14px; font: 500 27px/1.12 var(--display); letter-spacing: -.04em; color: var(--t1); }
+.sh-acts h2 { margin: 0 0 14px; font: 500 var(--fs-h2)/var(--lh-h2) var(--display); letter-spacing: var(--ls-h2); color: var(--t1); }
 .sh-acts dl { margin: 0; }
 .sh-acts dl > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 4px 18px; padding: 15px 0; border-top: 1px solid var(--hair); }
-.sh-acts dt { font: 500 17px/1.4 var(--display); letter-spacing: -.02em; color: var(--t1); }
-.sh-acts dd { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--t2); }
-.sh-acts small { display: block; margin-top: 4px; font-size: 13px; color: var(--t3); }
+.sh-acts dt { font: 500 var(--fs-h3)/var(--lh-h3) var(--display); letter-spacing: var(--ls-h3); color: var(--t1); }
+.sh-acts dd { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t2); }
+.sh-acts small { display: block; margin-top: 4px; font-size: var(--fs-small); color: var(--t3); }
 .sh-acts small.hid { color: #0c5f5a; font-weight: 500; }
 .sh-toh { display: flex; justify-content: space-between; align-items: baseline; }
 .sh-toh .sh-link { letter-spacing: 0; text-transform: none; }
 /* where a send arrives: two choices side by side, the chosen one with a full line */
 .sh-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.sh-ways legend { padding: 0; margin-bottom: 8px; font: 500 10.5px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }
+.sh-ways legend { padding: 0; margin-bottom: 8px; font: 500 var(--fs-label)/var(--lh-label) var(--mono); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--t3); }
 .sh-ways label { position: relative; display: grid; align-content: start; gap: 3px; padding: 14px 16px 15px; border-radius: 16px; background: #fff; box-shadow: inset 0 0 0 1px var(--border-strong); cursor: pointer; transition: box-shadow .2s, background-color .2s; }
 .sh-ways label:hover { box-shadow: inset 0 0 0 1px var(--t2); }
 .sh-ways label.on { background: #f1f5eb; box-shadow: inset 0 0 0 2px #072e2b; }
 .sh-ways label.on.no { background: #fff; box-shadow: inset 0 0 0 1px var(--border-strong); opacity: .6; }
 .sh-ways input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .sh-ways label:has(input:focus-visible) { outline: 2px solid #072e2b; outline-offset: 2px; }
-.sh-ways b { font: 500 14.5px/1.35 var(--font); color: var(--t1); }
-.sh-ways span { font-size: 13px; line-height: 1.45; color: var(--t3); }
+.sh-ways b { font: 500 var(--fs-small)/var(--lh-small) var(--font); color: var(--t1); }
+.sh-ways span { font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t3); }
 .sh-file { position: relative; display: inline-block; overflow: hidden; }
 .sh-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
 .sh-file:has(input:focus-visible) { outline: 2px solid #072e2b; outline-offset: -2px; border-radius: 6px; }
 .sh-file.off { opacity: .5; }
-.sh-twice { display: grid; gap: 10px; padding: 14px 16px; border-radius: 15px; background: #fff6df; box-shadow: inset 0 0 0 1px #e8c878; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.sh-twice { display: grid; gap: 10px; padding: 14px 16px; border-radius: 15px; background: #fff6df; box-shadow: inset 0 0 0 1px #e8c878; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t2); }
 .sh-twice p { margin: 0; }
 .sh-twice b { color: var(--t1); font-weight: 600; }
 .sh-twice div { display: flex; flex-wrap: wrap; gap: 8px; }
-.sh-public { margin: 0; font-size: 14px; line-height: 1.55; color: var(--t2); }
+.sh-public { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t2); }
 .sh-public b { color: var(--t1); }
 .sh-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .sh-more > * { min-width: 0; }
 @media (max-width: 960px) { .sh-more { grid-template-columns: minmax(0, 1fr); } }
 .sh-to { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
-.sh-to > span, .sh-to label { font: 500 10.5px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }
-.sh-to input { width: 100%; min-width: 0; height: 50px; padding: 0 16px; border-radius: 15px; border: 1px solid var(--border-strong); background: #fff; color: var(--t1); font: 400 13.5px var(--mono); }
+.sh-to > span, .sh-to label { font: 500 var(--fs-label)/var(--lh-label) var(--mono); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--t3); }
+.sh-to input { width: 100%; min-width: 0; height: 50px; padding: 0 16px; border-radius: 15px; border: 1px solid var(--border-strong); background: #fff; color: var(--t1); font: 400 var(--fs-small) var(--mono); }
 .sh-to input:focus { outline: 0; border-color: var(--t1); box-shadow: 0 0 0 4px var(--brand-soft); }
 .sh-to input[disabled], .sh-in input[disabled] { opacity: .6; }
-.sh-to small, .sh-hint { font-size: 13px; line-height: 1.5; color: var(--t3); }
+.sh-to small, .sh-hint { font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t3); }
 .sh-form small.bad { color: var(--bad); }
 .sh-leg { padding: 18px 20px 20px; border-radius: 20px; background: #f1f5eb; box-shadow: inset 0 0 0 1px transparent; transition: box-shadow .2s; }
 .sh-leg:focus-within { box-shadow: inset 0 0 0 1px var(--t1); }
-.sh-row { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: 13.5px; color: var(--t3); }
+.sh-row { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-small); color: var(--t3); }
 .sh-max { display: inline-flex; gap: 8px; align-items: baseline; }
-.sh-max b { font-weight: 500; font-size: 12.5px; color: var(--t2); }
+.sh-max b { font-weight: 500; font-size: var(--fs-small); color: var(--t2); }
 .sh-in { display: flex; align-items: baseline; gap: 12px; margin-top: 8px; }
-.sh-in input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0; color: var(--t1); font: 500 40px/1.15 var(--display); letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+.sh-in input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0; color: var(--t1); font: 500 var(--fs-h2)/var(--lh-h2) var(--display); letter-spacing: var(--ls-h2); font-variant-numeric: tabular-nums; }
 .sh-in input::placeholder { color: var(--t3); opacity: .45; }
-.sh-in b { font: 500 15px var(--mono); color: var(--t3); }
+.sh-in b { font: 500 var(--fs-body) var(--mono); color: var(--t3); }
 
-.sh-lines-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; color: var(--t3); }
-.sh-lines-h b { font: 500 18px var(--display); letter-spacing: -.03em; color: var(--t1); }
+.sh-lines-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: var(--fs-small); color: var(--t3); }
+.sh-lines-h b { font: 500 var(--fs-h3) var(--display); letter-spacing: var(--ls-h3); color: var(--t1); }
 .sh-lines { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow: auto; border: 1px solid var(--border-strong); border-radius: 18px; background: #fff; }
 .sh-lines li { display: grid; grid-template-columns: 30px minmax(0, 1fr) 92px 34px; align-items: center; border-top: 1px solid var(--hair); }
 .sh-lines li:first-child { border-top: 0; }
-.sh-lines i { padding-left: 12px; font: 400 11.5px var(--mono); color: var(--t3); }
-.sh-lines input { width: 100%; min-width: 0; height: 44px; border: 0; background: none; outline: none; padding: 0 8px; color: var(--t1); font: 400 12.5px var(--mono); text-overflow: ellipsis; }
+.sh-lines i { padding-left: 12px; font: 400 var(--fs-mono) var(--mono); color: var(--t3); }
+.sh-lines input { width: 100%; min-width: 0; height: 44px; border: 0; background: none; outline: none; padding: 0 8px; color: var(--t1); font: 400 var(--fs-small) var(--mono); text-overflow: ellipsis; }
 .sh-lines input:nth-of-type(2) { text-align: right; }
 .sh-lines input:focus { background: #f1f5eb; }
-.sh-lines button { grid-column: 4; height: 44px; border: 0; background: none; color: var(--t3); font-size: 18px; cursor: pointer; }
+.sh-lines button { grid-column: 4; height: 44px; border: 0; background: none; color: var(--t3); font-size: var(--fs-h3); cursor: pointer; }
 .sh-lines button:hover { color: var(--t1); }
-.sh-lines small { grid-column: 2 / -1; padding: 0 8px 9px; font-size: 12.5px; line-height: 1.45; color: var(--bad); }
-.sh-lines li.sh-rest { display: block; padding: 12px 14px; font-size: 13px; color: var(--t3); }
+.sh-lines small { grid-column: 2 / -1; padding: 0 8px 9px; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--bad); }
+.sh-lines li.sh-rest { display: block; padding: 12px 14px; font-size: var(--fs-small); color: var(--t3); }
 .sh-out { margin-top: -6px; }
 .sh-more-w { display: flex; flex-wrap: wrap; gap: 4px 22px; }
 .sh-paste { display: grid; gap: 10px; }
-.sh-paste textarea { width: 100%; padding: 13px 15px; border-radius: 15px; border: 1px solid var(--border-strong); background: #fff; color: var(--t1); font: 400 12.5px/1.6 var(--mono); resize: vertical; }
+.sh-paste textarea { width: 100%; padding: 13px 15px; border-radius: 15px; border: 1px solid var(--border-strong); background: #fff; color: var(--t1); font: 400 var(--fs-small)/var(--lh-small) var(--mono); resize: vertical; }
 .sh-paste textarea:focus { outline: 0; border-color: var(--t1); }
 .sh-paste > div { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.sh-facts { margin: 0; display: grid; font-size: 14px; }
+.sh-facts { margin: 0; display: grid; font-size: var(--fs-small); }
 .sh-facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 9px 0; border-top: 1px solid var(--hair); }
 .sh-facts dt { color: var(--t3); }
-.sh-facts dd { margin: 0; color: var(--t1); font-size: 13.5px; }
-.sh-way { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: baseline; padding: 16px 18px; border-radius: 16px; background: #f1f5eb; font-size: 13.5px; color: var(--t3); }
-.sh-way b { font: 500 14.5px var(--font); color: var(--t1); }
+.sh-facts dd { margin: 0; color: var(--t1); font-size: var(--fs-small); }
+.sh-way { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: baseline; padding: 16px 18px; border-radius: 16px; background: #f1f5eb; font-size: var(--fs-small); color: var(--t3); }
+.sh-way b { font: 500 var(--fs-small) var(--font); color: var(--t1); }
 .sh-way i { grid-column: 1 / -1; height: 3px; border-radius: 3px; background: #dbe4d4; overflow: hidden; }
 .sh-way em { display: block; height: 100%; background: #0c5f5a; transition: width .6s; }
 .sh-way em.busy { animation: sh-run 1.4s ease-in-out infinite; transform-origin: left; }
 .sh-way a { color: var(--t2); text-underline-offset: 3px; }
 @keyframes sh-run { 0% { opacity: .35; } 50% { opacity: 1; } 100% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .sh-way em.busy { animation: none; } }
-.sh-agree { display: grid; grid-template-columns: 20px 1fr; gap: 12px; align-items: start; padding: 14px 18px; border-radius: 16px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; line-height: 1.55; cursor: pointer; }
+.sh-agree { display: grid; grid-template-columns: 20px 1fr; gap: 12px; align-items: start; padding: 14px 18px; border-radius: 16px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-small); line-height: var(--lh-small); cursor: pointer; }
 .sh-agree input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: currentColor; cursor: pointer; }
-.sh-held { padding: 14px 18px; border-radius: 16px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; line-height: 1.55; }
+.sh-held { padding: 14px 18px; border-radius: 16px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-small); line-height: var(--lh-small); }
 .sh-held b { display: block; font-weight: 500; }
 .sh-held p { margin: 6px 0 0; }
 .sh-held strong { font-weight: 500; }
 .sh-held .btn { margin-top: 12px; }
-.sh-v1 { padding: 18px 20px 20px; border-radius: 20px; background: #f1f5eb; color: var(--t2); font-size: 13.5px; line-height: 1.55; }
-.sh-v1 summary { font: 500 15px var(--font); color: var(--t1); cursor: pointer; }
+.sh-v1 { padding: 18px 20px 20px; border-radius: 20px; background: #f1f5eb; color: var(--t2); font-size: var(--fs-small); line-height: var(--lh-small); }
+.sh-v1 summary { font: 500 var(--fs-body) var(--font); color: var(--t1); cursor: pointer; }
 .sh-v1 p { margin: 6px 0 0; }
 .sh-v1 strong { font-weight: 500; color: var(--t1); }
 .sh-v1 .btn { margin-top: 14px; }
-.sh-msg { margin: 0; padding: 14px 18px; border-radius: 16px; background: var(--fill-2); color: var(--t1); font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
-.sh-done { padding: 16px 18px; border-radius: 16px; background: var(--ok-soft); font-size: 13.5px; line-height: 1.55; color: var(--t2); }
-.sh-done b { font: 500 15px var(--font); color: var(--t1); }
+.sh-msg { margin: 0; padding: 14px 18px; border-radius: 16px; background: var(--fill-2); color: var(--t1); font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; }
+.sh-done { padding: 16px 18px; border-radius: 16px; background: var(--ok-soft); font-size: var(--fs-small); line-height: var(--lh-small); color: var(--t2); }
+.sh-done b { font: 500 var(--fs-body) var(--font); color: var(--t1); }
 .sh-done p { margin: 3px 0 0; }
 .sh-foot { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--hair); }
 
@@ -1420,14 +1424,15 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', asks); clearI
   .sh-res dl { grid-template-columns: minmax(0, 1fr); }
   .sh-rules { padding: 2px 18px 6px; }
   .sh-rules > div { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 13px 0; }
-  .sh-who :is(th, td) { padding: 13px 14px 13px 0; font-size: 14px; }
+  .sh-who :is(th, td) { padding: 13px 14px 13px 0; font-size: var(--fs-small); }
   .sh-who :is(th, td):first-child { width: 84px; padding-left: 18px; }
+  .sh-who { table-layout: fixed; }
   .sh-acts dl > div { grid-template-columns: minmax(0, 1fr); padding: 13px 0; }
   .sh-leg { padding: 16px 16px 18px; }
-  .sh-in input { font-size: 32px; }
+  .sh-in input { font-size: var(--fs-h2); }
   .sh-lines li { grid-template-columns: 26px minmax(0, 1fr) 74px 32px; }
 }
 @media (max-width: 440px) {
-  .sh-to input { padding: 0 12px; font-size: 11.6px; letter-spacing: -.025em; }
+  .sh-to input { padding: 0 12px; font-size: var(--fs-body); letter-spacing: var(--ls-body); }
 }
 </style>

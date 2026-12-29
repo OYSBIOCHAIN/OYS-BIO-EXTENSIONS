@@ -521,7 +521,7 @@ test('the history text: the app gets exactly it, every other site is refused', (
 });
 
 test('the history text of today: the SIWE form of the app, recognised by every mark of the guard', () => {
-  // the text the app and the service use since 14 December
+  // the text the app and the service use
   assert.ok(TEXT.startsWith('app.oys.bio wants you to sign in with your Ethereum account:\n'));
   assert.ok(TEXT.includes('sign it only on app.oys.bio or in the OysBio Wallet. It pays nothing.'));
   assert.ok(TEXT.includes('\nURI: https://app.oys.bio/testnet/private\n'));

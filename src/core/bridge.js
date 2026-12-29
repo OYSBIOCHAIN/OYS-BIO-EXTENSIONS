@@ -1,12 +1,12 @@
-// The bridge between other chains, inside the wallet (since 0.6.0, 30 November 2026), so that a user does not have to
-// open a website for it. The same checked code as the app's Bridge page (smart-bridge.js, xchain-client.js and pins.js
-// are copies of the app's files):
+// The bridge between other chains, inside the wallet, so that a user does not have to
+// open a website for it. The same checked code as the app's Bridge page (smart-bridge.js, xchain-client.js and pins.js are copies
+// of the app's files):
 //   - Bridge: Relay, Across, deBridge and Intents compared by what arrives, the cost and the time; the user picks.
 //   - Private: Intents' confidential swap.
-// The wallet signs and sends on the origin chain itself (Base, Ethereum, Arbitrum, BNB Chain, Robinhood Chain): one
-// transaction to the router's pinned contract (a token first gets an approval of exactly the amount), or, for the
-// Intents network, a payment of exactly the amount to the deposit address whose quote it checked against Intents' own
-// signature. Nothing is held by OysBio; OysBio's 2% goes to the OysBio vault through each router's own fee field.
+// The wallet signs and sends on the origin chain itself (Base, Ethereum, Arbitrum, BNB Chain, Robinhood Chain): one transaction
+// to the router's pinned contract (a token first gets an approval of exactly the amount), or, for the Intents network, a payment
+// of exactly the amount to the deposit address whose quote it checked against Intents' own signature. Nothing is held by OysBio;
+// OysBio's 2% goes to the OysBio vault through each router's own fee field.
 import { encodeFunctionData, isAddress, parseAbi } from 'viem';
 import { loadXchain, estimateX, requestXQuote, xStatus, xchainPinMismatch, verifyXQuote, XTERMINAL } from './xchain-client.js';
 import { standardPins, routersFor, openRouters, QUOTE, fromIntents, rank, routeStatus, trackUrl, addressHex, ROUTER_NAMES, S_TERMINAL } from './smart-bridge.js';
@@ -38,6 +38,17 @@ export async function bridgeInfo() {
 
 const asset = (info, id) => (info.assets || []).find((a) => a.id === id) || null;
 
+// The answer of a router is read before anything in it is checked. Lists inside a transaction can name the same bytes again and
+// again, so long data costs far more to read than to send: an answer with a text beyond this is not read at all.
+export const MAX_TX_TEXT = 48000; // 24 KB of transaction data
+const longText = (v) => (typeof v === 'string' ? v.length > MAX_TX_TEXT : !!v && typeof v === 'object' && Object.values(v).some(longText));
+export async function routerFetch(url, init) {
+  const res = await fetch(url, init);
+  const j = await res.json().catch(() => null);
+  if (longText(j)) throw new Error('This route answered with more data than a transfer needs. Nothing was sent; choose another route.');
+  return { ok: res.ok, status: res.status, json: async () => j };
+}
+
 /** The routes for an amount: every router that carries the pair (Bridge), or Intents' confidential swap (Private). */
 export async function bridgeRoutes({ mode, from, to, amount, routers, usd }) {
   const sp = standardPins(BRIDGE_CHAIN);
@@ -49,7 +60,7 @@ export async function bridgeRoutes({ mode, from, to, amount, routers, usd }) {
   const list = routersFor(sp, from, to, routers);
   const got = await Promise.all(list.map((r) => (r === 'intents'
     ? estimateX(from, to, amount, false).then(fromIntents)
-    : QUOTE[r]({ sp, from, to, amount, usd })
+    : QUOTE[r]({ sp, from, to, amount, usd, fetchImpl: routerFetch })
   ).catch((e) => ({ router: r, error: String((e && e.message) || e).slice(0, 160) }))));
   return rank(got, sp.maxLossBps);
 }
@@ -99,7 +110,7 @@ export async function bridgePrepare({ info, mode, router, from, to, amount, send
     return { ...base, router: 'intents', kind: 'deposit', depositAddress: v.depositAddress, endsAt: v.endsAt, amountOut: v.amountOut, minOut: v.minAmountOut, lossBps: v.lossBps, costPct: v.lossBps / 10000, timeSec: q.timeEstimate || null, approve: null, tx };
   }
   if (!QUOTE[router]) throw new Error('Choose a route.');
-  const r = await QUOTE[router]({ sp, from, to, amount: String(amount), sender, recipient, usd });
+  const r = await QUOTE[router]({ sp, from, to, amount: String(amount), sender, recipient, usd, fetchImpl: routerFetch });
   const [checked] = rank([r, ...estimates.filter((y) => y && y.router !== router && !y.error).map((y) => ({ ...y }))], sp.maxLossBps).filter((y) => y === r);
   if (checked.tooCostly) throw new Error(`This route now costs more than ${sp.maxLossBps / 100}% of the amount. Choose another route or send more.`);
   const before = estimates.find((y) => y && y.router === router && !y.error);

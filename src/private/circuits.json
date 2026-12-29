@@ -2,6 +2,7 @@
   "what": "Circuit files of private transactions version 2, OysBio Testnet. How the keys were made: https://docs.oys.bio/downloads/shielded-setup/transcript.json",
   "circuits": {
     "S": {
+      "vkey": "0974125d0069a1ec558d4628dd98e757405b67b0e6f76665e0961d7e04a3591e",
       "wasm": {
         "file": "S.e21201782204404e.wasm",
         "bytes": 4913231,
@@ -14,6 +15,7 @@
       }
     },
     "L": {
+      "vkey": "884e2b483d60cbb103db167e54da849f5e34ee7f84ac79a103434f87e54db40d",
       "wasm": {
         "file": "L.ebb5e1ead6853a47.wasm",
         "bytes": 5045397,
@@ -25,5 +27,6 @@
         "sha256": "b9c7b70d72f78254b446f21afe9bf807a1b8b9e732f745f6ed94688d1cc26c2a"
       }
     }
-  }
+  },
+  "next": null
 }

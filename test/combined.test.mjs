@@ -185,7 +185,7 @@ test('max: the popup asks the background for the combined Max with the chosen so
   assert.match(body, /\(qGasShown\(Q_MIN_GAS_COIN\) \+ \(await pqExtraFor\(n, address\)\)\) \* price \* 2n/);
 });
 
-// Review QR7 remainder (0.10.8 finish): swap and bridge receivers are checked against the user's own quantum vaults
+// swap and bridge receivers are checked against the user's own quantum vaults
 test('QR7: the receiver of a router swap is found in the call data, for every swap function', async () => {
   const { encodeFunctionData } = await import('viem');
   const { swapRecipient, SWAP_TO_ABI } = await import('../src/core/own-vault.js');
@@ -215,8 +215,8 @@ test('QR7: site transactions, bridges and sends use the one cached own-vault lis
   assert.match(fs.readFileSync(path.join(HERE, '..', 'src', 'core', 'dex.js'), 'utf8'), /swapCall\(\{ from: q\.from, to: q\.to, exactOut: false, amountIn, minOut, path, recipient: me, deadline \}\)/);
 });
 
-// 0.10.11 (owner, 23 Dec): one place for the vault. The home screen shows one balance (the total) and no separate
-// Quantum vault tab; the vault opens from Settings, so anyone with OYS in a vault can still withdraw.
+// one place for the vault. The home screen shows one balance (the total) and no separate Quantum vault tab; the vault opens from
+// Settings, so anyone with OYS in a vault can still withdraw.
 test('home footer has no quantum vault entry; Settings still opens the vault', () => {
   const p = read('popup.js');
   const homeAt = p.indexOf('  home: () => {');

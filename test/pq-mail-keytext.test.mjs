@@ -1,6 +1,6 @@
-// OysBio Mail for an address with hybrid signatures (docs/hybrid-pq-accounts.md section 8.12; continuous audit 25 Dec 2026, S-1,
-// the same finding as T-2: a second, separately written check of that fix, through the background with an enrolled address).
-// An enrolled address signs nothing off chain for a site (8.9), except fixed key texts. The two texts of email.oys.bio are such texts:
+// OysBio Mail for an address with hybrid signatures.
+// An enrolled address signs nothing off chain for a site (8.9), except fixed key texts. The two texts of email.oys.bio are such
+// texts:
 //   - the mail key text (its signature is the seed of the mail keys), word for word, for the address itself;
 //   - the mailbox statement, only when the mail key it names is this wallet's own (checked again when the user approves).
 // Everything else from email.oys.bio, and these texts from any other site or for another address, stay refused.
@@ -135,10 +135,10 @@ test('enrolled: any other text from email.oys.bio, and the mail texts elsewhere 
   assert.equal(chain.sent.length, 0);
 });
 
-// ---- audit AJ-1 (26 Dec 2026): the state text of the Email tab (core/mail-sync.js stateText) ----
-// The wallet signs it by itself for the sync with email.oys.bio; the server takes any good signature of it. Signed for a site, it would
-// give that site the chain keys of all the account's mail (query) or move up to 500 letters to Trash (update). No site may ask for it,
-// email.oys.bio included, word for word or a lookalike, and on every account (enrolled or not).
+// the state text of the Email tab (core/mail-sync.js stateText)
+// The wallet signs it by itself for the sync with email.oys.bio; the server takes any good signature of it. Signed for a site, it
+// would give that site the chain keys of all the account's mail (query) or move up to 500 letters to Trash (update). No site may
+// ask for it, email.oys.bio included, word for word or a lookalike, and on every account (enrolled or not).
 const STATE_TS = 1798200000, STATE_NONCE = 'ab'.repeat(16), STATE_ID = `0x${'12'.repeat(32)}:3`;
 test('AJ-1: the OysBio Mail state text is refused for every site, email.oys.bio included, word for word or a lookalike', () => {
   const query = stateText({ address: me, ts: STATE_TS, nonce: STATE_NONCE, kind: 'query' });

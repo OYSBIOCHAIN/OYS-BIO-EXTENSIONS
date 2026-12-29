@@ -1,5 +1,5 @@
-// What a site asks for, read by the wallet itself before anything is shown or signed (0.9.2, internal review of
-// 21 December 2026). No network and no browser here: the same request always gives the same words.
+// What a site asks for, read by the wallet itself before anything is shown or signed. No network and no browser here: the same
+// request always gives the same words.
 import { parseAbi, decodeFunctionData, getAddress, hashTypedData, maxUint160, maxUint256 } from 'viem';
 
 // ---- one change of the waiting list at a time ----
@@ -27,6 +27,9 @@ export function showHidden(text) {
   return { text: out.join(''), hidden };
 }
 
+// a name or symbol that a contract gives: short, and a character that hides or turns text is written out as [U+202E]
+export const nameText = (v, max) => showHidden(String(v ?? '').slice(0, max)).text;
+
 // ---- sign-in texts (EIP-4361) ----
 // The text names the site it opens. A text for another site than the one that asks is how a sign-in is stolen: for the
 // sites of OysBio it is refused, for others the user is told.
@@ -47,6 +50,36 @@ export function signInProblem(text, origin) {
 export const MAX_TYPED = 200000;
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
+
+// What hashing this data costs, before it is hashed. A field named twice would be read twice at every level, so a page of text could
+// ask for more work than a computer can do; a field the message does not hold would be signed without being shown. Every struct is
+// hashed with the description of its types, so their number times that length is bounded too.
+const MAX_DEPTH = 64; // the deepest known use, a tree of Seaport orders, needs about 30
+const MAX_HASHED = 16000000;
+const misfit = (why) => new Error(`The typed data does not fit its own types: ${why}`);
+function checkWork(types, parts) {
+  for (const [k, list] of Object.entries(types)) {
+    const names = new Set(list.map((f) => f.name));
+    if (names.size !== list.length) throw misfit(`${k.slice(0, 40)} names a field twice.`);
+  }
+  const words = JSON.stringify(types).length;
+  let left = MAX_HASHED;
+  const walk = (type, v, depth) => {
+    if (depth > MAX_DEPTH) throw misfit('it is nested too deeply.');
+    if (own(types, type)) {
+      left -= words;
+      if (left < 0) throw misfit('it holds too many entries to check.');
+      for (const f of types[type]) {
+        if (!plain(v) || !own(v, f.name)) throw misfit(`"${f.name.slice(0, 40)}" is missing.`);
+        walk(f.type, v[f.name], depth + 1);
+      }
+      return;
+    }
+    const arr = /^(.*)\[\d*\]$/.exec(type);
+    if (arr && Array.isArray(v)) for (const x of v) walk(arr[1], x, depth + 1);
+  };
+  for (const [type, v] of parts) if (own(types, type)) walk(type, v, 0);
+}
 
 // only what the types name is part of the signature: the rest is left out of the screen, and said
 function signedPart(types, type, v, left, path) {
@@ -85,6 +118,7 @@ export function readTyped(raw) {
     if (missing) throw new Error(`The typed data lists "${String(missing).slice(0, 40)}" in its domain but does not give it.`);
     for (const k of Object.keys(domain)) if (!names.includes(k)) delete domain[k];
   }
+  checkWork(t.types, [['EIP712Domain', domain], [t.primaryType, t.message]]);
   const typed = { ...t, domain }; // what else the site sent beside it (the list of recipients of a private send) is kept; it is never signed
   try { hashTypedData(typed); } catch (e) { throw new Error(`The typed data does not fit its own types: ${String((e && e.shortMessage) || (e && e.message) || 'unreadable').slice(0, 140)}`); }
   const left = [];

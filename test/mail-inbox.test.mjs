@@ -1,7 +1,7 @@
-// OysBio Mail in the wallet (0.10.21; the relay check of audit T-4 in 0.10.22): the Email tab and the "New email" notification. The mail
-// keys, the walk over the chain, what the RPC is asked, what is announced and what is shown, against a stand-in RPC, with messages sealed
-// by the site's own code (test/ref/mail-crypto.mjs). No network.
-// Made-up people only (arnold07, kirana21, stranger1, nobody99): their keys come from fixed test words.
+// OysBio Mail in the wallet: the Email tab and the "New email" notification. The mail
+// keys, the walk over the chain, what the RPC is asked, what is announced and what is shown, against a stand-in RPC, with
+// messages sealed by the site's own code (test/ref/mail-crypto.mjs). No network.
+// Made-up people only: their keys come from fixed test words.
 //   node --test test/mail-inbox.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -174,10 +174,10 @@ test('the mail texts are frozen, and the wallet\'s mail cryptography is the read
   assert.match(mine.get('openBody'), /await inflateBounded\(packed\.subarray\(65\), MAX_JSON\)/);
 });
 
-test('the reference copy is the mail server file but its fflate import', (t) => {
-  if (!fs.existsSync(SITE)) return t.skip('the mail server sources are not next to the wallet');
+test('the reference copy is the mail-panel file but its fflate import', (t) => {
+  if (!fs.existsSync(SITE)) return t.skip('mail-panel is not next to the wallet');
   const copy = read(HERE, 'ref', 'mail-crypto.mjs').split('\n').slice(3).join('\n').replace(/\/\/ test copy only:[\s\S]*?\n\}\n/, "import { deflateSync, Inflate } from 'fflate';\n");
-  assert.equal(copy, fs.readFileSync(SITE, 'utf8').replace(/\r/g, ''), 'the OysBio Mail server copy of mail-crypto.mjs changed: copy it again to test/ref/ (only the fflate import replaced) and compare src/core/mail-crypto.js');
+  assert.equal(copy, fs.readFileSync(SITE, 'utf8').replace(/\r/g, ''), 'mail-panel/server/shared/mail-crypto.mjs changed: copy it again to test/ref/ (only the fflate import replaced) and compare src/core/mail-crypto.js');
 });
 
 test('the wallet makes the very mail keys the site makes, from one signature of the frozen text', async () => {
@@ -312,9 +312,9 @@ test('senders: mail from outside is marked, a wallet\'s name shows only when Oys
   assert.equal(mi.authWords({ spf: 'pass', dkim: '<b>x</b>', dmarc: 'none' }), 'SPF pass · DKIM unknown · DMARC none');
 });
 
-// audit T-1 (25 Dec 2026): the relay posts sealed copies that any mailbox built, so another mailbox can write kirana21's address and
-// name into a message signed with its own key. Until kirana21's mail key checks out the message is 'pending' or 'unverified', and
-// neither the list row nor the message may then read as kirana21@oys.bio, even though kirana21 holds that name.
+// the relay posts sealed copies that any mailbox built, so another mailbox can write kirana21's address and name into a message
+// signed with its own key. Until kirana21's mail key checks out the message is 'pending' or 'unverified', and neither the list
+// row nor the message may then read as kirana21@oys.bio, even though kirana21 holds that name.
 test('senders: an unverified sender never shows the name it claims, even a name the claimed address holds', () => {
   const fa = person('kirana21').low, short = `${fa.slice(0, 6)}…${fa.slice(-4)}`;
   for (const sig of ['unverified', 'pending']) {
@@ -371,7 +371,7 @@ test('the background reads only accounts whose Email tab was opened, finds new m
   const keyRaw = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   const chain = chainOf(), holders = { arnold07: arnold.low, kirana21: kirana.low, stranger1: stranger.low };
   const hooks = {}, asked = fakeRpc(chain, holders, hooks);
-  // the history: both mailboxes, then one message for arnold07 and one for stranger1
+  // the history: both mailboxes, then one message for the reader and one for a stranger
   chain.post(870000, [await keyRecordOf(arnold, ka, NOW - 9000)]);
   chain.post(880000, [await keyRecordOf(kirana, kk, NOW - 8000)]);
   chain.post(885000, sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'stranger1@oys.bio', s: 'Not for arnold07', txt: 'no' }), { e: kk.e, to: ks }));
@@ -414,7 +414,7 @@ test('the background reads only accounts whose Email tab was opened, finds new m
   for (const no of ['Old news', 'From before', arnold.low.slice(2)]) assert.ok(!everything.includes(no), no);
   assert.deepEqual(Object.keys(L.m.get('mailDir')), [kirana.low]);
 
-  // new mail: for arnold07 (HTML), for stranger1, and one for arnold07 that the relay did not post
+  // new mail: for the reader (HTML), for a stranger, and one for the reader that the relay did not post
   const html = '<style>b{}</style><script>alert(1)</script><p>Lunch at <b>noon</b>?</p><img src="https://tracker.example/p.gif">';
   chain.post(900000, sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', fromName: 'Kirana', to: 'arnold07@oys.bio', s: 'Lunch on Friday', h: html, a: [attachment('menu.pdf', 4096)] }), { e: kk.e, to: ka }));
   chain.post(900000, sealedHex(mailOf({ from: kirana.low, fromMail: 'kirana21@oys.bio', to: 'stranger1@oys.bio', s: 'Also not for arnold07', txt: 'no' }), { e: kk.e, to: ks }));
@@ -478,9 +478,8 @@ test('the background reads only accounts whose Email tab was opened, finds new m
   assert.deepEqual(await w.list(), { off: true });
 });
 
-// audit T-4 (25 Dec 2026): the relay check asked only about the transactions whose message opened, and a message waiting for its
-// sender's key was opened again from its own receipt: the RPC learned which mail was the account's. Now every reader of a window asks
-// the same; the forged mail the relay did not post is still refused.
+// Every reader of a window asks the RPC the same, in the relay check and when a message that waited for its sender's key is
+// opened again, so the RPC does not learn which mail is the account's. The forged mail the relay did not post is still refused.
 test('the relay check asks the RPC the same for every account, whatever opens; mail the relay did not post to the chat contract is refused', async () => {
   const arnold = person('arnold07'), kirana = person('kirana21'), stranger = person('stranger1'), nobody = person('nobody99');
   const [ka, kk, ks] = await Promise.all([keysOf(arnold), keysOf(kirana), keysOf(stranger)]);
@@ -521,7 +520,7 @@ test('the relay check asks the RPC the same for every account, whatever opens; m
   assert.deepEqual(seen.arnold07.r.list.map((m) => [m.s, m.sig, m.nm]), [['For arnold07', 'wallet', true]]);
   assert.deepEqual(seen.stranger1.r.list.map((m) => [m.s, m.sig, m.nm]), [['For stranger1', 'wallet', true]]);
   assert.deepEqual(seen.nobody99.r.list, []);
-  // OysBio Names in batches, with names of other mailboxes mixed in (stranger1 is in no mail of arnold07)
+  // OysBio Names in batches, with names of other mailboxes mixed in (the stranger is in no mail of the reader)
   const names = seen.arnold07.log.filter(([m, p]) => m === 'eth_call' && p[0].to === mi.MAIL_NAMES).map(([, p]) => nameIn(p));
   assert.ok(names.includes('kirana21') && names.includes('arnold07') && names.includes('stranger1'), names.join(' '));
 });
@@ -742,9 +741,9 @@ test('the popup: the Email tab, its screens and its switch are wired; nothing of
   delete globalThis.document;
 });
 
-// audit AJ-2 (26 Dec 2026): the display name of outside mail is free text its sender types. One that reads as an address or names OysBio
-// never stands as the sender's name in the list or the message: the real address comes first and the claim second ("Says ..."), the way
-// an unconfirmed name of wallet mail is shown (T-1). An @oys.bio From line from outside is marked unless the gateway saw DMARC pass.
+// the display name of outside mail is free text its sender types. One that reads as an address or names OysBio never stands as
+// the sender's name in the list or the message: the real address comes first and the claim second ("Says ..."), the way an
+// unconfirmed name of wallet mail is shown. An @oys.bio From line from outside is marked unless the gateway saw DMARC pass.
 test('senders: an outside display name that reads as an address or names OysBio is shown as a claim, after the real address', () => {
   for (const fn of ['kirana21@oys.bio', 'KIRANA21@OYS.BIO', 'kirana21\uff20\uff4f\uff59\uff53.\uff42\uff49\uff4f', 'OysBio Support', 'Oys Bio Wallet team', 'help@example.org']) {
     const s = mi.senderOf({ out: true, fn, fm: 'stranger1@example.com' });

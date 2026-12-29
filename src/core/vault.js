@@ -1,4 +1,4 @@
-// OYS-264: new and re-sealed vaults use ITERATIONS; vaults made with fewer (600,000 until 0.10.3) still open and are re-sealed at the next unlock.
+// new and re-sealed vaults use ITERATIONS; vaults made with fewer still open and are re-sealed at the next unlock.
 export const ITERATIONS = 1000000;
 const MIN_OPEN = 100000, MAX_OPEN = 20000000; // what a stored box may say: a damaged or foreign box cannot make the wallet hang
 export const needsUpgrade = (box) => !!box && Number(box.iterations) < ITERATIONS;

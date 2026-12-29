@@ -1,11 +1,12 @@
-// What came in for the account (0.10.0): background.js runs look() once a minute, with the alarm of the auto-lock, so the wallet wakes up no
-// more often than before. Rules and words are in core/inbox.js.
-//   - Locked or not: the messages that the chain addresses to the account (public ones, and locked ones sent from a wallet), and what waits
-//     for it in the private vault. Both are read by address, as anybody can.
-//   - Unlocked only: messages that the relay put on the chain without naming anybody (opened with the chat keys, made here from one signature
-//     of the fixed text, held for this look only) and private transfers to the account's private address (its keys, likewise). Every second
-//     minute, the private balance being the heavier reading.
-//   - The account is the one selected when the wallet was last open, kept in the browser's memory (storage.session) after it locks.
+// What came in for the account: background.js runs look() once a minute, with the alarm of the auto-lock, so the wallet wakes up
+// no more often. Rules and words are in core/inbox.js.
+//   - Locked or not: the messages that the chain addresses to the account (public ones, and locked ones sent from a wallet), and
+//     what waits for it in the private vault. Both are read by address, as anybody can.
+//   - Unlocked only: messages that the relay put on the chain without naming anybody (opened with the chat keys, made here from
+//     one signature of the fixed text, held for this look only) and private transfers to the account's private address (its keys,
+//     likewise). Every second minute, because reading the private balance is heavier.
+//   - The account is the one selected when the wallet was last open, kept in the browser's memory (storage.session) after it
+//     locks.
 import * as cc from './private/app/lib/chat-crypto.js';
 import * as sc from './private/app/lib/shielded-client.js';
 import { NETWORKS } from './core/networks.js';
@@ -31,14 +32,14 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
       if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: '#062320' });
     } catch { /* a browser without a badge */ }
   }
-  // only what is new in the list is announced; several at one look make one alert (internal review 21 Dec 2026)
-  // OYS-820: the random salt of this device for the ids of the list and of the alerts
+  // only what is new in the list is announced; several at one look make one alert
+  // the random salt of this device, for the ids of the list and of the alerts
   async function saltOf() {
     let s = (await L.get(SALT))[SALT];
     if (!/^[0-9a-f]{64}$/.test(String(s || ''))) { s = newSalt(); await L.set({ [SALT]: s }); }
     return s;
   }
-  // OYS-782: the head of the wallet's own node; null when it does not answer (then nothing is clamped, as before)
+  // the head of the wallet's own node; null when it does not answer (then nothing is clamped)
   async function headOf(n) {
     try {
       const r = await fetch(n.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), signal: AbortSignal.timeout(15_000) });
@@ -60,8 +61,7 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     }
   }
 
-  // one look at a time: a slow one (the private balance) is never overtaken by the next alarm, so marks never go back (internal review
-  // 21 Dec 2026)
+  // one look at a time: a slow one (the private balance) is never overtaken by the next alarm, so marks never go back
   let running = null;
   function look() {
     if (!running) running = lookOnce().finally(() => { running = null; });
@@ -152,18 +152,18 @@ export function makeWatch({ L, S, current, local, sealWithKey, openWithKey, noti
     return { from: check === 'ok' ? String(o.body.f).toLowerCase() : null, public: false, text: '' };
   }
 
-  // the private balance of version 2: the signed state, the list of private addresses, the pages, my notes. -> { items, seen, tag, same }
-  // tag: what the signed state says of the pages and the list; while it stays the same nothing new came, and nothing is read or signed
-  // again (internal review 21 Dec 2026: every look read the whole book)
+  // the private balance of version 2: the signed state, the list of private addresses, the pages, my notes. -> { items, seen,
+  // tag, same } tag: what the signed state says of the pages and the list; while it stays the same nothing new came, and nothing
+  // is read or signed again
   async function transfers(n, base, account, me, mark, known, salt) {
     sc.useChain(n.id);
     const svc = sc.service(`${base}/shielded`);
     const info = await svc.get('/info');
     if (!info.open || !info.final || info.chainId !== n.id) return { items: [], seen: mark, tag: known };
     const state = sc.checkStatement(await svc.get('/statement'), { chainId: n.id });
-    // OYS-573: signatures alone do not tell which of two ledgers it is. Nothing is announced before the anchor contract on the chain has the same step
-    // in a final block, read from the wallet's own node: on its way to the chain the marks stay and the next look asks again; another step there, or a
-    // chain that cannot be read, throws, and nothing is told.
+    // signatures alone do not tell which of two ledgers it is. Nothing is announced before the anchor contract on the chain has
+    // the same step in a final block, read from the wallet's own node: on its way to the chain the marks stay and the next look
+    // asks again; another step there, or a chain that cannot be read, throws, and nothing is told.
     if ((await sc.checkAnchor(state, { chainId: n.id, call: (m, p) => sc.rpcAt(n.rpc, m, p) })) !== 'ok') return { items: [], seen: mark, tag: known, same: true };
     const tag = [state.feed.pages, state.feed.chain, state.feed.open, state.tree.root, state.tree.size, state.registrations.count].join('|');
     if (Number.isSafeInteger(mark) && known === tag) return { items: [], seen: mark, tag, same: true };

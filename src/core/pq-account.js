@@ -1,6 +1,6 @@
-// Hybrid signatures (ECDSA + ML-DSA-44) for an address: the screens, the checks and the decisions of the wallet
-// (wallet 0.10.15). The store build carries this code, but nothing shows until the network's own fork is active: the
-// wallet shows it only on the OysBio Testnet (69798) and the OysBio Mainnet (69797), only when the RPC reports the genesis
+// Hybrid signatures (ECDSA + ML-DSA-44) for an address: the screens, the checks and the decisions of the wallet. The store build
+// carries this code, but nothing shows until the network's own fork is active: the wallet shows it only on the OysBio Testnet
+// (69798) and the OysBio Mainnet (69797), only when the RPC reports the genesis
 // block pinned below, and only when the node answers oys_pqAccount with active: true. The texts are those of section 8.9
 // of docs/hybrid-pq-accounts.md in the chain repo, word for word; the transaction itself is core/pqtx.js.
 //
@@ -13,10 +13,9 @@
 import { keccak256, formatEther, hashTypedData, encodeFunctionData, parseAbi, getAddress, isAddress, isHex } from 'viem';
 import { pqKey, pqKeyFromSeed, bip39Seed, PQ_PUBLIC_KEY_SIZE } from './pqtx.js';
 
-// Where the wallet may offer hybrid signatures: the two OysBio networks, each with the genesis block it knows (a
-// restarted network with another genesis is refused until the wallet knows it). Being listed here shows nothing by
-// itself: the node must also say that the fork is active (oys_pqAccount active: true, see pqGateOpen). The Mainnet fork
-// comes after the Testnet fork; until then the Mainnet node answers active: false and nothing shows there.
+// Where the wallet may offer hybrid signatures: the two OysBio networks, each with the genesis block it knows (a restarted
+// network with another genesis is refused until the wallet knows it). Being listed here shows nothing by itself: the node must
+// also say that the fork is active (oys_pqAccount active: true, see pqGateOpen).
 export const PQ_NETWORKS = Object.freeze({
   mainnet: Object.freeze({ id: 69797, genesis: '0x0c2a77053c33b3b796c15daf41232c6065b76aafc775231058f3d7b80396c441' }),
   testnet: Object.freeze({ id: 69798, genesis: '0x43c1d2bf71ef87c4b8232bb3739f829d53760498ef398d911c386abcc624aa45' }),
@@ -39,7 +38,7 @@ export function pqGateOpen(n, genesis, info) {
   return !!(info && info.active === true);
 }
 
-// the one line on the home card, and its detail (owner's wording, 24 Dec 2026)
+// the one line on the home card, and its detail
 export const PQ_LABEL = 'Protected by two keys';
 export const PQ_DETAIL = 'hybrid signatures (ECDSA + ML-DSA-44)';
 
@@ -88,15 +87,16 @@ export function pqView(info, account) {
   return 'offer';
 }
 
-// Service keys of OysBio that must never enrol (docs: audit pq-mainnet-impact section 1). Each signs with ECDSA only
-// (Safe owners and co-signers, attestors checked with ecrecover, bridge validators, relayers, deployers), so enrolment
-// would stop that role for good. Addresses come from chain/mainnet/contracts.json and chain/testnet/contracts.json.
+// Service keys of OysBio that must never enrol. Each signs with ECDSA only
+// (Safe owners and co-signers, attestors checked with ecrecover, bridge validators, relayers, deployers), so enrolment would stop
+// that role for good. Addresses come from chain/mainnet/contracts.json and chain/testnet/contracts.json.
 // Role keys that are not public (validator signer keys, relay keys of the services) are covered by the warning bullet.
 const lower = (list) => Object.freeze(new Set(list.map((a) => a.toLowerCase())));
 export const PQ_NEVER_ENROL = Object.freeze({
   mainnet: lower([
     '0x0aeF842C33c05be018E0FD2a491eA4867Be9044d', // co-signer in every genesis Safe
     '0x840d9F4AdaaBe24c2939FfEDDD4579d827D5c74e', // co-signer in every genesis Safe
+    '0x436cB8dB0C7561d89B32249a00Eab885469cD83F', '0xcBEB5d084B1Dbc0744a98a0b8f31dB3a1f5F0E23', // owner pair of every genesis Safe since 28 December 2026
     '0x437f39178C2a25420a4B47cAF1607FFA8b612990', '0x4435e0Aa2e912eBd56Af40c74eeF1Ff8b5D688A4', // Safe owner pair A
     '0x1963b193789a7De5E9568f70A1fB6081488EB9cC', '0x4aDFBDE03150A8dddA2F9a5BeFAA80980b7aDFF6', // Safe owner pair B
     '0x9b87Ab42bC34b1e88F28F63EDD7053A910B209F4', '0xd74A9EEf8272E9B2282e951dba34EB5e1118E962', // Safe owner pair C
@@ -118,6 +118,7 @@ export const PQ_NEVER_ENROL = Object.freeze({
     '0xd83ba9ed95649dc69db9c9ce33eedeb9ffc3bf5e', // bridge relayer
     '0xD82D320Fa6d21cB14b4d3923A125dBd7C1EdcDdf', // staking signer
     '0xf21eb7d17540bbd22c095350ffa1f267dbf57f21', '0xeb82a3d130a7c3114dae1bd167cc235875418498', // bridge validators
+    '0x185bede83fa8517880761da3a4d1c8422b72ce3b', '0xdb8474b3f9a3a5faf8c7f82ccf52451d72b68f5f', '0x1410256ec15b7f29468889a318f7f5be4660126b', '0xada15f8c44bdccc793b8ffb031981b8ff916b7db', // bridge validators
     '0x764041203Dd122d7236d958F44Aa0A89f5464d31', '0xc2f9389697b4c4ef11bead32af1d26c2293fd5b6', // deployers
   ]),
 });

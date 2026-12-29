@@ -139,7 +139,11 @@ function loadMedia(list) {
   }
 }
 
-const shown = () => (st && st.accounts && st.accounts[st.selected] ? st.accounts[st.selected].address : undefined); // WP2: the account the screen showed
+const chosen = () => (st && st.accounts && st.accounts[st.selected] ? st.accounts[st.selected].address : undefined);
+// The account the person saw. A press draws the screen once more while it works (busy), with a state that may name another account by
+// now: that one was never shown, so it does not count.
+let seen;
+const shown = () => seen || chosen();
 async function call(action, args) {
   const r = await chrome.runtime.sendMessage({ type: 'oys-ui', action, args });
   if (!r || r.error) throw new Error(r ? r.error : 'The wallet did not answer.');
@@ -256,11 +260,11 @@ const top = (withControls) => html`
       <button class="pill icon" data-act="lock" type="button" aria-label="Lock" title="Lock the wallet">${ic('lock')}</button>` : ''}
   </header>`;
 
-// ---- The network picker (0.6.2): a sheet like the big wallets have, in place of the browser's own drop-down list.
-// Search, each network with its icon, the one in use marked, a menu per network (RPC, explorer, remove), test networks
-// behind a switch, and "Add a custom network" at the foot. ----
-// Built-in networks show their own logo, bundled in icons/chain-<key>.png (the extension loads no picture from the
-// web: img-src 'self' data:); OysBio shows its coin; added networks a tone from their name.
+// The network picker: a sheet like the big wallets have, in place of the browser's own drop-down list.
+// Search, each network with its icon, the one in use marked, a menu per network (RPC, explorer, remove), test networks behind a
+// switch, and "Add a custom network" at the foot.
+// Built-in networks show their own logo, bundled in icons/chain-<key>.png (the extension loads no picture from the web: img-src
+// 'self' data:); OysBio shows its coin; added networks a tone from their name.
 const LOGO = new Set(['ethereum', 'base', 'arbitrum', 'optimism', 'bsc', 'robinhood']);
 function netIcon(n, cls = '') {
   if (n.oysbio) return html`<span class="nic coin ${cls}${n.testnet ? ' test' : ''}" aria-hidden="true"><img src="icons/coin.svg" alt=""></span>`;
@@ -392,11 +396,11 @@ const newPasswordFields = (label = 'New password (at least 8 characters)') => ht
 const keyfileField = (tabView) => html`<label class="file" for="kf"><input id="kf" type="file" accept=".json,application/json,text/plain" data-change="keyfile"><span class="fi">${ic('file')}</span><span class="grow"><b id="kf-name">${esc(view.fileName || 'Choose a file')}</b><span class="small muted" id="kf-info">${esc(view.fileInfo || 'Usually named UTC--…--<address>')}</span></span></label>
       <div class="file-alt"><details class="paste"><summary class="small">Or paste the text of the file</summary><textarea id="kt" name="json" autocomplete="off" spellcheck="false" placeholder="{&quot;version&quot;:3,&quot;crypto&quot;:…}"></textarea></details>${inTab ? '' : html`<a class="small" href="popup.html?view=${tabView}" target="_blank" rel="noopener" title="Use this if the popup closes when you pick the file">Open in a tab</a>`}</div>`;
 
-// OYS-908: prices that may be old say so, with the time they were read
+// prices that may be old say so, with the time they were read
 function pxNote() {
   if (!px) return '';
   const when = px.stale && px.readAt ? `, read ${new Date(px.readAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
-  // values in another currency whose exchange rates were not refreshed for an hour say so too (continuous audit 25 Dec 2026)
+  // values in another currency whose exchange rates were not refreshed for an hour say so too
   const rates = !px.stale && ratesOld(px, st.fiat) ? ', exchange rates may be out of date' : '';
   return html`<span class="small muted src">Prices: ${esc(px.source || 'market')}${px.stale ? html`, may be out of date${esc(when)}` : ''}${rates}</span>`;
 }
@@ -707,14 +711,14 @@ function heldRowHtml(h, nm) {
     <span class="nm-acts">${open ? html`<button class="btn ghost" data-act="nm-renew" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Renew free</button>` : ''}${keep}${nm.primary || grace ? '' : html`<button class="btn ghost" data-act="nm-primary" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Make primary</button>`}${grace ? '' : html`<button class="btn ghost" data-act="nm-transfer" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>Transfer</button>`}<button class="btn ghost${view.releaseAsk === nm.name ? ' danger' : ''}" data-act="nm-release" data-name="${esc(nm.name)}" type="button"${busy ? ' disabled' : ''}>${view.releaseAsk === nm.name ? 'Release now' : 'Release'}</button></span></span></div>`;
 }
 // the primary name ran out (in its grace period) or is gone while the account holds a bought name: offer the bought one.
-// Contract 1.5.0 (review IR-1): a name received by transfer or bought on the market never becomes primary on its own; while
-// the account has no primary name its first own name stays free, and making a received name primary ends that.
+// Contract 1.5.0: a name received by transfer or bought on the market never becomes primary on its own; while the account has no
+// primary name its first own name stays free, and making a received name primary ends that.
 function primaryHintHtml(h) {
   const p = h.names.find((x) => x.primary);
   if (p && (forever(p) || !p.grace)) return '';
   const pick = h.names.find((x) => !x.primary && forever(x)) || h.names.find((x) => !x.primary && !x.grace);
   if (!pick) return '';
-  // contract 1.4.0 (Testnet) prices by any name held: there the text says only what the contract asks now (review NR3-03)
+  // contract 1.4.0 (Testnet) prices by any name held: there the text says only what the contract asks now
   const why = p ? `The primary name ${p.name} ran out.`
     : h.v15 ? 'This account has no primary name in use. Received names do not become primary on their own, and while there is none the next name of this account is free.'
       : 'This account has no primary name in use.';
@@ -727,8 +731,8 @@ function primaryHintHtml(h) {
 function nameAskHtml(h) {
   const q = view.ask;
   if (!q) return '';
-  // contract 1.5.0 (review IR-4): useNonce voids every name signature of this account that is not used yet
-  // SR-04: a name received by a transfer in its current period is renewed by the account itself (no fee, the network fee only)
+  // contract 1.5.0: useNonce voids every name signature of this account that is not used yet a name received by a transfer in its
+  // current period is renewed by the account itself (no fee, the network fee only)
   const what = q.action === 'cancel' ? 'Cancel every name signature of this account that is not used yet (a reservation stays and can be finished again)'
     : q.action === 'permanent' ? html`Keep <b>${esc(q.name)}</b> forever: it never expires afterwards. Pay <b>${esc(coinsOf(q.price, h.symbol))} once</b> (to the fee vault)`
     : q.action === 'renew' && q.direct ? html`Renew <b>${esc(q.name)}</b> from this account (hybrid signatures), free of any fee`
@@ -865,7 +869,7 @@ async function nameManage(act, name) {
     return render();
   }
   if (act === 'nm-sigs') {
-    // only contract 1.5.0 can cancel them (review NR3-02); the button shows only there
+    // only contract 1.5.0 can cancel them; the button shows only there
     if (!h || !h.v15) return;
     busy = true; note = null;
     await render();
@@ -905,8 +909,8 @@ async function nameManage(act, name) {
       note = { kind: 'ok', text: 'Signing and renewing…' };
       await render();
       const r = await call('nameAct', { action: 'renew', name: nm.name, powNonce, from, network });
-      // SR-04: the relay refused (a name received by a transfer in its current period): the account renews it itself, after
-      // the screen shows the network fee (no other coins)
+      // the relay refused (a name received by a transfer in its current period): the account renews it itself, after the screen
+      // shows the network fee (no other coins)
       if (r.ownRenew) { view.ask = await call('nameTx', { action: 'renew', name: nm.name, powNonce, from, network }); busy = false; note = null; return render(); }
       busy = false;
       await loadNames(true);
@@ -922,16 +926,16 @@ async function nameManage(act, name) {
   return render();
 }
 
-// OYS-972 (0.10.16): the vault's check through the network that is not finished yet starts with LOOKUP_CONTINUE of
-// core/quantum.js; Review goes on with it by itself, at most Q_ROUNDS times (each round at most 150 seconds)
+// the vault's check through the network that is not finished yet starts with LOOKUP_CONTINUE of core/quantum.js; Review goes on
+// with it by itself, at most Q_ROUNDS times (each round at most 150 seconds)
 const Q_CONTINUE = 'Checking through the network:';
 const Q_ROUNDS = 40;
 
-// ---- Pay (next release): Scan a QR code, OysBio Names, Mail storage, oysbio.com; and the request of Receive (core/pay.js) ----
-// The scanner is a tab (popup.html?view=payScan): the camera through getUserMedia, which an extension page may ask for without
-// a manifest permission (the browser asks the user). A frame is read by BarcodeDetector where the browser has one, else by the
-// bundled reader dist/qr-decode.js (the qr package), loaded on first use: an import whose name esbuild leaves alone. A code is
-// only text for readPayment, which reads payments and nothing else; nothing leaves the browser.
+// Pay: scan a QR code, OysBio Names, Mail storage, oysbio.com; and the request of Receive (core/pay.js) The scanner is a tab
+// (popup.html?view=payScan): the camera through getUserMedia, which an extension page may ask for without a manifest permission
+// (the browser asks the user). A frame is read by BarcodeDetector where the browser has one, else by the bundled reader
+// dist/qr-decode.js (the qr package), loaded on first use: an import whose name esbuild leaves alone. A code is only text for
+// readPayment, which reads payments and nothing else; nothing leaves the browser.
 const QR_DECODER = new URL('./qr-decode.js', import.meta.url).href;
 let qrDecode = null;
 const loadDecoder = () => (qrDecode = qrDecode || import(QR_DECODER).then((m) => m.decodeQR, () => { qrDecode = null; throw new Error('The code reader did not load. Reload this tab and try again, or paste the link.'); }));
@@ -1713,7 +1717,7 @@ const screens = {
         <p class="small muted am-hint" id="am-hint" aria-live="polite">${esc(view.hint || '')}</p>
         <div><label for="stt">You get</label><select id="stt" name="to" data-change="swap">${opts(view.to)}</select></div>
       </div>
-      ${q ? html`<dl class="card kv" id="swap-quote"><dt>You get</dt><dd>${q.kind === 'swap' ? 'about ' : ''}${esc(units(q.amountOut, q.toDecimals))} ${esc(q.toSymbol)}${q.kind === 'swap' ? html`<br><span class="small muted">at least ${esc(units(q.minOut, q.toDecimals))}</span>` : ''}</dd><dt>Route</dt><dd>${esc(route)}</dd><dt>Price impact</dt><dd>${esc(impactText)}</dd><dt>Pool fee</dt><dd>${esc(fee)}</dd></dl>
+      ${q ? html`<dl class="card kv" id="swap-quote"><dt>You get</dt><dd>${q.kind === 'swap' ? 'about ' : ''}${esc(units(q.amountOut, q.toDecimals))} ${esc(q.toSymbol)}${q.kind === 'swap' ? html`<br><span class="small muted">at least ${esc(units(q.minOut, q.toDecimals))}</span>` : ''}</dd><dt>Route</dt><dd>${esc(route)}</dd><dt>Price impact</dt><dd>${esc(impactText)}</dd><dt>Pool fee</dt><dd>${esc(fee)}</dd><dt>Network fee, at most</dt><dd>${esc(feeText(q.maxFee))} ${esc(st.network.symbol)}</dd></dl>
         ${q.needsApproval ? html`<p class="small muted">Your wallet first allows the router to use exactly ${esc(units(q.amountIn, q.fromDecimals))} ${esc(q.fromSymbol)}, then swaps: two confirmations.</p>` : ''}
         ${q.warnings.map((w) => html`<div class="note warn">${esc(w)} is not on the OysBio list. Anyone can create a token with any name: check its address first.</div>`)}
         ${q.impact > 0.05 ? html`<div class="note ${q.impact > 0.15 ? 'bad' : 'warn'}">This amount moves the price by ${esc(impactText)}.${q.impact > 0.15 ? ' Above 15% the wallet does not send it.' : ''}</div>` : ''}` : ''}`}
@@ -1846,15 +1850,15 @@ const screens = {
 
   approvals: () => html`${top(true)}<div class="pad">
     ${head('Permissions', 'Contracts allowed to move your tokens. Remove the ones you no longer use.')}
-    <div class="card list" id="approvals">${view.approvals ? (view.approvals.list.length ? joinHtml(view.approvals.list.map((p, i) => html`<div class="item">${avatar(p.symbol || p.name)}<span class="grow"><span>${p.kind === 'all' ? html`All NFTs in ${esc(p.name)}` : html`${p.unlimited ? 'Unlimited ' : html`${esc(units(p.allowance, p.decimals))} `}${esc(p.symbol)}`}</span><span class="small muted mono">spender ${esc(short(p.spender))}</span></span><button class="link danger" data-act="revoke" data-index="${i}" type="button">Revoke</button></div>`), '') : empty('shield', 'No contract can move your tokens on this network.')) : html`<div class="skeleton"></div><div class="skeleton"></div>`}</div>
+    <div class="card list" id="approvals">${view.approvals ? (view.approvals.list.length ? joinHtml(view.approvals.list.map((p, i) => html`<div class="item">${avatar(p.symbol || p.name)}<span class="grow"><span>${p.kind === 'all' ? html`All NFTs in ${esc(p.name)}` : html`${p.unlimited ? 'Unlimited ' : html`${esc(units(p.allowance, p.decimals))} `}${esc(p.symbol)}`}</span><span class="small muted mono">spender ${esc(short(p.spender))}</span></span><button class="link danger" data-act="revoke" data-index="${i}" type="button"${busy ? ' disabled' : ''}>${view.revoke && view.revoke.index === i ? `Revoke, fee at most ${esc(feeText(view.revoke.maxFee))} ${esc(st.network.symbol)}` : 'Revoke'}</button></div>`), '') : empty('shield', 'No contract can move your tokens on this network.')) : html`<div class="skeleton"></div><div class="skeleton"></div>`}</div>
     ${view.approvals && !view.approvals.scanned ? html`<p class="small muted">The chain could not be searched fully: this list shows permissions given through this wallet.</p>` : ''}
     <p class="small muted">Revoking sends a transaction and costs a small fee.</p>
     ${noteHtml()}
     <div class="spacer"></div>
   </div>`,
 
-  // The quantum vault (0.7.3; both OysBio networks since 0.10.7, a trial on Mainnet): a vault contract whose only key is a hash-based one-time signature
-  // (Winternitz over keccak256), made from the recovery phrase. Every transfer is signed by the next key, and the
+  // The quantum vault (both OysBio networks, a trial on Mainnet): a vault contract whose only key is a hash-based one-time
+  // signature (Winternitz over keccak256), made from the recovery phrase. Every transfer is signed by the next key, and the
   // selected account pays the network fee. core/quantum.js and the quantum actions of the background.
   quantum: () => {
     const q = view.qinfo;
@@ -2274,9 +2278,9 @@ const screens = {
     const p = st.pending[0];
     const a = st.accounts[st.selected];
     const more = st.pending.length > 1 ? html`<p class="small muted center">${st.pending.length - 1} more request(s) waiting.</p>` : '';
-    // a transaction or token request belongs to the network the site asked on (OYS-217): it is shown with that
-    // network, and if the wallet has moved to another one since, it can only be rejected. The on-chain Safe approval of
-    // a hybrid account is bound the same way in the background (resolve), so it says so here too (audit 25 Dec 2026, E2)
+    // a transaction or token request belongs to the network the site asked on: it is shown with that network, and if the wallet
+    // has moved to another one since, it can only be rejected. The on-chain Safe approval of a hybrid account is bound the same
+    // way in the background (resolve), so it says so here too
     const bound = p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private' || p.kind === 'pqSafe';
     const rn = (bound && st.networks.find((x) => x.key === p.payload.network)) || st.network;
     const moved = bound && p.payload.network !== st.network.key;
@@ -2356,7 +2360,7 @@ const screens = {
       yes = 'Sign';
     } else if (p.kind === 'sign') {
       title = 'Sign this message?';
-      const hash = /^0x[0-9a-fA-F]{64}$/.test(p.payload.data) && (p.payload.text == null || !/^[\x09\x0a\x0d\x20-\x7e]*$/.test(p.payload.text)); // WC3: a hash that happens to decode (U+FFFD counts as text) is still a hash
+      const hash = /^0x[0-9a-fA-F]{64}$/.test(p.payload.data) && (p.payload.text == null || !/^[\x09\x0a\x0d\x20-\x7e]*$/.test(p.payload.text)); // a hash that happens to decode (U+FFFD counts as text) is still a hash
       const si = p.payload.signIn;
       body = html`${si ? html`<div class="note bad" id="signin-warn">This text signs in to <b>${esc(si.named)}</b>, but <b>${esc(si.asks)}</b> asks for it. Whoever gets this signature can be signed in there as you. Reject it unless you know both sites.</div>` : ''}<dl class="card kv"><dt>Account</dt><dd>${esc(a.name)} <span class="mono">${esc(short(a.address))}</span></dd></dl><pre class="msg">${esc(p.payload.text != null ? p.payload.text : p.payload.data)}</pre>${p.payload.hidden ? html`<div class="note warn">This message contains invisible characters that change how text reads (shown above as [U+…]). Do not sign it unless you know why they are there.</div>` : ''}${hash ? html`<div class="note bad">This is a 32-byte value, not readable text. It may be the hash of an order or a transaction: signing it can approve something you cannot see here.</div>` : ''}<p class="muted small">Signing costs nothing. Only sign messages you understand.</p>`;
       yes = si ? 'Sign anyway' : 'Sign';
@@ -2570,7 +2574,7 @@ async function brBalance() {
 }
 function describeHtml(d) {
   if (!d) return '';
-  // a wallet name moved by a site (NAMES-05, contract 1.3.0): the strong warning comes first
+  // a wallet name moved by a site: the strong warning comes first
   if (d.nameNote) return html`<div class="note bad" data-name-warn><b>Wallet name${d.nameNote.name ? html` ${esc(d.nameNote.name)}` : 's'}.</b> ${esc(d.nameNote.text)}</div>${describeHtml({ ...d, nameNote: null })}`;
   const a = (x) => html`<span class="mono wa">${esc(x)}</span>`;
   const token = d.token ? html`<b>${esc(d.token.symbol)}</b> (token ${a(d.tokenAddress)})` : html`token ${a(d.tokenAddress)}`;
@@ -2711,7 +2715,8 @@ function approveScreen() {
 }
 
 async function render() {
-  st = await call(approveMode ? 'peek' : 'state'); // WC1: an approval window a page opened must not keep the wallet unlocked
+  st = await call(approveMode ? 'peek' : 'state'); // an approval window a page opened must not keep the wallet unlocked
+  if (!busy) seen = chosen();
   let name = view.name;
   if (!st.hasWallet) name = ['create', 'restore', 'import', 'startKey', 'startJson', 'backup'].includes(name) ? name : 'welcome';
   else if (name === 'backup' && view.mnemonic) name = 'backup';
@@ -2819,7 +2824,7 @@ async function render() {
       if (d && r.describe) setHTML(d, describeHtml(r.describe));
       holdConfirm(false);
     }).catch(() => { feeShown = { id, maxFee: null }; holdConfirm(false); });
-    // after six seconds without a fee the screen says so; Confirm stays off until a fee limit is known (WC4)
+    // after six seconds without a fee the screen says so; Confirm stays off until a fee limit is known
     setTimeout(() => { if (feeShown.id !== id) { feeShown = { id, maxFee: null }; const el = document.getElementById('fee'); if (el && el.textContent.trim() === '…') el.textContent = 'Still reading the fee…'; holdConfirm(false); } }, 6000);
   }
 }
@@ -3111,11 +3116,22 @@ app.addEventListener('click', async (e) => {
       return render();
     }
     if (act === 'revoke') {
-      const p = view.approvals.list[Number(b.dataset.index)];
+      const index = Number(b.dataset.index), p = view.approvals.list[index];
+      const args = { from: shown(), kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key };
+      const read = view.revoke && view.revoke.index === index && view.revoke.from === args.from ? view.revoke : null;
+      view.revoke = null;
       busy = true;
-      const r = await call('revoke', { from: shown(), kind: p.kind, token: p.token, spender: p.spender, network: view.approvals.net || st.network.key, priceAt: view.approvals.priceAt });
+      // the first press shows the network fee on the button, the second one sends
+      if (!read) {
+        const q = await call('revokeQuote', args);
+        busy = false;
+        view.revoke = { index, from: args.from, maxFee: q.maxFee };
+        note = q.enough ? null : { kind: 'bad', text: `Not enough ${st.network.symbol} for the network fee.` };
+        return render();
+      }
+      const r = await call('revoke', { ...args, maxFee: read.maxFee });
       busy = false;
-      view.approvals.list.splice(Number(b.dataset.index), 1);
+      view.approvals.list.splice(index, 1);
       note = { kind: 'ok', text: `Permission removed. Transaction ${short(r.hash)}` };
       return render();
     }
@@ -3303,8 +3319,8 @@ app.addEventListener('click', async (e) => {
       if (b.dataset.approve === '1' && (b.dataset.id !== heldId || Date.now() - heldAt < 1000 || !feeRead(b.dataset.id))) return;
       busy = true;
       await render();
-      // the fee that was shown bounds what is signed; without one, the price of gas when the request was read (final audit 21 Dec 2026, CL7)
-      const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1', ...(feeShown.id === b.dataset.id && feeShown.maxFee != null ? { maxFee: feeShown.maxFee } : feeShown.id === b.dataset.id && feeShown.priceAt ? { priceAt: feeShown.priceAt } : {}) });
+      // the fee that was shown bounds what is signed; without one, the price of gas when the request was read
+      const r = await call('resolve', { id: b.dataset.id, approve: b.dataset.approve === '1', from: shown(), ...(feeShown.id === b.dataset.id && feeShown.maxFee != null ? { maxFee: feeShown.maxFee } : feeShown.id === b.dataset.id && feeShown.priceAt ? { priceAt: feeShown.priceAt } : {}) });
       busy = false;
       pf = null; feed = null;
       // a private send that a site asked for: the user sees the outcome, the site hardly anything
@@ -3317,13 +3333,13 @@ app.addEventListener('click', async (e) => {
   }
 });
 
-// Confirm on a request that just appeared, or in a window that just got focus, is off for one second: a double
-// click on the previous request (or on a page under the window) cannot confirm this one (audit 3 Dec 2026)
+// Confirm on a request that just appeared, or in a window that just got focus, is off for one second: a double click on the
+// previous request (or on a page under the window) cannot confirm this one
 let heldId = null;
 let heldAt = 0;
-// the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most 1.25 times of it (0.9.2, OYS-775)
+// the fee the screen shows for a transaction: Confirm waits for it, and the wallet signs at most 1.25 times of it
 let feeShown = { id: null, maxFee: null };
-const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id && feeShown.maxFee != null; }; // WC4: no fee bound (slow or failed preview) = no Confirm; a late answer enables it
+const feeRead = (id) => { const p = st && st.pending.find((x) => x.id === id); return !p || p.kind !== 'tx' || feeShown.id === id && feeShown.maxFee != null; }; // no fee bound (slow or failed preview) = no Confirm; a late answer enables it
 function holdConfirm(reset) {
   const b = document.querySelector('[data-hold="1"]');
   if (!b) return;
@@ -3348,7 +3364,7 @@ function paintMeter(value) {
   m.querySelector('.pw-label').textContent = r.label;
 }
 app.addEventListener('input', (e) => {
-  if (e.target && e.target.id === 'pw') paintMeter(e.target.value); // OYS-264: advice only, the minimum stays 8 characters
+  if (e.target && e.target.id === 'pw') paintMeter(e.target.value); // advice only, the minimum stays 8 characters
   if (netSheet && e.target && e.target.id === 'net-q') { netSheet.q = e.target.value; netSheet.menu = null; return paintNets(); }
   if (note && /^private(Send|Withdraw|Add)$/.test(view.name)) { note = null; for (const n of app.querySelectorAll('.pad > .note[role]')) n.remove(); }
   if (view.name === 'privateSend' && view.form) {
@@ -3720,8 +3736,8 @@ app.addEventListener('submit', async (e) => {
           if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
           let qq;
           try {
-            // OYS-972 (0.10.16): a check through the network that is not finished goes on by itself while this screen
-            // is open (each round reads for at most 150 seconds and saves how far it came)
+            // a check through the network that is not finished goes on by itself while this screen is open (each round reads for
+            // at most 150 seconds and saves how far it came)
             for (let round = 1; ; round++) {
               try {
                 qq = await call('quantumQuote', args);
@@ -3757,7 +3773,7 @@ app.addEventListener('submit', async (e) => {
         if (now.status !== 'available') { p.status = now; throw new Error(statusWords(now, name).text); }
         if (view.paid) return await buyName(p, name, ns);
         busy = true;
-        // more work for shorter names (5 characters: 64 times an 8-character one), fixed in the contract (NAMES-03)
+        // more work for shorter names (5 characters: 64 times an 8-character one), fixed in the contract
         const bits = nameDifficulty(name, ns.difficulty);
         p.work = bits > Number(ns.difficulty) + 2 ? 'Making the free proof of work… short names take a few minutes.' : 'Making the free proof of work… this takes a few seconds.';
         p.pct = 0; powStop = false;
@@ -3766,7 +3782,7 @@ app.addEventListener('submit', async (e) => {
         try {
           const expect = 2 ** bits;
           const { powNonce } = await minePow({ name, owner: from, chainId: ns.chainId, contract: ns.contract, difficulty: bits, onProgress: (tries) => (powStop ? false : paintWork(`Making the free proof of work… ${powPct(tries, expect)}%`, powPct(tries, expect))) });
-          // step 1 of 2: a hidden reservation, so nobody who sees the registration coming can take the name first (NAMES-02)
+          // step 1 of 2: a hidden reservation, so nobody who sees the registration coming can take the name first
           let r;
           if (await pqDirect()) {
             // hybrid signatures (section 8.11): the account sends commit and register itself, free of any fee, the network fee only
@@ -3809,7 +3825,7 @@ app.addEventListener('submit', async (e) => {
         note = { kind: 'ok', text: `${t.name} now belongs to ${short(t.to)}.` };
         return render();
       }
-      // Pay: a pasted link goes the way of a scanned code (read, checked, then a review); on the scanner, what is refused is said under the frame
+      // Pay: a pasted link goes the way of a scanned code; on the scanner, what is refused is said under the frame
       case 'pay-link': {
         const text = String(v.link || '');
         const btn = f.querySelector('button[type="submit"]');
@@ -3900,7 +3916,7 @@ app.addEventListener('submit', async (e) => {
         }
         // what was typed survives an error: fail() draws the screen again from view
         if (!nft && !view.quote) view = { ...view, to: v.to, amount: v.amount, asset: v.asset || '', src: v.src || view.src, toName: '' };
-        // a wallet name on Send (0.10.12): the contract's address for it now; the review shows both and "name verified on chain"
+        // a wallet name on Send: the contract's address for it now; the review shows both and "name verified on chain"
         let toName = '';
         if (!nft && typeof v.to === 'string' && !/^0x/i.test(v.to.trim()) && recipientKind(v.to).kind === 'name') {
           if (!nmOn()) throw new Error('Wallet names are not on this network. Use the 0x address.');
@@ -3969,11 +3985,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
     pf = null; feed = null; note = null;
     if (st && st.unlocked) { view = { name: 'home' }; render().catch(() => {}); }
   } else if (area === 'session' && changes.pending && !busy) render().catch(() => {});
-  // a site switched the network while a confirmation is open: draw it again, so it says so (OYS-217)
+  // a site switched the network while a confirmation is open: draw it again, so it says so
   else if (area === 'local' && changes.network && !busy && app.dataset.screen === 'approve') render().catch(() => {});
+  // another account was picked in another window: the request is drawn again with the account that would answer it
+  else if (area === 'local' && changes.selected && !busy && app.dataset.screen === 'approve') { heldId = null; feeShown = { id: null, maxFee: null }; render().catch(() => {}); }
   // ... or anywhere else in the wallet (a connected site may switch it at any time): drop what was reviewed for the
-  // old network and draw the screen again for the new one, so the network shown is always the one used (audit 3 Dec
-  // 2026). The recipient and amount typed on Send stay; tokens picked for the old network do not.
+  // old network and draw the screen again for the new one, so the network shown is always the one used. The recipient and amount
+  // typed on Send stay; tokens picked for the old network do not.
   else if (area === 'local' && changes.network && !busy && view && app.dataset.screen !== 'approve') {
     const was = view.quote || view.q || (isPrivate(view.name) && view.plan);
     const form = document.querySelector('form[data-form="send"], form[data-form="swap"]');

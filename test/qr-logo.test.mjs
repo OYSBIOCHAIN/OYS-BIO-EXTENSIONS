@@ -190,7 +190,7 @@ test('the payment requests of Receive keep the mark; a payload too long for H fa
     assert.doesNotMatch(svg, /<g /, k);
     assert.doesNotMatch(svg, /#072e2b|#0c5f5a/, k);
   }
-  // beyond what M can hold the error is a plain Error, as the old code threw too
+  // beyond what M can hold the error is a plain Error
   assert.throws(() => qrSvg('x'.repeat(3000)), /too long/);
   // qrSvg(text, label) without the mark when asked, level M as before
   assert.equal(qrModel(ME, { logo: false }).ecc, 'M');

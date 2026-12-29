@@ -1,6 +1,6 @@
-// A stand-in for the validators' private transaction service, for the tests of the wallet: the format of API.md with
-// throwaway attestor keys, balances in memory, and the ways a service can misbehave. Built on the shared file
-// (src/core/private-tx-core.js), never part of the extension. Level with private-tx/ of 15 December 2026:
+// A stand-in for the validators' private transaction service, for the tests of the wallet: the format of API.md with throwaway
+// attestor keys, balances in memory, and the ways a service can misbehave. Built on the shared file
+// (src/core/private-tx-core.js), never part of the extension. Level with private-tx/:
 //   - info has `time` and a service key of the day, { key, from, until, signatures }: a new one every `every` seconds,
 //     valid for `valid` seconds, the old one opens boxes for `keep` seconds more and is then forgotten;
 //   - limits with minDeposit and firstAmount: a deposit below 1 OYS is credited to nobody, and a send below 1 OYS to an

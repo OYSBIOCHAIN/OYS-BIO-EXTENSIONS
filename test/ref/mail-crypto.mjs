@@ -1,13 +1,13 @@
-// Reference copy of the OysBio Mail server copy of mail-crypto.mjs for the wallet tests (test/mail-inbox.test.mjs): it seals the test
+// Reference copy of mail-panel/server/shared/mail-crypto.mjs for the wallet tests (test/mail-inbox.test.mjs): it seals the test
 // messages the wallet reads, and src/core/mail-crypto.js is compared with it function by function. The one change is the fflate
-// import (below). When the mail server sources sit next to the wallet, the test also compares this copy with that file.
-// OysBio wallet mail: mail keys, sealed messages, key records and blobs (contract: the wallet mail design 2, 3, 4.1).
+// import (below). When mail-panel sits next to the wallet, the test also compares this copy with that file.
+// OysBio wallet mail: mail keys, sealed messages, key records and blobs (contract: mail-panel/WALLET-MAIL-SPEC.md 2, 3, 4.1).
 //
-// File: the OysBio Mail server copy of mail-crypto.mjs. It lives under server/ on purpose: its bare imports (@noble/*, fflate)
-// resolve by walking up from this folder, so they find the server node_modules both in Node and in esbuild.
+// File: mail-panel/server/shared/mail-crypto.mjs. It lives under server/ on purpose: its bare imports (@noble/*, fflate)
+// resolve by walking up from this folder, so they find mail-panel/server/node_modules both in Node and in esbuild.
 //   from server/wallet/*.mjs:  import { ... } from '../shared/mail-crypto.mjs';
 //   from test/*.test.mjs:      import { ... } from '../server/shared/mail-crypto.mjs';
-//   browser: bundle public-user code that imports this file with esbuild (resolution from the server node_modules).
+//   browser: bundle public-user code that imports this file with esbuild (resolution from mail-panel/server/node_modules).
 // Pure: no I/O, no node: imports, no Buffer (Uint8Array only; a Buffer passed in works because it is a Uint8Array).
 //
 // Keys. A wallet signs mailKeyText(address) once (personal_sign); the canonical signature is the only seed:
@@ -659,7 +659,7 @@ export function continuationOk(part0, part, i) {
   }
 }
 
-// ---- finding my mail in a public feed of part-0 heads (like OysBio Chat) ----
+// finding my mail in a public feed of part-0 heads (like OysBio Chat)
 /**
  * Read the public head of part 0, shape checks only (no keys): part0 is the full 8192-byte part 0, or its first HEAD_SCAN
  * (1199) bytes or more, so a feed may serve just the start (head and both view tags). Bytes or hex.

@@ -104,8 +104,8 @@ test('service keys of OysBio never enrol: Safe owners, co-signers, attestors, br
     assert.equal(neverEnrol(MAINNET, a.toLowerCase()), true, `${a} in small letters`);
   }
   for (const a of ['0x23D53c6997AD9710d84e8214e6CcA4344b80813A', '0x3470dC858726b84A2e22710E1D042BDE3E03514b', '0x306f92ce45fbbfF26EBadea97fCa1634A7972e0e', '0x764041203Dd122d7236d958F44Aa0A89f5464d31']) assert.equal(neverEnrol(TESTNET, a), true, a);
-  assert.equal(PQ_NEVER_ENROL.mainnet.size, 20);
-  assert.equal(PQ_NEVER_ENROL.testnet.size, 16);
+  assert.equal(PQ_NEVER_ENROL.mainnet.size, 22);
+  assert.equal(PQ_NEVER_ENROL.testnet.size, 20);
   // the attestors of private transactions on both networks (core/private-tx-core.js) sign with ECDSA only
   for (const id of [69797, 69798]) for (const a of PRIVATE_NETS[id].attestors) assert.equal(neverEnrol(id === 69797 ? MAINNET : TESTNET, a), true, `attestor ${a} (${id})`);
   for (const list of Object.values(PQ_NEVER_ENROL)) for (const a of list) assert.match(a, /^0x[0-9a-f]{40}$/);
@@ -457,7 +457,7 @@ test('enrolled: a Safe transaction is approved on chain with approveHash', async
   assert.equal(p.kind, 'pqSafe');
   assert.equal(p.payload.text.title, 'Approve this Safe transaction on chain');
   assert.equal(p.payload.text.yes, 'Approve on chain');
-  // review 24 Dec 2026 (NEW-5): the screen shows what the Safe transaction does, not only its hash
+  // the screen shows what the Safe transaction does, not only its hash
   assert.equal(String(p.payload.shown.to).toLowerCase(), String(safeTyped.message.to).toLowerCase());
   assert.equal(String(p.payload.shown.operation), String(safeTyped.message.operation));
   await ui('resolve', { id, approve: true, maxFee: p.payload.fee });

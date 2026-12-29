@@ -1,6 +1,6 @@
 import { createPublicClient, http, erc20Abi, erc721Abi, encodeFunctionData, getAddress, isAddress, maxUint256, parseAbi, parseAbiItem } from 'viem';
 import { chainOf } from './networks.js';
-import { describeLocal } from './requests.js';
+import { describeLocal, nameText } from './requests.js';
 
 // rpc: options of viem's http transport (the all view waits less and does not retry, 0.10.7)
 const reader = (n, rpc) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc, rpc) });
@@ -30,7 +30,7 @@ export async function tokenInfo(n, address) {
       c.readContract({ address: token, abi: erc20Abi, functionName: 'name' }).catch(() => ''),
     ]);
     if (typeof symbol !== 'string' || !symbol || decimals > 36) throw new Error('bad');
-    return { address: token, symbol: symbol.slice(0, 16), name: String(name || symbol).slice(0, 48), decimals: Number(decimals) };
+    return { address: token, symbol: nameText(symbol, 16), name: nameText(name || symbol, 48), decimals: Number(decimals) };
   } catch {
     throw new Error(`No ERC-20 token at this address on ${n.name}.`);
   }
@@ -42,7 +42,7 @@ export async function portfolio(n, address, custom = [], opts = {}) {
   const [balance, info] = await Promise.all([c.getBalance({ address }), n.oysbio ? api(n, `/address/${address}?tab=transfers`).catch(() => null) : null]);
   const byAddr = new Map();
   for (const h of (info && info.holdings) || []) {
-    if (h.kind === 'ERC-20') byAddr.set(h.token.toLowerCase(), { address: getAddress(h.token), symbol: h.symbol || '?', name: h.name || h.symbol || 'Token', decimals: h.decimals ?? 18, balance: h.balance, custom: false, logo: inlineImage(h.logo, 16001) });
+    if (h.kind === 'ERC-20') byAddr.set(h.token.toLowerCase(), { address: getAddress(h.token), symbol: nameText(h.symbol || '?', 16), name: nameText(h.name || h.symbol || 'Token', 48), decimals: h.decimals ?? 18, balance: h.balance, custom: false, logo: inlineImage(h.logo, 16001) });
   }
   for (const t of custom) if (!byAddr.has(t.address.toLowerCase())) byAddr.set(t.address.toLowerCase(), { ...t, balance: '0', custom: true });
   const tokens = [...byAddr.values()].slice(0, 40);
@@ -69,7 +69,7 @@ export async function portfolio(n, address, custom = [], opts = {}) {
       if (r.kind === 'ERC-20' || r.tokenId == null) continue;
       const k = `${r.token.toLowerCase()}:${r.tokenId}`;
       const amount = BigInt(r.kind === 'ERC-1155' ? r.value || '1' : '1');
-      const cur = net.get(k) || { token: getAddress(r.token), tokenId: r.tokenId, kind: r.kind, name: r.name || 'Collection', symbol: r.symbol || '', amount: 0n };
+      const cur = net.get(k) || { token: getAddress(r.token), tokenId: r.tokenId, kind: r.kind, name: nameText(r.name || 'Collection', 80), symbol: nameText(r.symbol, 16), amount: 0n };
       if (same(r.to, address)) cur.amount += amount;
       if (same(r.from, address)) cur.amount -= amount;
       net.set(k, cur);
@@ -96,7 +96,7 @@ export async function activity(n, address) {
   const [a, b] = await Promise.all([api(n, `/address/${address}?tab=txs`), api(n, `/address/${address}?tab=transfers`).catch(() => null)]);
   const rows = [];
   for (const t of a.txs || []) rows.push({ kind: 'tx', hash: t.hash, at: t.timestamp * 1000, from: t.from, to: t.to || t.contract, value: t.value, ok: t.status === 1, method: t.methodName || (t.method && t.method !== '0x' ? 'Contract call' : null), created: !t.to });
-  for (const t of (b && b.transfers) || []) rows.push({ kind: 'token', hash: t.tx, at: t.timestamp * 1000, from: t.from, to: t.to, value: t.value, symbol: t.symbol || '?', decimals: t.decimals ?? 18, tokenId: t.tokenId, nft: t.kind !== 'ERC-20', name: t.name, ok: true });
+  for (const t of (b && b.transfers) || []) rows.push({ kind: 'token', hash: t.tx, at: t.timestamp * 1000, from: t.from, to: t.to, value: t.value, symbol: nameText(t.symbol || '?', 16), decimals: t.decimals ?? 18, tokenId: t.tokenId, nft: t.kind !== 'ERC-20', name: t.name, ok: true });
   rows.sort((x, y) => y.at - x.at);
   return rows.slice(0, 40);
 }
@@ -143,7 +143,7 @@ export async function approvals(n, owner, remembered = []) {
       if (p.kind === 'all') {
         if (await c.readContract({ address: p.token, abi: erc721Abi, functionName: 'isApprovedForAll', args: [owner, p.spender] })) {
           const name = await c.readContract({ address: p.token, abi: erc721Abi, functionName: 'name' }).catch(() => 'NFT collection');
-          out.push({ ...p, name: String(name).slice(0, 48) });
+          out.push({ ...p, name: nameText(name, 48) });
         }
       } else {
         const allowance = await c.readContract({ address: p.token, abi: erc20Abi, functionName: 'allowance', args: [owner, p.spender] });
@@ -248,8 +248,7 @@ export async function describeCall(n, tx) {
   const nft = d.action === 'approve' || d.from
     ? await reader(n).readContract({ address: d.tokenAddress, abi: parseAbi(['function supportsInterface(bytes4) view returns (bool)']), functionName: 'supportsInterface', args: ['0x80ac58cd'] }).catch(() => false)
     : false;
-  // an RPC can only turn a call into an NFT one when the number fits an NFT: below 2^128 (internal review, 21 December 2026, L6:
-  // a lying RPC made an unlimited approve read "take NFT number 1157…"; final audit 21 Dec 2026, CL6: 2^254 is as good as unlimited)
+  // an RPC can only turn a call into an NFT one when the number fits an NFT: below 2^128
   const fits = /^\d{1,80}$/.test(String(d.amount ?? '')) && BigInt(d.amount) < 2n ** 128n;
   return nft === true && !d.unlimited && fits ? { ...d, nft: true, unlimited: false } : d;
 }

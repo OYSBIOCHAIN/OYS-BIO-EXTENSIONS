@@ -1,10 +1,14 @@
-// OysBio Mail state in the wallet (0.10.22): the rules of the sync with email.oys.bio, with no network and no key (the background's
+// OysBio Mail state in the wallet: the rules of the sync with email.oys.bio, with no network and no key (the background's
 // mail-sync.js asks; the popup's Email tab draws what comes out of here).
-//   - The Email tab reads letters from the chain (mail-watch.js). What a letter became in OysBio Mail (read, starred, moved to Trash,
-//     deleted) lives on the mail server only. The wallet asks for it with a text the account signs, bound to email.oys.bio, to one
+//   - The Email tab reads letters from the chain (mail-watch.js). What a letter became in OysBio Mail (read, starred, moved to
+//     Trash,
+//     deleted) lives on the mail server only. The wallet asks for it with a text the account signs, bound to email.oys.bio, to
+//     one
 //     address, one time and one random nonce: the signature is good for that one request and for nothing else.
-//   - The id of a letter is the same on both sides: "<tx>:<logIndex>" of the Sealed event of its first part (decodeSealed's key, m.k).
-//   - What the user changes in the wallet is kept here first (shown at once), then sent; what has not reached the server yet stays and
+//   - The id of a letter is the same on both sides: "<tx>:<logIndex>" of the Sealed event of its first part (decodeSealed's key,
+//     m.k).
+//   - What the user changes in the wallet is kept here first (shown at once), then sent; what has not reached the server yet
+//     stays and
 //     is sent again later. What reached it is the server's from then on: a change made on the web after it wins.
 
 export const SYNC_SITE = 'https://email.oys.bio';

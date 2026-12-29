@@ -1,5 +1,5 @@
-// OYS-1105 (wallet 0.10.10): OysBioQuantumVault 0.2.0 is prepared behind the deployed-address check. Deployed nowhere
-// yet, so every network keeps creating vaults of 0.1.1; a pinned reference vault makes 0.2.0 the first derivation.
+// OysBioQuantumVault 0.2.0 is prepared behind the deployed-address check. Deployed nowhere yet, so every network keeps creating
+// vaults of 0.1.1; a pinned reference vault makes 0.2.0 the first derivation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

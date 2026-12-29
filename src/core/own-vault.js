@@ -1,4 +1,4 @@
-// Review QR7 (remainder, 0.10.8): the receivers inside a transaction that the own-quantum-vault check must see.
+// The receivers inside a transaction that the own-quantum-vault check must see.
 // Pure: no keys, no network.
 import { parseAbi, decodeFunctionData, isHex } from 'viem';
 

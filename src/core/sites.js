@@ -1,10 +1,10 @@
-// Site permissions per account (OYS-262). A site is connected for the accounts the user approved it for, one by one:
-// it sees an account only after a connect request made while that account was selected. Choosing another account
-// in the wallet tells every site that something changed, but a site that was not connected for the new account then
-// sees no account at all (eth_accounts answers []), so connected sites cannot link the user's addresses to each other.
+// Site permissions per account. A site is connected for the accounts the user approved it for, one by one: it sees an account
+// only after a connect request made while that account was selected. Choosing another account in the wallet tells every site that
+// something changed, but a site that was not connected for the new account then sees no account at all (eth_accounts answers []),
+// so connected sites cannot link the user's addresses to each other.
 //
-// Stored as { [origin]: { accounts: ['0x…' lower case] } }. Wallets before 0.7.5 stored `true` (one permission for
-// every account); such an entry is bound to the account in use the first time the site asks again.
+// Stored as { [origin]: { accounts: ['0x…' lower case] } }. Wallets before 0.7.5 stored `true` (one permission for every
+// account); such an entry is bound to the account in use the first time the site asks again.
 
 const MAX_ACCOUNTS_PER_SITE = 64;
 const lc = (a) => String(a || '').toLowerCase();

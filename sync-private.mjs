@@ -15,8 +15,8 @@ export const FILES = [
 ];
 const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 export const differing = () => FILES.filter((f) => !fs.existsSync(path.join(TO, f)) || read(path.join(FROM, f)) !== read(path.join(TO, f)));
-// The copies are also pinned by SHA-256 in private-app.sha256, so a checkout without the app (the public repository) can still prove the
-// files are the ones that were taken from it (OYS-825).
+// The copies are also pinned by SHA-256 in private-app.sha256, so a checkout without the app (the public repository) can still
+// prove the files are the ones that were taken from it.
 const LOCK = path.join(HERE, 'private-app.sha256');
 const sha = (f) => crypto.createHash('sha256').update(read(f)).digest('hex');
 export const lockText = () => FILES.map((f) => `${sha(path.join(TO, f))}  ${f}`).join('\n') + '\n';

@@ -3,7 +3,7 @@ import { h, reactive } from 'vue';
 import { VIEW } from './net.js';
 
 export const PageHead = (props) => h('div', { class: 'wrap page-head' }, [h('h1', [`${props.title} `, h('em', props.quiet)]), h('p', props.sub)]);
-PageHead.props = ['crumbs', 'title', 'quiet', 'sub'];
+PageHead.props = ['crumbs', 'title', 'quiet', 'sub', 'art'];
 export const Loading = () => h('div', { class: 'card', style: { padding: '40px 30px' } }, VIEW === 'chat' ? 'Reading the messages…' : 'Reading the private service…');
 
 // The other pages of the app are on its site.

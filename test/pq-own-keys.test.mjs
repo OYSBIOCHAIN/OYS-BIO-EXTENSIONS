@@ -1,5 +1,5 @@
-// Chat and private keys for an address with hybrid signatures (docs/hybrid-pq-accounts.md section 8.12). In every build since
-// 0.10.15, behind the runtime gate (the chain id, the pinned genesis block and oys_pqAccount.active).
+// Chat and private keys for an address with hybrid signatures (docs/hybrid-pq-accounts.md section 8.12). In every build, behind
+// the runtime gate (the chain id, the pinned genesis block and oys_pqAccount.active).
 //   - the wallet's own Chat and Private pages get the seed signature of the fixed text, made by the wallet over the text
 //     it writes itself, identical to the one-signature method (same keys for old messages and notes);
 //   - sites get from an enrolled address only those fixed key texts, word for word, for itself, from their own origins.
@@ -101,7 +101,7 @@ test('sites: only the fixed key texts for the address itself, from their own ori
   assert.equal(both(stringToHex(chatKeyText(OTHER)), PRIVATE_ORIGIN), false, 'the text of another address');
   assert.equal(both(stringToHex(chatKeyText(ME) + ' '), PRIVATE_ORIGIN), false, 'not word for word');
   assert.equal(both(stringToHex(chatKeyText(ME).replace('OysBio', 'OysBiо')), PRIVATE_ORIGIN), false, 'a look-alike letter');
-  // review 24 Dec 2026 (NEW-3): the decoder drops a leading byte order mark; the bytes must still be the text
+  // the decoder drops a leading byte order mark; the bytes must still be the text
   for (const pre of ['efbbbf', 'efbbbfefbbbf']) {
     assert.equal(both('0x' + pre + chatHex.slice(2), 'https://app.oys.bio'), false, 'a byte order mark before the chat text');
     assert.ok(chatTextRequest('0x' + pre + chatHex.slice(2), 'https://app.oys.bio').refuse);
@@ -113,8 +113,8 @@ test('sites: only the fixed key texts for the address itself, from their own ori
   assert.equal(siteKeyTextOnly(null, { owner: me }, 'nope'), false);
 });
 
-// audit T-2 (25 Dec 2026): OysBio Mail for an enrolled address. The mail key text is a seed like the chat text; the mailbox statement is
-// checked off chain only and background.js signs it only for the wallet's own mail key. email.oys.bio gets both, for the address itself.
+// OysBio Mail for an enrolled address. The mail key text is a seed like the chat text; the mailbox statement is checked off chain
+// only and background.js signs it only for the wallet's own mail key. email.oys.bio gets both, for the address itself.
 test('sites: the texts of OysBio Mail, from email.oys.bio, for the address itself, pass as key texts', () => {
   const keyHex = stringToHex(mailKeyText(me));
   const createHex = stringToHex(createText({ name: 'arnold07', address: me, bundleHash: '0x' + '11'.repeat(32), issued: 1798000000, chainId: 69797 }));
@@ -196,7 +196,7 @@ test('enrolled: every other text from those sites, a claim, and typed data stay 
   assert.equal(chain.sent.length, 0);
 });
 
-// audit T-2 (25 Dec 2026): before the fix an enrolled address got 'pqRefused' for both texts, so it could not create or open its mailbox
+// an enrolled address needs both texts signed, else it could not create or open its mailbox
 test('enrolled: email.oys.bio gets the mail key text and a mailbox statement for its own mail key signed after the usual question', async () => {
   await clean();
   await page('c-email', 'eth_requestAccounts', [], { origin: 'https://email.oys.bio' });
@@ -266,8 +266,8 @@ test('not enrolled: nothing changes (the key texts and other texts go to the usu
   assert.deepEqual(list.map(([, p]) => p.kind), ['sign']);
 });
 
-// review 24 Dec 2026 (NEW-4): a failed read ('header not found') is not 'a node without the method': it is not kept as
-// 'not enrolled', so the next request reads again and an enrolled address is refused
+// a failed read ('header not found') is not 'a node without the method': it is not kept as 'not enrolled', so the next request
+// reads again and an enrolled address is refused
 test('a failed read of oys_pqAccount is not kept as an answer', async () => {
   await clean();
   await ui('addAccount', {});

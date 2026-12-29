@@ -1,8 +1,9 @@
-// The private page inside the wallet checks the anchor contract of the private service (0.10.16; OYS-573 and OYS-587, round 5 of the audit).
-// The page takes a signed state of the service only when the anchor contract on the chain has the same head at that place, read at a final
-// block (src/private/app/lib/shielded-client.js checkAnchor, a byte-for-byte copy of the app's file). The page part of
-// shielded/service/test/anchor.test.mjs of the chain repository, against a fake `call` of the contract: ok, pending, another head refused, an
-// older state refused, busy; each with a control. And the policy of the page (src/private/app.html) lets it reach the node it reads.
+// The private page inside the wallet checks the anchor contract of the private service.
+// The page takes a signed state of the service only when the anchor contract on the chain has the same head at that place, read
+// at a final block (src/private/app/lib/shielded-client.js checkAnchor, a byte-for-byte copy of the app's file). The page part of
+// shielded/service/test/anchor.test.mjs of the chain repository, against a fake `call` of the contract: ok, pending, another head
+// refused, an older state refused, busy; each with a control. And the policy of the page (src/private/app.html) lets it reach the
+// node it reads.
 //   node --test test/anchor.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';

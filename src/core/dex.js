@@ -6,6 +6,7 @@
 import { createPublicClient, http, encodeFunctionData, getAddress, isAddress, parseUnits, erc20Abi } from 'viem';
 import { chainOf } from './networks.js';
 import { ROUTER_ABI, WOYS_ABI, withSlippage, swapCall } from './swap-core.js';
+import { nameText } from './requests.js';
 
 export const NATIVE = 'native';
 const reader = (n) => createPublicClient({ chain: chainOf(n), transport: http(n.rpc) });
@@ -31,7 +32,7 @@ export async function dexInfo(n, fetchImpl = fetch) {
     .filter((t) => t && (t.native || isAddress(String(t.address || ''))))
     .slice(0, 200)
     .map((t) => ({
-      address: t.native ? NATIVE : getAddress(t.address), symbol: String(t.symbol || '?').slice(0, 16), name: String(t.name || '').slice(0, 48),
+      address: t.native ? NATIVE : getAddress(t.address), symbol: nameText(t.symbol || '?', 16), name: nameText(t.name, 48),
       decimals: Number(t.decimals) >= 0 && Number(t.decimals) <= 36 ? Number(t.decimals) : 18, listed: !!(t.listed || t.native), wrapped: !!t.wrapped,
       logo: typeof t.logo === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(t.logo) ? t.logo : null,
     }));
@@ -49,7 +50,7 @@ async function tokenFacts(n, a) {
     c.readContract({ address: a, abi: erc20Abi, functionName: 'decimals' }),
   ]);
   if (Number(decimals) > 36) throw new Error('This token reports an impossible number of decimals.');
-  return { symbol: String(symbol).slice(0, 16), decimals: Number(decimals) };
+  return { symbol: nameText(symbol, 16), decimals: Number(decimals) };
 }
 
 function side(v) {
@@ -127,8 +128,8 @@ export function swapTxs(n, from, q, deadline) {
   const out = [];
   if (q.needsApproval) out.push({ to: getAddress(q.from), value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [R, amountIn] }), gas: SWAP_GAS.approve, approval: true });
   const gas = SWAP_GAS.base + SWAP_GAS.hop * BigInt(path.length - 1);
-  // the router's "supporting fee-on-transfer" forms check what really reaches the wallet against the minimum, so a
-  // token that keeps part of every transfer cannot pay less than "Minimum received" (audit 26 Dec 2026, AK-3)
+  // the router's "supporting fee-on-transfer" forms check what really reaches the wallet against the minimum, so a token that
+  // keeps part of every transfer cannot pay less than "Minimum received"
   const c = swapCall({ from: q.from, to: q.to, exactOut: false, amountIn, minOut, path, recipient: me, deadline });
   out.push({ to: R, value: c.value, data: encodeFunctionData({ abi: ROUTER_ABI, functionName: c.functionName, args: c.args }), gas });
   return out;

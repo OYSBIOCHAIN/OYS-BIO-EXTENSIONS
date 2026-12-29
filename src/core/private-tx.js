@@ -1,5 +1,5 @@
-// Private transactions on the OysBio Testnet (0.8.0): the wallet's client of the validators' service. The format is in
-// private-tx-core.js, the same file the app and the service use (audit/private-tx-20261214/API.md).
+// Private transactions on the OysBio Testnet: the wallet's client of the validators' service. The format is in
+// private-tx-core.js, the same file the app and the service use.
 //
 // What this file keeps apart:
 //   - requests go out only as boxes encrypted to a service key of today: one that two of the three pinned validators

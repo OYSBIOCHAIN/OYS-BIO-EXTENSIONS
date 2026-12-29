@@ -1,7 +1,7 @@
-// Safe HTML for the popup (0.10.23): every screen is built with the `html` tagged template and reaches the page only through
-// setHTML / appendHTML / replaceWithHTML. A value placed in an `html` template is escaped unless it is itself the result of
-// `html` (or of text()), so a value from a site, a token, a name or a letter can never become a tag or an attribute. The sinks
-// throw on a plain string: markup that skipped `html` cannot be drawn at all. There is no way to mark a plain string as safe.
+// Safe HTML for the popup: every screen is built with the `html` tagged template and reaches the page only through setHTML /
+// appendHTML / replaceWithHTML. A value placed in an `html` template is escaped unless it is itself the result of `html` (or of
+// text()), so a value from a site, a token, a name or a letter can never become a tag or an attribute. The sinks throw on a plain
+// string: markup that skipped `html` cannot be drawn at all. There is no way to mark a plain string as safe.
 // No imports: this file is shared by the popup and core helpers and is checked by test/safe-html.test.mjs.
 
 const KEY = Symbol('safe-html');

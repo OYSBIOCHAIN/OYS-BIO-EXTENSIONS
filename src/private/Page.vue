@@ -1,7 +1,8 @@
 <script setup>
-// The pages inside OysBio Wallet: the screens of app.oys.bio/shielded and app.oys.bio/chat in the extension itself, without a website in
-// between. Since 0.10.0 they open in the wallet's own window (?in=popup), with Back to the wallet, Private | Chat and the network at the top;
-// a long piece of work can go on in Chrome's side panel (?in=panel), which stays open while other tabs are used. Without ?in, a tab (0.9).
+// The pages inside OysBio Wallet: the screens of app.oys.bio/shielded and app.oys.bio/chat in the extension itself, without a
+// website in between. They open in the wallet's own window (?in=popup), with Back to the wallet, Private | Chat and the network
+// at the top; a long piece of work can go on in Chrome's side panel (?in=panel), which stays open while other tabs are used.
+// Without ?in, a tab.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { getAddress } from 'viem';
 import Shielded from './app/pages/Shielded.vue';
@@ -37,7 +38,7 @@ async function home() {
 // the side panel opens on a click only, so the window it belongs to is known before
 let windowId = null;
 function toSide() {
-  if (!mayLeave()) return; // WP1: the window closes after this; a list being paid keeps its guard
+  if (!mayLeave()) return; // the window closes after this; a list being paid keeps its guard
   sideNote.value = '';
   if (windowId === null) { sideNote.value = 'This browser did not tell which window to open the side panel in.'; return; }
   chrome.sidePanel.open({ windowId }).then(() => window.close(), () => { sideNote.value = 'This browser could not open the side panel. Keep this window open instead.'; });

@@ -1,8 +1,7 @@
-// The wallet's own list of what it sent (0.10.20). It is shown where no explorer list is read: on networks other than OysBio
+// The wallet's own list of what it sent. It is shown where no explorer list is read: on networks other than OysBio
 // Chain, and on OysBio Chain while its explorer does not answer. An entry is written when the RPC takes the signed transaction,
-// which is not yet the network taking it, so it starts as pending and the receipt from the RPC of its network decides
-// (continuous audit 25 Dec 2026, round 2). Pure functions, no network: background.js passes the read
-// (eth_getTransactionReceipt) in.
+// which is not yet the network taking it, so it starts as pending and the receipt from the RPC of its network decides. Pure
+// functions, no network: background.js passes the read (eth_getTransactionReceipt) in.
 
 export const LOOK_FOR = 60 * 60 * 1000; // an entry is looked up for an hour after it was sent
 export const LOOKS_AT_ONCE = 3; // at most this many receipts in one look (the popup, the alarm of the minute)

@@ -1,6 +1,6 @@
-// One wallet (0.10.8, owner 22 Dec 2026): the account and its quantum vault shown and spent as one OYS balance on the
-// same network. Pure functions, no network: the background reads the balances and sends; these decide what to show
-// and where each part comes from. A balance of one network is never added to, or paid from, another.
+// One wallet: the account and its quantum vault shown and spent as one OYS balance on the same network. Pure functions, no
+// network: the background reads the balances and sends; these decide what to show and where each part comes from. A balance of
+// one network is never added to, or paid from, another.
 //
 // vault: { state: 'none' | 'ok' | 'unavailable' | 'blocked', chainId, balance, fee, why }
 //   none         no vault on this network (not created, a key-only account, a network without the vault)

@@ -1,10 +1,9 @@
-// OysBio quantum vault in the wallet (both OysBio networks; a trial on Mainnet since 0.10.7): a vault contract whose only key is a hash-based one-time
-// signature (Winternitz, w = 16, over keccak256), made from the user's recovery phrase.
+// OysBio quantum vault in the wallet (both OysBio networks; a trial on Mainnet): a vault contract whose only key is a hash-based
+// one-time signature (Winternitz, w = 16, over keccak256), made from the user's recovery phrase.
 //
-// The scheme is the one of contracts/src/OysBioQuantumVault.sol and contracts/scripts/quantum-vault.mjs (the parity
-// test in test/quantum.test.mjs checks both). What is new here: the keys come from the recovery phrase, and the vault
-// is deployed through CreateX with CREATE2, so the same 12 words give the same vault address and the same keys on any
-// computer.
+// The scheme is the one of contracts/src/OysBioQuantumVault.sol and contracts/scripts/quantum-vault.mjs (the parity test in
+// test/quantum.test.mjs checks both). What is new here: the keys come from the recovery phrase, and the vault is deployed through
+// CreateX with CREATE2, so the same 12 words give the same vault address and the same keys on any computer.
 //
 //   seed   = BIP-39 seed of the phrase (no passphrase), as for the ordinary accounts
 //   master = keccak256(abi.encode(MASTER_TAG, seed, chainId, genesisHash, vaultIndex))
@@ -17,10 +16,10 @@
 // The master is derived from the seed only through hashes; the ordinary accounts come from the seed through BIP-32.
 // Someone who breaks the elliptic-curve key of an ordinary account learns that one key, not the seed, so not the vault.
 //
-// A one-time key must sign ONE message. The background keeps a journal per vault (journal* below) and refuses a
-// second, different message for a key index; signing the same message again is harmless and allowed (a resend).
-// Before a key signs for the first time, the background also looks for a signature of that key that is already public
-// (signedBy below): one sent from another browser or before a reinstall, which this browser's journal cannot know.
+// A one-time key must sign ONE message. The background keeps a journal per vault (journal* below) and refuses a second, different
+// message for a key index; signing the same message again is harmless and allowed (a resend).
+// Before a key signs for the first time, the background also looks for a signature of that key that is already public (signedBy
+// below): one sent from another browser or before a reinstall, which this browser's journal cannot know.
 import { concat, decodeFunctionData, encodeAbiParameters, encodeDeployData, getAddress, getContractAddress, keccak256, pad, stringToHex, toFunctionSelector, toHex } from 'viem';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import CODE from './quantum-vault-code.json' with { type: 'json' };
@@ -39,19 +38,20 @@ export const createxSalt = (vaultIndex = 0) => `0x${'00'.repeat(20)}01${BigInt(v
 // CreateX turns that salt into keccak256(chainid ‖ salt) before CREATE2 (CreateX._guard, "ZeroAddress, True").
 export const guardedSalt = (chainId, vaultIndex = 0) => keccak256(concat([pad(toHex(BigInt(chainId)), { size: 32 }), createxSalt(vaultIndex)]));
 
-// The networks where the wallet offers the vault, with the hash of their genesis block (block 0): both OysBio networks,
-// keyed as in core/networks.js (Mainnet as a trial since 0.10.7, the owner's decision of 22 December 2026). A network
+// The networks where the wallet offers the vault, with the hash of their genesis block (block 0): both OysBio networks, keyed as
+// in core/networks.js. A network
 // whose RPC reports another genesis is refused until the wallet knows it; every other chain is refused.
 export const QUANTUM_NETWORKS = {
   mainnet: { createx: CREATEX, genesis: '0x0c2a77053c33b3b796c15daf41232c6065b76aafc775231058f3d7b80396c441' },
   testnet: { createx: CREATEX, genesis: '0x43c1d2bf71ef87c4b8232bb3739f829d53760498ef398d911c386abcc624aa45' },
 };
 
-// Every way a released wallet has made vaults (QV-2, 0.10.8): the master tag, the creation code and the genesis of each
-// network it was used on, and the salt tag, the deployer and the vault index (review QR12). The vault address follows from all of them, so a release that changes any of them must ADD an
-// entry at the top and never remove or edit an old one: the wallet scans every entry for deployed vaults, so a vault
+// Every way a released wallet has made vaults: the master tag, the creation code and the genesis of each
+// network it was used on, and the salt tag, the deployer and the vault index. The vault address follows from all of them, so a
+// release that changes any of them must ADD an entry at the top and never remove or edit an old one: the wallet scans every entry
+// for deployed vaults, so a vault
 // made by an earlier release is still found and still signs. The first entry is the one new vaults are created with.
-// (The 0.7.3 test build used other values on the Testnet only; it never reached the store, so it is not listed.)
+//
 export const DERIVATIONS = [
   {
     id: 'master-v2/vault-0.1.1',
@@ -63,14 +63,14 @@ export const DERIVATIONS = [
     genesis: { mainnet: QUANTUM_NETWORKS.mainnet.genesis, testnet: QUANTUM_NETWORKS.testnet.genesis },
   },
 ];
-// OysBioQuantumVault 0.2.0 (OYS-1105, prepared in wallet 0.10.10): execute checks the gas after the call data is copied.
+// OysBioQuantumVault 0.2.0: execute checks the gas after the call data is copied.
 // Same constructor, same execute, same storage; only the creation code differs, so its vaults have other addresses.
-// It has its OWN master tag: with the tag of 0.1.1 the one-time keys of a phrase's 0.2.0 vault would be the keys of its
-// 0.1.1 vault, and one key would sign two messages (each message names its vault). It is used only on a network where
-// a reference vault of 0.2.0 is deployed and verified and pinned here (`deployed`: { address, runtimeCodeKeccak }, as in
+// It has its OWN master tag: with the tag of 0.1.1 the one-time keys of a phrase's 0.2.0 vault would be the keys of its 0.1.1
+// vault, and one key would sign two messages (each message names its vault). It is used only on a network where a reference vault
+// of 0.2.0 is deployed and verified and pinned here (`deployed`: { address, runtimeCodeKeccak }, as in
 // chain/<network>/contracts.json OysBioQuantumVaultV2); the background reads that code before it creates a vault with it.
-// Deployed nowhere yet (24 Dec 2026): both are null, so every network keeps creating 0.1.1 vaults. When it is pinned it
-// becomes the first entry for that network and is ADDED to DERIVATIONS for good (old vaults stay found).
+// Deployed nowhere yet: both are null, so every network keeps creating 0.1.1 vaults. When it is pinned it becomes the first entry
+// for that network and is ADDED to DERIVATIONS for good (old vaults stay found).
 export const VAULT_V2 = {
   id: 'master-v3/vault-0.2.0',
   masterTag: 'OysBio Quantum Vault master v3',
@@ -117,7 +117,7 @@ export const VAULT_ABI = [
       { name: 'nextKeyHash', type: 'bytes32', indexed: false },
     ],
   },
-  // the reverts of execute, so a dry run that fails says why (review QR6)
+  // the reverts of execute, so a dry run that fails says why
   { type: 'error', name: 'BadSignature', inputs: [] },
   { type: 'error', name: 'ZeroKey', inputs: [] },
   { type: 'error', name: 'NotEnoughGas', inputs: [] },
@@ -125,7 +125,7 @@ export const VAULT_ABI = [
 export const EXECUTE_SELECTOR = toFunctionSelector('execute(address,uint256,bytes,uint256,bytes32,bytes32[67])');
 export const CREATEX_ABI = [
   { type: 'function', name: 'deployCreate2', stateMutability: 'payable', inputs: [{ name: 'salt', type: 'bytes32' }, { name: 'initCode', type: 'bytes' }], outputs: [{ name: 'newContract', type: 'address' }] },
-  // OYS-972 (0.10.16): the block where a vault was created, the start of the lookup window of its key #0
+  // the block where a vault was created, the start of the lookup window of its key #0
   { type: 'event', name: 'ContractCreation', anonymous: false, inputs: [{ name: 'newContract', type: 'address', indexed: true }, { name: 'salt', type: 'bytes32', indexed: true }] },
 ];
 
@@ -222,11 +222,11 @@ export function vaultOf(mnemonic, chainId, genesis, vaultIndex = 0, derivation =
   return { master, salt, initCode, address: vaultAddressOf(chainId, initCode, vaultIndex, derivation.createx), vaultIndex, derivation: derivation.id };
 }
 
-// ---- before a real signature: a dry run with a throw-away key (QV-1, 0.10.8) ----
+// before a real signature: a dry run with a throw-away key
 // A real one-time signature must never leave the browser except in the transaction that is broadcast: an eth_call or
-// eth_estimateGas that carries it hands it to the RPC operator without putting it on chain, where no later lookup can
-// find it. The dry run signs the same call with a random key that exists only here, and the eth_call replaces the
-// vault's keyHash (storage slot 0; `salt` is immutable, `nonce` is slot 1) by that key's hash through a state override.
+// eth_estimateGas that carries it hands it to the RPC operator without putting it on chain, where no later lookup can find it.
+// The dry run signs the same call with a random key that exists only here, and the eth_call replaces the vault's keyHash (storage
+// slot 0; `salt` is immutable, `nonce` is slot 1) by that key's hash through a state override.
 // Every check of execute runs (signature, key switch, gas, the call itself); nothing of the vault's own keys is in it.
 export const KEYHASH_SLOT = pad('0x0', { size: 32 });
 export function dryRun({ chainId, vault, salt, nonce, to, value = 0n, data = '0x', minGas }, random32) {
@@ -242,13 +242,13 @@ export function dryRun({ chainId, vault, salt, nonce, to, value = 0n, data = '0x
 }
 
 /**
- * What a failed dry run means (review QR6). An RPC without state overrides (or any other trouble that is not a revert)
- * leaves the check of the call from the vault (quantumCall) as the only one: { ran: false, why: 'unsupported' }. BadSignature
- * means the RPC ignored the override (the throw-away key is not the vault's): { ran: false, why: 'ignored' }. Every other
- * revert would also revert the real transfer and use up the key: { refuse: message }.
+ * What a failed dry run means. An RPC without state overrides (or any other trouble that is not a revert) leaves the check of
+ * the call from the vault (quantumCall) as the only one: { ran: false, why: 'unsupported' }. BadSignature means the RPC ignored
+ * the override (the throw-away key is not the vault's): { ran: false, why: 'ignored' }. Every other revert would also revert
+ * the real transfer and use up the key: { refuse: message }.
  */
-// contract audit SC3 (Info): the vault checks its gas before the cost of copying the calldata, so a very large call could
-// pass the check and still run short. The wallet signs no execute whose calldata is above 32 KB.
+// the vault checks its gas before the cost of copying the calldata, so a very large call could pass the check and still run
+// short. The wallet signs no execute whose calldata is above 32 KB.
 export const MAX_CALL_DATA = 32 * 1024;
 export function callDataCheck(data = '0x') {
   const hex = String(data || '0x');
@@ -265,7 +265,7 @@ export function dryRunVerdict(e) {
   return { refuse: 'The transfer would fail inside the vault. Nothing was signed.' };
 }
 
-// ---- a token that answers false (QV-10, 0.10.8) ----
+// a token that answers false
 /** For an ERC-20 transfer(…) call: true when the eth_call answered a 32-byte false (the token refused without a revert). */
 export function tokenSaidNo(callData, returned) {
   if (String(callData || '').slice(0, 10).toLowerCase() !== '0xa9059cbb') return false;
@@ -340,23 +340,21 @@ export function signedBy(input, { chainId, vault, salt, index, keyHash: kh }) {
   return { m, to: getAddress(to), value: value.toString(), data, minGas: minGas.toString(), nextKeyHash };
 }
 
-// ---- the lookup of a key's public signature (QV-1, 0.10.8; review QR3, QR4, QR5, QR11; OYS-972, 0.10.16) ----
-// What the vault records on chain: `nonce`, `keyHash` and an Executed event per key that ran. A signature that was
-// broadcast but reverted (out of gas, a send that failed) or is still pending is NOT on chain state, so the lookup reads
-// the vault's execute() calls: the pending block, the explorer's list of the vault's execute() calls
-// (/api/vault-calls: deposits and other transactions are not in it, so nobody can bury a signature under cheap
-// transfers), and the blocks the explorer has not indexed yet. An explorer without that list is read through the
-// address list instead (every page). The Executed events (on-chain truth) only narrow the window: key #n becomes
-// current in the block where key #n-1 ran, and no wallet signs with it before; the window starts LOOKUP_MARGIN blocks
-// before that block. OYS-972 (0.10.16): when the explorer cannot be used (unreachable, behind, a broken list, a window
-// too big for it, or a network without one), the same window is read from the network itself (lookupByNetwork). If
-// that cannot be read either, the lookup throws and nothing is signed (the recovery path is in docs/quantum-vault.md,
-// "When the check refuses").
+// the lookup of a key's public signature
+// What the vault records on chain: `nonce`, `keyHash` and an Executed event per key that ran. A signature that was broadcast but
+// reverted (out of gas, a send that failed) or is still pending is NOT on chain state, so the lookup reads the vault's execute()
+// calls: the pending block, the explorer's list of the vault's execute() calls (/api/vault-calls: deposits and other transactions
+// are not in it, so nobody can bury a signature under cheap transfers), and the blocks the explorer has not indexed yet. An
+// explorer without that list is read through the address list instead (every page). The Executed events (on-chain truth) only
+// narrow the window: key #n becomes current in the block where key #n-1 ran, and no wallet signs with it before; the window
+// starts LOOKUP_MARGIN blocks before that block. When the explorer cannot be used (unreachable, behind, a broken list, a window
+// too big for it, or a network without one), the same window is read from the network itself (lookupByNetwork). If that cannot be
+// read either, the lookup throws and nothing is signed (the recovery path is in docs/quantum-vault.md, "When the check refuses").
 export const LOOKUP_MAX_CALLS = 10000; // execute() calls in the window whose input is read (each one paid for)
 export const LOOKUP_MAX_PAGES = 400; // explorers without /api/vault-calls: pages of the address list (its own limit)
 export const LOOKUP_MAX_LAG = 64; // blocks the explorer may be behind; they are read from the RPC
 export const LOOKUP_MARGIN = 64; // blocks before the event that made the key current (a reorganised block)
-// OYS-972: the check through the network only
+// the check through the network only
 export const LOOKUP_LOGS_STEP = 5000; // blocks per log search (the public RPC answers at most 5,000 blocks a request)
 export const LOOKUP_LOGS_COST = 10; // a log search counts as 10 requests (as the public RPC counts it)
 export const LOOKUP_RPC_BATCH = 20; // blocks read together, in one batch request
@@ -397,7 +395,7 @@ const byNetworkReady = (io) => typeof io.block === 'function' && typeof io.execu
  *                      without an explorer has neither calls nor page
  *   tx(hash)         → { to, input } or null
  *   block(number)    → [{ hash, to, input }] of a mined block (throw when it cannot be read)
- * and for the check through the network only (OYS-972; without these an explorer that cannot be used refuses):
+ * and for the check through the network only:
  *   executedIn(from, to) → [{ nonce, blockNumber }] of the vault's Executed events in blocks from..to
  *   createdIn(from, to)  → [{ blockNumber }] of the vault's creation in blocks from..to (CreateX ContractCreation)
  *   mark(), saveMark(m)  → what an earlier check read (lookupMark; null forgets it). Optional.
@@ -428,7 +426,7 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
     ev = (await io.executed()) || [];
   } catch { /* no logs: the whole history is read */ }
   if (ev) {
-    // an event from a block the network does not have yet would move the window past the explorer's rows (QR11)
+    // an event from a block the network does not have yet would move the window past the explorer's rows
     if (ev.some((e) => !(Number(e.blockNumber) >= 0 && Number(e.blockNumber) <= head))) throw fail('The network reported vault events from blocks it does not have.');
     const nonces = new Set(ev.map((e) => Number(e.nonce)));
     const consistent = ev.length === index && [...Array(index).keys()].every((k) => nonces.has(k));
@@ -488,7 +486,7 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
         }
         if (!j || !Array.isArray(j.txs)) throw fail('The explorer answered without a list of transactions.');
         if (p === 1) indexed = j.indexed;
-        // the end of the list is a short page, so the size of a page must be known (QR4)
+        // the end of the list is a short page, so the size of a page must be known
         size = j.pageSize;
         if (!Number.isInteger(size) || size <= 0) throw fail('The explorer did not say how many transactions a page holds.');
         for (const t of j.txs) {
@@ -500,7 +498,7 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
       }
       if (!done) throw fail(`The vault has more than ${LOOKUP_MAX_PAGES * size} transactions to check since its key last changed.`);
     }
-    // how far the explorer has indexed: without it, blocks it has not read yet would be skipped (QR3; -1 after a reset)
+    // how far the explorer has indexed: without it, blocks it has not read yet would be skipped (-1 after a reset)
     if (!Number.isInteger(indexed) || indexed < 0) throw fail('The explorer did not say how far it has read the chain.');
     // blocks the explorer has not indexed yet: read from the RPC (an explorer ahead of this RPC is fine)
     if (head > indexed) {
@@ -535,7 +533,7 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
   try {
     found = await viaExplorer();
   } catch (e) {
-    // OYS-972: what the explorer could not answer is read from the network itself
+    // what the explorer could not answer is read from the network itself
     if (!(e instanceof LookupRefused) || !byNetworkReady(io)) throw e;
     return lookupByNetwork(io, look, { head, from: known ? from : null, inputs, check, why: e.message });
   }
@@ -544,13 +542,13 @@ export async function findPublished(io, { chainId, vault, salt, index, keyHash: 
   return found;
 }
 
-// OYS-972 (0.10.16): the check through the network only. The window (from LOOKUP_MARGIN blocks before the block where
-// key #index became current, to the head) is read block by block from the RPC: a block holds every transaction sent to
-// the vault, reverted ones too, and the pending block was read above. Without the window's start from the events, it is
-// searched in the logs, newest first, LOOKUP_LOGS_STEP blocks at a time: the Executed event of key #index-1, or the
-// vault's creation for key #0. Reading is paced (LOOKUP_RPC_RATE) and stops after LOOKUP_RPC_BUDGET_MS with what it has
-// read saved (io.saveMark): the next check goes on from there, and a later check of the same key starts after the
-// blocks already read, less LOOKUP_MARGIN. A block or log that cannot be read stops it: nothing is signed.
+// the check through the network only. The window (from LOOKUP_MARGIN blocks before the block where key #index became current, to
+// the head) is read block by block from the RPC: a block holds every transaction sent to the vault, reverted ones too, and the
+// pending block was read above. Without the window's start from the events, it is searched in the logs, newest first,
+// LOOKUP_LOGS_STEP blocks at a time: the Executed event of key #index-1, or the vault's creation for key #0. Reading is paced
+// (LOOKUP_RPC_RATE) and stops after LOOKUP_RPC_BUDGET_MS with what it has read saved (io.saveMark): the next check goes on from
+// there, and a later check of the same key starts after the blocks already read, less LOOKUP_MARGIN. A block or log that cannot
+// be read stops it: nothing is signed.
 async function lookupByNetwork(io, look, { head, from, inputs, check, why }) {
   const { vault, index, keyHash: kh } = look;
   const reason = String(why || '').split(/(?<=\.)\s/)[0];

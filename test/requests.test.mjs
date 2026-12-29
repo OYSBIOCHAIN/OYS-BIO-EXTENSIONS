@@ -1,4 +1,4 @@
-// The internal review of 21 December 2026: what a site can do to the approval window. Each test failed on 0.9.1.
+// What a site can do to the approval window.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -280,7 +280,7 @@ test('only the signed fields choose the words (internal review 21 December 2026:
   const batch = { types: { PermitBatch: [{ name: 'details', type: 'D[]' }, { name: 'spender', type: 'address' }], D: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }] },
     domain: {}, primaryType: 'PermitBatch', message: { spender: BAD, details: [{ token: DAI, amount: '1', expiration: 1, amountShown: '0' }] } };
   assert.match(permitLines(batch).lines[0], /<b>1<\/b>/);
-  // a Seaport order names both ends of a price that moves (L8)
+  // a Seaport order names both ends of a price that moves
   const OFFER = [{ name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' }, { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }];
   const order = { types: { OrderComponents: [{ name: 'offer', type: 'O[]' }, { name: 'consideration', type: 'O[]' }, { name: 'endTime', type: 'uint256' }], O: OFFER }, domain: {}, primaryType: 'OrderComponents',
     message: { offer: [{ token: DAI, identifierOrCriteria: 0, startAmount: '1000000000000', endAmount: '1' }], consideration: [], endTime: 1 } };
@@ -301,7 +301,6 @@ test('calls nobody knows get no words, and broken data does not throw', () => {
   assert.equal(describeLocal({ data: '0x6001' }), null);
 });
 
-// ---- final audit 21 December 2026 ----
 test('CL5: an unlimited permission at place 1001 of a batch is named first', () => {
   const details = [...Array(1000).fill({ token: DAI, amount: '1', expiration: 1, nonce: 0 }), { token: BAD, amount: (2n ** 160n - 1n).toString(), expiration: 1, nonce: 0 }];
   const t = { types: { PermitBatch: [{ name: 'details', type: 'PermitDetails[]' }, { name: 'spender', type: 'address' }], PermitDetails: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }, { name: 'nonce', type: 'uint48' }] },
@@ -352,7 +351,6 @@ test('CL7: without a shown fee, the price of gas when the screen was read bounds
   await clean();
 });
 
-// ---- register 12.3 (22 December 2026) ----
 test('WC2/WC8: a control character does not hide a sign-in text for another site; odd hex is refused', async () => {
   await clean();
   const r = await page('w2', 'personal_sign', [siwe('oys.bio') + '\x7f', me]);
@@ -441,7 +439,6 @@ test('QR1/QR2: what is signed reaches the RPC only in eth_sendRawTransaction, an
   assert.doesNotMatch(bg, /createWalletClient|\.sendTransaction\(/, 'one send path, signed in the wallet');
 });
 
-// ---- fix-all of 24 December 2026 (OysBio Wallet 0.10.10) ----
 test('OYS-901: a private deposit without the fee its page showed is refused; chat and Add check it too', async () => {
   await clean();
   const r = await ui('pvAdd', { network: 'testnet', owner: me, value: '1000000000000000000' });
@@ -532,7 +529,7 @@ test('E2 (audit 25 Dec 2026): a Safe approval asked on another network says so o
   await clean();
 });
 
-// ---- continuous audit 25 Dec 2026, round 2 (0.10.20): a transaction the RPC took is pending until the receipt of its network says more ----
+// a transaction the RPC took is pending until the receipt of its network says more
 const TX = (n) => '0x' + String(n).padStart(64, 'b');
 const BLOCK = { blockHash: '0x' + '1'.repeat(64), blockNumber: '0x11' };
 const T0 = 1_800_000_000_000;

@@ -1,4 +1,4 @@
-// OYS-262: site permissions per account (src/core/sites.js).
+// site permissions per account (src/core/sites.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, forgetAccount, sitesFor } from '../src/core/sites.js';

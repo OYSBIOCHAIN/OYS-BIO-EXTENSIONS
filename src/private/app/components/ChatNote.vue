@@ -16,6 +16,7 @@ const sent = ref(null);
 const needsChat = ref(false);
 const bytes = computed(() => textBytes(text.value));
 let keys = null;
+let keysOf = ''; // the account they belong to
 
 async function send() {
   err.value = '';
@@ -31,16 +32,17 @@ async function send() {
     if (!mine.key) { needsChat.value = true; return; }
     const peer = await chat.keyOf(props.to, { fresh: true });
     if (!peer.key) throw new Error('The receiver has not opened OysBio Chat yet, so a message cannot be locked for them.');
-    if (!keys) {
+    if (!keys || keysOf !== me) {
       busy.value = 'Sign the fixed text of OysBio Chat in your wallet…';
-      const r = await chat.openKeys(me, { published: mine.key });
+      const r = await chat.openKeys(me, { published: mine.key, current: () => wallet.account });
       if (r.matches === false) throw new Error('This wallet gives another chat key than the one it published. Open OysBio Chat to publish the new one.');
       keys = r.keys;
+      keysOf = me;
     }
     sent.value = await chat.sendSealed({ keys, from: me, to: props.to.toLowerCase(), text: text.value, kind: 'private-transfer', x: props.amount ? { amount: props.amount, symbol: props.symbol } : null, onStep: (s) => { busy.value = s === 'relay' ? 'Handing the sealed message to the relay…' : 'Waiting for the block…'; } });
     text.value = '';
   } catch (e) {
-    err.value = e.code === 'loose' || e.code === 'relay' || e.code === 'nokey' || e.status || !e.code ? e.message : walletError(e);
+    err.value = e.code === 'loose' || e.code === 'moved' || e.code === 'relay' || e.code === 'nokey' || e.status || !e.code ? e.message : walletError(e);
   } finally {
     busy.value = '';
   }
@@ -66,11 +68,11 @@ async function send() {
 
 <style scoped>
 .cn { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); text-align: left; }
-.cn label { font: 600 13px var(--font); }
+.cn label { font: 600 var(--fs-small) var(--font); }
 .cn label span { color: var(--text-3); font-weight: 500; }
-.cn textarea { width: 100%; resize: vertical; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: 14px/1.5 var(--font); }
+.cn textarea { width: 100%; resize: vertical; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: var(--fs-body)/var(--lh-body) var(--font); }
 .cn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.cn-busy { color: var(--text-3); font-size: 12.5px; }
-.cn-ok { margin: 0; color: var(--ok); font-size: 13.5px; font-weight: 600; }
-.cn-err { margin: 0; color: var(--bad); font-size: 13px; line-height: 1.5; }
+.cn-busy { color: var(--text-3); font-size: var(--fs-small); }
+.cn-ok { margin: 0; color: var(--ok); font-size: var(--fs-small); font-weight: 600; }
+.cn-err { margin: 0; color: var(--bad); font-size: var(--fs-small); line-height: var(--lh-small); }
 </style>

@@ -4,7 +4,8 @@ import { NET } from './net.js';
 import { stay } from './wallet.js';
 import CIRCUITS from './circuits.json';
 
-// a proof (with the download of its key) that takes longer than this is stopped, so a stalled download cannot keep the wallet unlocked (WC5)
+// a proof (with the download of its key) that takes longer than this is stopped, so a stalled download cannot keep the wallet
+// unlocked
 export const PROVE_LIMIT = 15 * 60_000;
 let worker = null, seq = 0;
 const waiting = new Map();
@@ -26,8 +27,14 @@ function get() {
   };
   return worker;
 }
-export function prove(shape, input, onProgress = () => {}) {
-  const { wasm, zkey } = CIRCUITS.circuits[shape], w = get(), id = ++seq, open = setInterval(stay, 21_000), limit = setTimeout(() => { const x = waiting.get(id); if (x) { waiting.delete(id); x.reject(new Error('The proof took too long and was stopped. Try again.')); } stop(); }, PROVE_LIMIT);
+// The keys for the hash the service told (/info circuits): those in use, or those of a new setup ("next" in circuits.json).
+export function keysFor(shape, told, { circuits, next } = CIRCUITS) {
+  const c = told === undefined || told === null || told === circuits[shape].vkey ? circuits[shape] : next?.[shape].vkey === told ? next[shape] : null;
+  if (!c) throw new Error('The service uses newer proving keys than this version of the wallet. Update the wallet, or use app.oys.bio. Nothing was sent.');
+  return c;
+}
+export async function prove(shape, input, onProgress = () => {}, told = null) {
+  const { wasm, zkey } = keysFor(shape, told), w = get(), id = ++seq, open = setInterval(stay, 21_000), limit = setTimeout(() => { const x = waiting.get(id); if (x) { waiting.delete(id); x.reject(new Error('The proof took too long and was stopped. Try again.')); } stop(); }, PROVE_LIMIT);
   stay();
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject, onProgress });

@@ -1,5 +1,5 @@
-// OYS-101 (wallet 0.10.10): the key request of the privacy pools (typed data PrivateBalance) is signed only for
-// https://app.oys.bio, only with the exact fields for the pinned entrypoint, and only as the wallet's own object.
+// the key request of the privacy pools (typed data PrivateBalance) is signed only for https://app.oys.bio, only with the exact
+// fields for the pinned entrypoint, and only as the wallet's own object.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,6 +1,6 @@
-// Private transactions on the OysBio Testnet: has version 2 taken the place of version 1? The private screens of this wallet speak to the
-// service of version 1. Once version 2 is open they would only offer what can no longer be taken in, so they lead to the page of version 2
-// instead: the page of this wallet (src/private/, since 0.9.0), or the one of the OysBio App.
+// Private transactions on the OysBio Testnet: has version 2 taken the place of version 1? The private screens of this wallet
+// speak to the service of version 1. Once version 2 is open they would only offer what can no longer be taken in, so they lead to
+// the page of version 2 instead: the page of this wallet (src/private/), or the one of the OysBio App.
 export const ENDED = 'Version 1 of private transactions has ended, and version 2 has its own page (Private, in the wallet). Nothing was signed and nothing was sent.';
 
 // The same rule as in the app (explorer/web/src/lib/private-switch.js): the ledger of version 2 has a first step that is final, so two of

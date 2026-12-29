@@ -1,7 +1,6 @@
-// Pay (next wallet release): src/core/pay.js reads payment codes and links, checks them against the OysBioPay contract pinned
-// per network, and builds the only contract call the Pay button makes (OysBioPay.pay). The shipped module has no address
-// pinned yet ("Coming soon"); the tests below also load copies of it with two test addresses pinned, and a background bundled
-// with those pins, so the paths that will be live once an address is pinned are covered now.
+// Pay: src/core/pay.js reads payment codes and links, checks them against the OysBioPay contract pinned per network, and builds
+// the only contract call the Pay button makes (OysBioPay.pay). The tests below also load copies of it with two test addresses
+// pinned, and a background bundled with those pins, so nothing here depends on the real addresses.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -298,7 +297,7 @@ test('the popup offers Pay, scans in a tab, names the fee vault and never offers
   assert.ok((s.match(/coinAmount\(/g) || []).length >= 2, 'the Pay forms check the amount');
   assert.match(s, /req-clear/);
   assert.match(s, /requestTokenLink\(/);
-  assert.ok(!/\bIDR\b/i.test(s.slice(s.indexOf('const QR_DECODER'), s.indexOf('const screens = {'))));
+  assert.ok(!/\bIDR\b|rupiah/i.test(s.slice(s.indexOf('const QR_DECODER'), s.indexOf('const screens = {'))));
   const b = read('src', 'background.js');
   assert.match(b, /import \{ payTxOf \} from '\.\/core\/pay\.js';/);
   assert.match(b, /return payTxOf\(n\.id, \{ to, amount, ref: pay\.ref, product: pay\.product \}\);/);
@@ -308,13 +307,13 @@ test('the popup offers Pay, scans in a tab, names the fee vault and never offers
   const perms = [...(m.permissions || []), ...(m.optional_permissions || []), ...(m.host_permissions || [])].join(' ');
   assert.doesNotMatch(perms, /camera|videoCapture|<all_urls>|desktopCapture/);
   const pay = read('src', 'core', 'pay.js');
-  assert.doesNotMatch(pay, /\bIDR\b|guarantee/i);
+  assert.doesNotMatch(pay, /\bIDR\b|rupiah|guarantee/i);
   assert.doesNotMatch(pay, /chrome\.[a-z]|fetch\(/, 'pure: no chrome.*, no network');
 });
 
-// audit T-3 (25 Dec 2026): a scanned oysbio.com link carries only the hash of a top-up code, so the review cannot show whose balance
-// it fills. A code shown by somebody else (a page, a message) pays that person's balance; the review must say so whenever the payer
-// did not type the code.
+// a scanned oysbio.com link carries only the hash of a top-up code, so the review cannot show whose balance it fills. A code
+// shown by somebody else (a page, a message) pays that person's balance; the review must say so whenever the payer did not type
+// the code.
 test('the review of an oysbio.com link without a typed code warns that the reference decides whose balance is paid', () => {
   const s = read('src', 'popup.js');
   const review = s.slice(s.indexOf('function payReview()'), s.indexOf('const paidWatch'));

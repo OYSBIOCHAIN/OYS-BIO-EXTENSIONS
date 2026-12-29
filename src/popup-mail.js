@@ -1,9 +1,9 @@
-// The Email tab of the home and its two screens (0.10.21). What shows here is the background's own reading of OysBio Chain (mail-watch.js):
-// plain text only. Nothing of a message becomes HTML, a link or a picture, and the popup never asks email.oys.bio for anything; writing,
-// replying and attachments open email.oys.bio in a tab of its own.
-// 0.10.22: what a letter became in OysBio Mail (read, starred, in Trash, deleted) comes with the background's answer (mail-sync.js), and
-// letters can be marked read or unread, starred, deleted (moved to Trash, with Undo) and moved back: one from the menu of its row or from
-// the open letter, several at once after Select. A change shows at once; the background keeps it and sends it.
+// The Email tab of the home and its two screens. What shows here is the background's own reading of OysBio Chain (mail-watch.js):
+// plain text only. Nothing of a message becomes HTML, a link or a picture, and the popup never asks email.oys.bio for anything;
+// writing, replying and attachments open email.oys.bio in a tab of its own.
+// What a letter became in OysBio Mail (read, starred, in Trash, deleted) comes with the background's answer (mail-sync.js), and
+// letters can be marked read or unread, starred, deleted (moved to Trash, with Undo) and moved back: one from the menu of its row
+// or from the open letter, several at once after Select. A change shows at once; the background keeps it and sends it.
 import { MAIL_SITE, textHtml, senderOf, sizeWords, authWords } from './core/mail-inbox.js';
 import { FIELD_OF, ID_RE, IDS_MAX } from './core/mail-sync.js';
 import { html, joinHtml, setHTML } from './core/safe-html.js';

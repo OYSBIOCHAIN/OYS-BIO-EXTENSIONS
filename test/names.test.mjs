@@ -1,6 +1,7 @@
-// OysBio Names in the wallet (0.10.15): an optional, free name for an account, on Mainnet and Testnet (contract 1.6.0; the
-// older 1.4.0/1.5.0 behaviour is still covered where the wallet reads the version); a wallet without a name works as before; a name on Send always resolves on the chain. On Mainnet the
-// reservation is signed by the account and carries the relay's proof of work (security review 23 Dec 2026, SR-01/SR-13).
+// OysBio Names in the wallet: an optional, free name for an account, on Mainnet and Testnet (contract 1.6.0; the
+// older 1.4.0/1.5.0 behaviour is still covered where the wallet reads the version); a wallet without a name works as before; a
+// name on Send always resolves on the chain. On Mainnet the reservation is signed by the account and carries the relay's proof of
+// work.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ const info = { testnet: null, mainnet: null };
 let infoReads = 0, commitCalls = 0;
 // the Mainnet relay's checks of a reservation (explorer/lib/names-relay.js apiCommit): signed only, with its work
 let commitNeedsBits = 0;
-// the relay's answers to a renewal (409: a name received by a transfer in its period, SR-04) and to an early registration
+// the relay's answers to a renewal and to an early registration
 let renew409 = false, tooNewOnce = false, tooNewAlways = false;
 const expiryIn = (name) => { for (const [, v] of held) if (v[0] === name) return v[1]; for (const [, l] of extra) for (const v of l) if (v[0] === name) return v[1]; return 0n; };
 chain.call = (c) => {
@@ -67,7 +68,7 @@ chain.call = (c) => {
 };
 const TX = '0x' + 'cd'.repeat(32), TXC = '0x' + 'ce'.repeat(32);
 // the relay's commitment is mined in block 13 and the account's own in block 14; the fake chain is at block 16, so the
-// registration may follow at once (the wallet waits for COMMIT_BLOCKS + 1 after the relay's, review NR3-06)
+// registration may follow at once
 const receipt = (hash, blockNumber) => ({ transactionHash: hash, transactionIndex: '0x0', blockHash: '0x' + '1'.repeat(64), blockNumber, from: '0x' + '0'.repeat(40), to: CONTRACT, cumulativeGasUsed: '0x1', gasUsed: '0x1', effectiveGasPrice: '0x1', contractAddress: null, logs: [], logsBloom: '0x' + '0'.repeat(512), status: '0x1', type: '0x2' });
 chain.answer = (m) => (m.method === 'eth_getTransactionReceipt' && m.params[0] === TX ? receipt(TX, '0x10')
   : m.method === 'eth_getTransactionReceipt' && m.params[0] === TXC ? receipt(TXC, '0xd')
@@ -174,7 +175,7 @@ test('names 1.4.0: no paid renewal anywhere: no renewalFee read, no payable rene
   for (const [f, text] of [['background.js', bg], ['popup.js', p], ['core/names-net.js', net]]) assert.doesNotMatch(text, /renewalFee/, `${f} reads no renewal fee`);
   assert.equal(NAMES_READ_ABI.some((x) => x.name === 'renewalFee'), false);
   assert.equal(NAMES_READ_ABI.some((x) => x.name === 'isPermanent'), true);
-  // the account sends a renewal itself only after the relay refused it (SR-04), and never with coins: renew is not payable
+  // the account sends a renewal itself only after the relay refused it, and never with coins: renew is not payable
   assert.equal(NAMES_WRITE_ABI.find((x) => x.name === 'renew').stateMutability, 'nonpayable');
   assert.equal(NAMES_WRITE_ABI.filter((x) => x.stateMutability === 'payable').map((x) => x.name).join(), 'register,makePermanent', 'only a further name and Keep forever (1.6.0, the fee once) cost coins');
   assert.doesNotMatch(p, /nm\.renewal|x\.renewal|action: 'renew', name: nm\.name, powNonce, from, network \}\);\s*view\.ask/, 'no per-name renewal price, no paid renewal ask');
@@ -234,7 +235,7 @@ test('names (background): reserve first (commitment), then register: signed with
   assert.deepEqual(Object.keys(lastCommit).sort(), ['commitment', 'deadline', 'owner', 'sig']);
   assert.match(lastCommit.commitment, /^0x[0-9a-f]{64}$/);
   assert.equal(JSON.stringify(lastCommit).includes('arnold07'), false, 'the commitment hides the name');
-  // contract 1.5.0 relay (review IR-3): the reservation request carries the account's off-chain Commit signature
+  // contract 1.5.0 relay: the reservation request carries the account's off-chain Commit signature
   assert.ok(lastCommit.deadline > Date.now() / 1000 && lastCommit.deadline <= Date.now() / 1000 + 86400, 'a deadline within a day');
   const typedC = namesTypedData('commit', { chainId: 69798, contract: NAMES.testnet.contract, commitment: lastCommit.commitment, owner: me, deadline: lastCommit.deadline });
   assert.equal(typedC.primaryType, 'Commit');
@@ -252,7 +253,7 @@ test('names (background): reserve first (commitment), then register: signed with
   const h0 = held.get(me.toLowerCase()); held.delete(me.toLowerCase());
   assert.match((await ui('nameAct', { action: 'register', name: 'arnold07', powNonce: '1', from: me, network: 'testnet' })).error, /not reserved first/);
   held.set(me.toLowerCase(), h0);
-  // contract 1.5.0 (review IR-4): the Register signature binds the secret of the reservation
+  // contract 1.5.0: the Register signature binds the secret of the reservation
   const typed = namesTypedData('register', { chainId: 69798, contract: NAMES.testnet.contract, name: 'arnold07', owner: me, secret: lastRelay.secret, powNonce: 12345n, nonce: 0n, deadline: lastRelay.deadline });
   assert.deepEqual(typed.types.Register.map((x) => x.name), ['name', 'owner', 'secret', 'powNonce', 'nonce', 'deadline']);
   assert.equal(await recoverTypedDataAddress({ ...typed, signature: lastRelay.sig }), me, 'the signature is the account\'s own');
@@ -285,7 +286,7 @@ test('names (background): reserve first (commitment), then register: signed with
   assert.equal(await recoverTypedDataAddress({ ...typedR, signature: lastRelay.sig }), me);
 });
 
-// NAMES-05 (internal security review 24 Dec 2026): a Release signature lets its holder free the name for anybody to take,
+// a Release signature lets its holder free the name for anybody to take,
 // so a site other than the OysBio ones cannot ask for any OysBio Names signature, nor for another contract, nor for long
 test('names (sites): only the OysBio sites may ask for a names signature, for the built-in contract, at most a day ahead', () => {
   const now = 1_800_000_000;
@@ -297,8 +298,8 @@ test('names (sites): only the OysBio sites may ask for a names signature, for th
   // shows the origin Chrome reports, and for names messages only these four ever reach it
   for (const o of ['http://localhost:5173', 'http://127.0.0.1:4100', 'http://explorer-testnet.oys.bio', 'null']) assert.match(namesTyped(rel(), o, now).refuse, /^Only /, o);
   assert.match(namesTyped(rel(), 'https://explorer-testnet.oys.bio.evil.example', now).refuse, /^Only /);
-  // E3 (audit 25 Dec 2026): email.oys.bio registers names for OysBio Mail through the same free relay (Commit, then Register,
-  // an hour ahead): one more exact https origin, nothing around it
+  // email.oys.bio registers names for OysBio Mail through the same free relay (Commit, then Register, an hour ahead): one more
+  // exact https origin, nothing around it
   assert.deepEqual(NAMES_ORIGINS, ['https://app.oys.bio', 'https://explorer.oys.bio', 'https://explorer-testnet.oys.bio', 'https://email.oys.bio']);
   const owner = '0x' + '22'.repeat(20);
   for (const net of [{ chainId: 69797, contract: NAMES.mainnet.contract }, { chainId: 69798, contract: NAMES.testnet.contract }]) {
@@ -371,7 +372,7 @@ test('names 1.3.0 (background): a further name: own commitment, then register wi
   assert.equal(d.args[0], 'second7');
   assert.equal(t.value, parseEther('1000'), 'exactly the fee');
   assert.equal(nameCommitment('second7', me, d.args[2], 69798, NAMES.testnet.contract), decodeFunctionData({ abi: NAMES_WRITE_ABI, data: parseTransaction(chain.sent[n0]).data }).args[0]);
-  // contract 1.4.0: there is no paid renewal: a bought name is never renewed, a free one never with coins (SR-04 own renewal)
+  // contract 1.4.0: there is no paid renewal: a bought name is never renewed, a free one never with coins
   assert.match((await ui('nameTx', { action: 'renew', name: 'second7', powNonce: '9', from: me, network: 'testnet' })).error, /bought and never expires/);
   assert.match((await ui('nameTx', { action: 'renew', name: 'arnold07', from: me, network: 'testnet' })).error, /proof of work is missing/);
   assert.equal((await ui('nameTx', { action: 'renew', name: 'arnold07', powNonce: '9', from: me, network: 'testnet' })).price, '0');
@@ -474,7 +475,7 @@ test('names 1.3.0 (sites, NAMES-05): a site moving a name gets the strong warnin
   assert.match(p, /Buy for \$\{esc\(coinsOf\(view\.paid\.price, view\.paid\.symbol\)\)\} once/, 'the price (paid once) is on the button before anything is signed');
 });
 
-// ---- wallet 0.10.13: Mainnet (contract 1.5.0, relay with SR-01 commit work, SR-04 own renewal) ----
+// Mainnet
 const today = () => Math.floor(Date.now() / 86400000);
 const mInfo = (bits, utcDay = today(), o = {}) => ({ ok: true, chainId: 69797, contract: NAMES.mainnet.contract, version: '1.6.0', relay: { commitWork: { bits, utcDay } }, ...o });
 
@@ -599,7 +600,7 @@ test('names 0.10.13 (background, SR-04): a name the relay does not renew is rene
   assert.match(p, /free of any fee/);
 });
 
-// ---- contract 1.6.0 (OYS-1172, OYS-1180; live 24 Dec 2026) ----
+// contract 1.6.0
 test('names 1.6.0 (background): only the registrant renews a free name free; a received one gets Keep forever (makePermanent, the fee once)', async () => {
   assert.equal(namesV16('1.6.0'), true); assert.equal(namesV16('1.10.0'), true); assert.equal(namesV16('2.0.0'), true);
   assert.equal(namesV16('1.5.0'), false); assert.equal(namesV16(''), false);
@@ -685,7 +686,6 @@ test('names 1.6.0 (background): RemintSameBlock answered once is asked again fro
   assert.match(src('background.js'), /!\/still too new\|RemintSameBlock\|same block\/\.test/, 'the relay registration is tried again on it too');
 });
 
-// ---- internal review round 3 (23 Dec 2026): NR3-02, NR3-03, NR3-05, NR3-06 ----
 test('names (review NR3-02/03): cancel unused signatures and the 1.5.0 texts only where the contract is 1.5.0', async () => {
   assert.equal(namesV15('1.5.0'), true); assert.equal(namesV15('1.10.2'), true); assert.equal(namesV15('2.0.0'), true);
   assert.equal(namesV15('1.4.0'), false); assert.equal(namesV15(''), false); assert.equal(namesV15(undefined), false);

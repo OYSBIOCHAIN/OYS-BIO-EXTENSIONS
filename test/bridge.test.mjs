@@ -13,7 +13,7 @@ const { PINS } = await import('../src/core/pins.js');
 const { sha256 } = await import('@noble/hashes/sha2');
 const { bytesToHex, utf8ToBytes } = await import('@noble/hashes/utils');
 
-// The pins keep the service address and the asset ids as their SHA-256 (OYS-741), so the tests pin names of their own.
+// The pins keep the service address and the asset ids as their SHA-256, so the tests pin names of their own.
 const API = 'https://quotes.example', assetName = (id) => `example:${id}`, sha = (s) => bytesToHex(sha256(utf8ToBytes(s)));
 { const p = PINS[69797].xchain; assert.match(p.apiHash, /^[0-9a-f]{64}$/); p.apiHash = sha(API); for (const id of Object.keys(p.assetHashes)) p.assetHashes[id] = sha(assetName(id)); }
 

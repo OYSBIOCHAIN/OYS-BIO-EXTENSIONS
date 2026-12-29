@@ -13,4 +13,4 @@ import Page from './Page.vue';
 document.documentElement.classList.add('oyswallet');
 if (MODE !== 'tab') document.documentElement.classList.add('inwallet', `in-${MODE}`);
 document.title = `${VIEW === 'chat' ? 'Chat' : 'Private transfers'} · OysBio Wallet`;
-createApp(Page).mount('#app');
+createApp(Page).component('Spot', () => null).mount('#app'); // the app's small drawings are not part of the wallet

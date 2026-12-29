@@ -1,19 +1,28 @@
-// OysBio Mail in the wallet (0.10.21): the Email tab and the "New email" notification. The rules that need no key are in core/mail-inbox.js,
-// the cryptography in core/mail-crypto.js (a copy of the reading half of the OysBio Mail server copy of mail-crypto.mjs).
-//   - Nothing is asked of email.oys.bio and nobody is told who reads: the wallet reads the public chain through the RPC of OysBio Chain
+// OysBio Mail in the wallet: the Email tab and the "New email" notification. The rules that need no key are in
+// core/mail-inbox.js, the cryptography in core/mail-crypto.js (a copy of the reading half of
+// mail-panel/server/shared/mail-crypto.mjs).
+//   - Nothing is asked of email.oys.bio and nobody is told who reads: the wallet reads the public chain through the RPC of OysBio
+//     Chain
 //     (the one set in Settings), as anybody can, and opens with its own keys what is for the account.
-//   - The mail keys are made here, at each look that has something to read, from the account's signature of the fixed mail key text
+//   - The mail keys are made here, at each look that has something to read, from the account's signature of the fixed mail key
+//     text
 //     (the same keys email.oys.bio makes), and are never kept. The wallet must be unlocked.
-//   - Only accounts whose Email tab was opened once are read; until then this file asks nothing of the network for them. A look that finds
-//     nothing new costs one eth_call (lastSealed). The first look at an account reads back about 30 days, at most a few windows a minute,
+//   - Only accounts whose Email tab was opened once are read; until then this file asks nothing of the network for them. A look
+//     that finds
+//     nothing new costs one eth_call (lastSealed). The first look at an account reads back about 30 days, at most a few windows a
+//     minute,
 //     and announces nothing of what it finds there.
-//   - What is kept per account (the newest 50 messages as plain text, what was read, how far the chain was read) is sealed with the key of
+//   - What is kept per account (the newest 50 messages as plain text, what was read, how far the chain was read) is sealed with
+//     the key of
 //     the wallet's password, under a name that is not the address; it is gone with a reset, and a new password seals it again.
-//   - What the RPC sees does not depend on which messages open (audit T-4, 25 Dec 2026). The walk reads every Sealed event of a window,
-//     as any reader of that window does. The relay check then asks about every transaction of the window that holds a message head, not
-//     only the ones this account opens, at most TX_LOOK credits a look; what does not fit waits for the next look and is never let through
+//   - What the RPC sees does not depend on which messages open. The walk reads every Sealed event of a window,
+//     as any reader of that window does. The relay check then asks about every transaction of the window that holds a message
+//     head, not
+//     only the ones this account opens, at most TX_LOOK credits a look; what does not fit waits for the next look and is never
+//     let through
 //     unchecked. A message kept as "Checking the sender" is opened again from the events of a whole window, never from its own
-//     transaction. OysBio Names go in one batch with names of other mailboxes mixed in: that lowers what the RPC learns, it does not hide it.
+//     transaction. OysBio Names go in one batch with names of other mailboxes mixed in: that lowers what the RPC learns, it does
+//     not hide it.
 import * as mc from './core/mail-crypto.js';
 import * as mi from './core/mail-inbox.js';
 import { markOf, idOf } from './core/inbox.js';
@@ -27,7 +36,7 @@ const NAME_TTL = 24 * 3600_000;
 const NAME_CALLS = 10;
 const DIR_MOST = 2000, DIR_PER = 4;
 const RECHECK = 5;
-// the relay check (audit T-4), in the credits of rpc.oys.bio: a transaction asked by hash costs 1, the receipts of a whole block 10
+// the relay check, in the credits of rpc.oys.bio: a transaction asked by hash costs 1, the receipts of a whole block 10
 const TX_LOOK = 100; // credits of relay checks per look, newest block first; the blocks over it wait for the next look
 const WHOLE_AT = 10; // a block with this many transactions to check is asked whole (eth_getBlockReceipts), for 10
 const BATCH = 40, BATCH_COST = 50; // calls and credits per JSON-RPC batch (rpc.oys.bio takes 50 calls and 200 credits at once)
@@ -110,14 +119,15 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
   const logs = (from, to) => rpc('eth_getLogs', [{ address: mi.MAIL_CHAT, topics: [mi.SEALED_TOPIC], fromBlock: hex(from), toBlock: hex(to) }]);
   const sealedIn = async (from, to) => (await logs(from, to) || []).map(mi.decodeSealed).filter(Boolean);
 
-  // ---- the relay check (audit T-4) ----
-  // A message counts only when the mail relay posted it to the chat contract (anybody can post to the contract). Every transaction of
-  // the window that holds a message head is asked about, whether this account can open it or not, so what is asked is the same for every
-  // reader of the window. A block with WHOLE_AT of them or more is asked whole. Newest block first, at most TX_LOOK credits a look: the
-  // first block that does not fit, and every older one, waits for the next look. A transaction the node does not find by hash (a node a
-  // block behind, or one without an index of old transactions) is asked again with its whole block, from the WHOLE_AT credits the first
-  // round leaves; one the node does not know at all also waits. So the newest block of a look is always asked, even when the memory of
-  // the answers is lost between looks (a service worker that restarts). Each answer is remembered and not asked again.
+  // the relay check
+  // A message counts only when the mail relay posted it to the chat contract (anybody can post to the contract). Every
+  // transaction of the window that holds a message head is asked about, whether this account can open it or not, so what is asked
+  // is the same for every reader of the window. A block with WHOLE_AT of them or more is asked whole. Newest block first, at most
+  // TX_LOOK credits a look: the first block that does not fit, and every older one, waits for the next look. A transaction the
+  // node does not find by hash (a node a block behind, or one without an index of old transactions) is asked again with its whole
+  // block, from the WHOLE_AT credits the first round leaves; one the node does not know at all also waits. So the newest block of
+  // a look is always asked, even when the memory of the answers is lost between looks (a service worker that restarts). Each
+  // answer is remembered and not asked again.
   // -> the newest block whose transactions are not all checked, or null.
   function remember(tx, ok) {
     txOk.delete(tx);
@@ -290,12 +300,12 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     return m;
   }
 
-  // A message kept as "Checking the sender" once the history is read: checked with the keys found since. It opens from what this look
-  // already holds, else from the Sealed events of a whole window around it, never from its own transaction or receipt (audit T-4).
-  // The RPC then sees one more read of a window any reader may read: it learns that something in those blocks matters to this account,
-  // not which of the messages in them. The window is the SPAN-aligned one that holds the message, or the newest window, as a forward
-  // look reads it, while that one is not complete yet; half the span on a refusal, down to MIN_SPAN. One read serves every message of
-  // the window in a look. Messages whose sender has published no key are marked without the network.
+  // A message kept as "Checking the sender" once the history is read: checked with the keys found since. It opens from what this
+  // look already holds, else from the Sealed events of a whole window around it, never from its own transaction or receipt.
+  // The RPC then sees one more read of a window any reader may read: it learns that something in those blocks matters to this
+  // account, not which of the messages in them. The window is the SPAN-aligned one that holds the message, or the newest window,
+  // as a forward look reads it, while that one is not complete yet; half the span on a refusal, down to MIN_SPAN. One read serves
+  // every message of the window in a look. Messages whose sender has published no key are marked without the network.
   async function recheck(ctx, m, target, wins) {
     const known = sendersOf(ctx, m.fa);
     if (!known.length) { m.sig = 'unverified'; return true; }
@@ -446,7 +456,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
   // what a look found, written in one go: only when nothing was erased meanwhile and the password is the same; read marks made meanwhile stay
   async function commit(g, keyRaw, me, ctx, before, first = false) {
     const k = keyOf(me), state = ctx.state;
-    // the entries of the notifications: no sender, no subject (core/mail-inbox.js mailItems); ids under the device's salt (OYS-820)
+    // the entries of the notifications: no sender, no subject (core/mail-inbox.js mailItems); ids under the device's salt
     const salt = !first && ctx.found.length ? await watch.saltOf() : null;
     const named = salt ? mi.mailItems(ctx.found, { first, me, box: state.box, idOf: (c, kind, key) => idOf(salt, c, kind, key) }) : [];
     return activityTurn(async () => {
