@@ -1,14 +1,15 @@
 name: Release notes
 
-# The text of the GitHub release of version X.Y.Z is release-notes/X.Y.Z.md. When a file there changes on main, this
-# workflow makes the missing releases, oldest version first, and puts the new text on a release whose text differs.
-# It makes releases only for tags that are already on GitHub (it never makes a tag, so it never starts the Chrome Web
-# Store workflow), it uploads no file (the wallet is offered through the store only), and it marks the highest version
-# with a file here as Latest. A release without a file here is left as it is.
+# The text of the GitHub release of version X.Y.Z is release-notes/X.Y.Z.md. When a file there changes on main, or when
+# a version tag arrives, this workflow makes the missing releases, oldest version first, and puts the new text on a
+# release whose text differs. It makes releases only for tags that are already on GitHub (it never makes a tag, so it
+# never starts the Chrome Web Store workflow), it uploads no file (the wallet is offered through the store only), and it
+# marks the highest version with a file here as Latest. A release without a file here is left as it is.
 
 on:
   push:
     branches: [main]
+    tags: ['v*']   # the paths below do not apply to tags
     paths: ['release-notes/*.md', '.github/workflows/release-notes.yml']
   workflow_dispatch:
 
@@ -29,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: main   # the texts of main, also when a tag started the run
           persist-credentials: false
       - name: Releases from release-notes/
         env:
