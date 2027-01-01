@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     name: Build and tests
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -32,7 +32,7 @@ jobs:
       - run: node ios/build-www.mjs
       - name: Xcode
         run: |
-          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version | tr '\n' ' '
       - name: Tests of the rules
@@ -72,14 +72,14 @@ jobs:
   iphone:
     name: ${{ matrix.name }}
     needs: build
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE, iOS 18', device: 'iPhone SE (3rd generation)', ios: '18' }
-          - { name: 'iPhone 17 Pro Max, iOS 26', device: 'iPhone 17 Pro Max', ios: '26' }
+          - { name: 'iPhone SE, iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15 }
+          - { name: 'iPhone 17 Pro Max, iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -96,7 +96,7 @@ jobs:
           DEVICE: ${{ matrix.device }}
           IOS: ${{ matrix.ios }}
         run: |
-          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$x/Contents/Developer"
           tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
