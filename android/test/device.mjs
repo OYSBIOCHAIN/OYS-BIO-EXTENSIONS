@@ -56,13 +56,16 @@ const unlock = (p) => p.ev(`(()=>{const i=document.querySelector('input[type=pas
 const open = () => sh(`am start -W -n ${PKG}/.MainActivity`);
 const fresh = (apk) => { try { adb('uninstall', PKG); } catch { /* not there */ } adb('logcat', '-b', 'all', '-c'); adb('install', '-t', apk); open(); };
 // the place of an element on the glass: the box of the WebView on the screen and the element's box in the page
-const place = async (p, css, top = false) => {
+const place = async (p, css) => {
   const [x, y, d] = await p.ev(`(()=>{const e=document.querySelector(${JSON.stringify(css)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,devicePixelRatio]})()`);
   const boxes = [...dump().matchAll(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].map((m) => m.slice(1).map(Number)).filter((b) => b[2] - b[0] > 300 && b[3] - b[1] > 300);
   if (!boxes.length) throw new Error('the WebView is not on the screen');
-  const b = top ? boxes.at(-1) : boxes[0]; // a request lies over the rest and comes last
-  return [Math.round(b[0] + x * d), Math.round(b[1] + y * d)];
+  return [Math.round(boxes[0][0] + x * d), Math.round(boxes[0][1] + y * d)];
 };
+// the middle of a button, as the system itself sees it on the glass
+const button = (label) => { const m = [...dump().matchAll(/<node [^>]*>/g)].map((x) => x[0]).filter((x) => x.includes(`text="${label}"`) && x.includes('class="android.widget.Button"')).pop()?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/); return m && [(+m[1] + +m[3]) >> 1, (+m[2] + +m[4]) >> 1]; };
+// how far the buttons at the end of the page lie over a field; below zero is free room
+const over = (p, f) => p.ev(`(()=>{const r=document.querySelector('.pad > .row:last-child')?.getBoundingClientRect(),q=document.querySelector('#${f}').getBoundingClientRect();return r?Math.round(Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top)):-1})()`);
 
 const parts = {
   async start() {
@@ -85,11 +88,16 @@ const parts = {
       check(`typing reaches the field ${f}`, await until(() => p.ev(`document.querySelector('#${f}').value === '${PW}'`), 15000));
       await sleep(2000); shot(f === 'pw' ? '02-keyboard' : '02-keyboard-second');
       // the buttons at the end of the page stay in view, but never over the field that is typed in
-      const over = await p.ev(`(()=>{const r=document.querySelector('.pad > .row:last-child')?.getBoundingClientRect(),q=document.querySelector('#${f}').getBoundingClientRect();return r?Math.round(Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top)):-1})()`);
-      check(`the buttons do not lie over the field ${f}`, over <= 0, `${over} px, page ${await p.ev('innerHeight')} px high`);
+      const o = await over(p, f);
+      check(`the buttons do not lie over the field ${f}`, o <= 0, `${o} px, page ${await p.ev('innerHeight')} px high`);
       if (f === 'pw') {
         const [h, b] = await p.ev(`[innerHeight, Math.round(document.querySelector('#pw').getBoundingClientRect().bottom)]`);
         check('the keyboard does not cover the field', b <= h, `${b} of ${h}, keyboard ${/mInputShown=true/.test(sh('dumpsys input_method | grep mInputShown || true')) ? 'open' : 'not open'}`);
+        // the key of the keyboard that goes to the next field: nobody scrolls the page by hand here
+        for (let n = 0; n < 4 && !(await p.ev("document.activeElement?.id === 'pw2'")); n++) { sh('input keyevent 61'); await sleep(700); }
+        await sleep(1000); shot('02-keyboard-next');
+        const next = await over(p, 'pw2'), low = await p.ev("Math.round(document.querySelector('#pw2').getBoundingClientRect().bottom)");
+        check('the next field is free as well, without scrolling', await p.ev("document.activeElement?.id === 'pw2'") && next <= 0 && low <= h, `${next} px under the buttons, ends at ${low} of ${h}`);
       }
     }
     await p.ev(`document.querySelector('form').requestSubmit()`);
@@ -118,11 +126,13 @@ const parts = {
       await sleep(1500); shot(`07-${n}`);
       // one real touch, as a person does it, and the site has its answer
       const label = await until(() => a.ev(`document.querySelector('[data-hold="1"]:not(:disabled)')?.innerText.trim() || ''`), 20000);
-      const focus = await a.ev('document.hasFocus()'), [x, y] = await place(a, '[data-hold="1"]', true), done = () => s.ev(n === 'connect' ? '!!window.__a' : '!!window.__r');
-      sh(`input tap ${x} ${y}`);
+      const focus = await a.ev('document.hasFocus()'), at = await until(() => button(label), 20000), done = () => s.ev(n === 'connect' ? '!!window.__a' : '!!window.__r');
+      if (!at) throw new Error(`no button "${label}" on the screen`);
+      const tap = () => sh(`input tap ${at[0]} ${at[1]}`);
+      tap();
       const first = await until(done, 12000);
-      check(`${n}: one touch on the button is enough`, first, `${label} at ${x},${y}, the page had the focus: ${focus}`);
-      if (!first) { sh(`input tap ${x} ${y}`); check(`${n}: the second touch works`, await until(done, 12000)); }
+      check(`${n}: one touch on the button is enough`, first, `${label} at ${at}, the page had the focus: ${focus}`);
+      if (!first) { tap(); check(`${n}: the second touch works`, await until(done, 12000)); }
       a.close(); await sleep(1500);
     }
     const r = await until(() => s.ev('window.__r'), 45000);
