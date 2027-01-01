@@ -93,16 +93,16 @@ check("a window that is gone cannot be shown again", core.last["error"] != nil)
 // a request in the moment the window before closes itself: the background has let go of that window already, and its page speaks late
 let twice = (h.opened, h.closed)
 r.fromCore(core.port, Router.text(["t": "window.create", "n": 11, "url": Router.origin + "/popup.html?approve=1"]))
-let before = at(core.last, "r", "id") as? Int ?? -1
+let older = at(core.last, "r", "id") as? Int ?? -1
 r.fromCore(core.port, Router.text(["t": "window.create", "n": 12, "url": Router.origin + "/popup.html?approve=1"]))
-let now = at(core.last, "r", "id") as? Int ?? -1
-check("a new window takes away the one that is still there", h.opened == twice.0 + 2 && h.closed == twice.1 + 1 && now != before)
+let newer = at(core.last, "r", "id") as? Int ?? -1
+check("a new window takes away the one that is still there", h.opened == twice.0 + 2 && h.closed == twice.1 + 1 && newer != older)
 n = core.got.count
-r.fromPage("approve", window: before, page.port, #"{"t":"close"}"#)
-r.fromPage("approve", window: before, page.port, #"{"t":"send","n":1,"msg":{"type":"oys-ui"}}"#)
+r.fromPage("approve", window: older, page.port, #"{"t":"close"}"#)
+r.fromPage("approve", window: older, page.port, #"{"t":"send","n":1,"msg":{"type":"oys-ui"}}"#)
 check("nothing that the old one says counts for the new one", r.windowOpen && h.closed == twice.1 + 1 && core.got.count == n)
-r.fromPage("approve", window: now, page.port, #"{"t":"close"}"#)
-check("the new one closes itself", !r.windowOpen && h.closed == twice.1 + 2 && core.last["id"] as? Int == now)
+r.fromPage("approve", window: newer, page.port, #"{"t":"close"}"#)
+check("the new one closes itself", !r.windowOpen && h.closed == twice.1 + 2 && core.last["id"] as? Int == newer)
 r.fromPage("main", page.port, #"{"t":"copy","n":11,"text":"abandon"}"#)
 check("what is copied counts as a secret when nothing else is said", h.copied == "abandon" && h.secret)
 r.closeTab()

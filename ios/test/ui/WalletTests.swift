@@ -348,11 +348,13 @@ final class WalletTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         rest(2)
         if app.frame.height > 700 { board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)).press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 1.2) }
-        else { XCUIDevice.shared.press(.home); XCUIDevice.shared.press(.home) }
+        // an iPhone with a home button opens its app switcher with two quick presses; those of XCTest are too slow for that
         rest(1.5)
         shot("13-app-switcher")
         app.activate()
         check("back after a short time it is still open", on("home", 20), (try? screen()) ?? "")
+        let covers = (try? text("app", "covered")) ?? ""
+        check("it was covered when iOS took its picture for the app switcher", covers == "1", covers)
         check("and the cover is gone", yes(10) { !app.otherElements["cover"].exists })
     }
 
