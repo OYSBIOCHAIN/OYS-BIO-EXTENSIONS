@@ -72,9 +72,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Android 15, Pixel 6', api: 35, phone: pixel_6, gpu: swiftshader_indirect, parts: 'start create site lock camera release published' }
+          # on a large screen the emulator itself stops now and then with swiftshader; with swangle it stays
+          - { name: 'Android 15, Pixel 6', api: 35, phone: pixel_6, gpu: swangle_indirect, parts: 'start create site lock camera release published' }
           - { name: 'Android 15, small phone', api: 35, phone: small_phone, gpu: swiftshader_indirect, parts: 'start create site lock camera release' }
-          # the emulator itself ends now and then while the keyboard of Android 16 opens; with this way of drawing it stays
           - { name: 'Android 16, Pixel 6', api: 36, phone: pixel_6, gpu: swangle_indirect, parts: 'start create site lock camera release' }
           - { name: 'Android 10, old WebView', api: 29, phone: pixel_6, gpu: swiftshader_indirect, parts: 'old' }
     steps:
