@@ -60,8 +60,15 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     /// No touch counts for a moment: a tap meant for the page below does not land on a screen that just opened.
     func deaf(for seconds: Double) {
         view.isUserInteractionEnabled = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak view] in view?.isUserInteractionEnabled = true }
+        focuses = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.view.isUserInteractionEnabled = true; self?.focus() }
     }
+
+    /// The page of a request holds its Confirm for a second when its window gets the focus. It gets it here, when it opens: otherwise
+    /// the first touch would bring the focus, and with it the hold, and that touch would do nothing.
+    private var focuses = false
+    private func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { focus() }
 
     func scrollViewDidScroll(_ s: UIScrollView) { if s.contentOffset != .zero { s.contentOffset = .zero } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { nil }
