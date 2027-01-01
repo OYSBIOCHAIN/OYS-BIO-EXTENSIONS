@@ -47,7 +47,9 @@ const screen = (p) => p.ev(`document.getElementById('app')?.dataset.screen || ''
 const go = (p, view) => p.ev(`(()=>{const b=document.createElement('button');b.dataset.act='go';b.dataset.view='${view}';document.getElementById('app').append(b);b.click();b.remove()})()`);
 const fits = async (p, n) => { const [a, b] = await p.ev('[innerWidth, document.documentElement.scrollWidth]'); check(`${n}: nothing is wider than the screen`, b <= a, `${b} of ${a}`); };
 const crash = (n) => { const l = adb('logcat', '-d', '-b', 'crash').toString().trim(); check(`${n}: no crash in the log`, !l.includes(PKG), l.includes(PKG) ? l.slice(0, 1500) : ''); };
-const dump = () => { sh('uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); };
+const dump = () => { // refused while something on the screen moves, for example the keyboard
+  for (let i = 0; ; i++) { try { sh('rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); } catch (e) { if (i === 5) throw e; sh('sleep 2'); } }
+};
 const tapRow = (name) => { const m = dump().match(new RegExp(`content-desc="${name}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); if (!m) throw new Error(`no "${name}" on the screen`); sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); };
 const unlock = (p) => p.ev(`(()=>{const i=document.querySelector('input[type=password]');i.value='${PW}';i.dispatchEvent(new Event('input',{bubbles:true}));i.form.requestSubmit()})()`);
 const open = () => sh(`am start -W -n ${PKG}/.MainActivity`);
@@ -103,11 +105,11 @@ const parts = {
     await until(() => s.ev(`typeof window.oysbio?.request === 'function' && document.readyState === 'complete'`), 30000);
     check('a site opens and sees the wallet, and nothing of the app', (await s.ev(seen)) === 'function,undefined,undefined,undefined', await s.ev(seen)); await sleep(1000); shot('06-site');
     await s.ev(`window.__r=null;window.oysbio.request({method:'eth_requestAccounts'}).then(async(a)=>{window.__a=a[0];window.__r=await window.oysbio.request({method:'personal_sign',params:['0x6869',a[0]]})}).catch((e)=>{window.__r='error '+e.message});1`);
-    let last = '';
-    for (const n of ['connect', 'sign']) {
-      const a = await page(n, (u, i) => u.includes('approve=1') && i !== last); last = a.id;
-      const txt = await until(async () => { const t = await a.ev('document.body.innerText'); return /example\.com/.test(t) && t; }, 45000);
-      check(`${n}: the request names the site`, txt, String(txt || await a.ev('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 160));
+    // the same window may show the second request, so it is known by its words
+    for (const [n, words] of [['connect', /Connect to this site/], ['sign', /\bsign/i]]) {
+      let a = null;
+      const txt = await until(async () => { a?.close(); a = await page(n, (u) => u.includes('approve=1')); const t = await a.ev('document.body.innerText'); return /example\.com/.test(t) && words.test(t) && !(n === 'sign' && /Connect to this site/.test(t)) && t; }, 45000, 1000);
+      check(`${n}: the request names the site`, txt, String(txt || (a && await a.ev('document.body.innerText').catch(() => ''))).replace(/\s+/g, ' ').slice(0, 220));
       await sleep(1500); shot(`07-${n}`);
       const pressed = await until(() => a.ev(`(()=>{const b=[...document.querySelectorAll('button')].filter((x)=>!x.disabled&&/^(Connect|Sign|Approve|Confirm)/.test(x.innerText.trim())).pop();if(!b)return '';b.click();return b.innerText.trim()})()`), 20000);
       check(`${n}: the button works`, pressed, pressed || ''); a.close(); await sleep(1500);
