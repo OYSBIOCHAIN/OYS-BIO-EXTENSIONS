@@ -56,11 +56,12 @@ const unlock = (p) => p.ev(`(()=>{const i=document.querySelector('input[type=pas
 const open = () => sh(`am start -W -n ${PKG}/.MainActivity`);
 const fresh = (apk) => { try { adb('uninstall', PKG); } catch { /* not there */ } adb('logcat', '-b', 'all', '-c'); adb('install', '-t', apk); open(); };
 // the place of an element on the glass: the box of the WebView on the screen and the element's box in the page
-const place = async (p, css) => {
+const place = async (p, css, top = false) => {
   const [x, y, d] = await p.ev(`(()=>{const e=document.querySelector(${JSON.stringify(css)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,devicePixelRatio]})()`);
   const boxes = [...dump().matchAll(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].map((m) => m.slice(1).map(Number)).filter((b) => b[2] - b[0] > 300 && b[3] - b[1] > 300);
   if (!boxes.length) throw new Error('the WebView is not on the screen');
-  return [Math.round(boxes[0][0] + x * d), Math.round(boxes[0][1] + y * d)];
+  const b = top ? boxes.at(-1) : boxes[0]; // a request lies over the rest and comes last
+  return [Math.round(b[0] + x * d), Math.round(b[1] + y * d)];
 };
 
 const parts = {
@@ -82,8 +83,11 @@ const parts = {
       check(`a touch reaches the field ${f}`, await until(() => p.ev(`document.activeElement?.id === '${f}'`), 15000), `${x},${y}`);
       sh(`input text '${PW}'`);
       check(`typing reaches the field ${f}`, await until(() => p.ev(`document.querySelector('#${f}').value === '${PW}'`), 15000));
+      await sleep(2000); shot(f === 'pw' ? '02-keyboard' : '02-keyboard-second');
+      // the buttons at the end of the page stay in view, but never over the field that is typed in
+      const over = await p.ev(`(()=>{const r=document.querySelector('.pad > .row:last-child')?.getBoundingClientRect(),q=document.querySelector('#${f}').getBoundingClientRect();return r?Math.round(Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top)):-1})()`);
+      check(`the buttons do not lie over the field ${f}`, over <= 0, `${over} px, page ${await p.ev('innerHeight')} px high`);
       if (f === 'pw') {
-        await sleep(2000); shot('02-keyboard');
         const [h, b] = await p.ev(`[innerHeight, Math.round(document.querySelector('#pw').getBoundingClientRect().bottom)]`);
         check('the keyboard does not cover the field', b <= h, `${b} of ${h}, keyboard ${/mInputShown=true/.test(sh('dumpsys input_method | grep mInputShown || true')) ? 'open' : 'not open'}`);
       }
@@ -112,8 +116,14 @@ const parts = {
       const txt = await until(async () => { a?.close(); a = await page(n, (u) => u.includes('approve=1')); const t = await a.ev('document.body.innerText'); return /example\.com/.test(t) && words.test(t) && !(n === 'sign' && /Connect to this site/.test(t)) && t; }, 45000, 1000);
       check(`${n}: the request names the site`, txt, String(txt || (a && await a.ev('document.body.innerText').catch(() => ''))).replace(/\s+/g, ' ').slice(0, 220));
       await sleep(1500); shot(`07-${n}`);
-      const pressed = await until(() => a.ev(`(()=>{const b=[...document.querySelectorAll('button')].filter((x)=>!x.disabled&&/^(Connect|Sign|Approve|Confirm)/.test(x.innerText.trim())).pop();if(!b)return '';b.click();return b.innerText.trim()})()`), 20000);
-      check(`${n}: the button works`, pressed, pressed || ''); a.close(); await sleep(1500);
+      // one real touch, as a person does it, and the site has its answer
+      const label = await until(() => a.ev(`document.querySelector('[data-hold="1"]:not(:disabled)')?.innerText.trim() || ''`), 20000);
+      const focus = await a.ev('document.hasFocus()'), [x, y] = await place(a, '[data-hold="1"]', true), done = () => s.ev(n === 'connect' ? '!!window.__a' : '!!window.__r');
+      sh(`input tap ${x} ${y}`);
+      const first = await until(done, 12000);
+      check(`${n}: one touch on the button is enough`, first, `${label} at ${x},${y}, the page had the focus: ${focus}`);
+      if (!first) { sh(`input tap ${x} ${y}`); check(`${n}: the second touch works`, await until(done, 12000)); }
+      a.close(); await sleep(1500);
     }
     const r = await until(() => s.ev('window.__r'), 45000);
     check('the site gets the address and a signature', /^0x[0-9a-f]{130}$/.test(r), String(r).slice(0, 60));
