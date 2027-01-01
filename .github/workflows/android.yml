@@ -1,11 +1,13 @@
 name: Android app
 
 # Builds the Android app, runs its tests, then drives it on real Android systems in the emulator (android/test/device.mjs).
-# It publishes nothing and holds no secret: the key that signs the test packages is made in the run and thrown away with it.
+# A version tag starts it together with the Chrome Web Store workflow, so a release is built and tested for both before anybody approves it.
+# It publishes nothing and holds no secret: the app that people get is signed elsewhere with the release key; the key that signs the test packages is made in the run and thrown away with it.
 
 on:
   push:
     branches: [android]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
