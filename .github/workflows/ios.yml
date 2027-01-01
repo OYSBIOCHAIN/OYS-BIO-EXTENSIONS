@@ -43,6 +43,7 @@ jobs:
           out/unit live > out/unit.txt || fail 'Tests of the rules' 'FAIL|checks:' out/unit.txt
           echo "::notice title=Tests of the rules::$(tail -1 out/unit.txt)%0A$(grep live out/unit.txt | cut -c1-200 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"
       - name: The app for the simulator (with the door for tests, and as released) and for an iPhone
+        if: ${{ !cancelled() }}
         working-directory: ios
         run: |
           say() { echo "::$1 title=$2::$(grep -E "$3" "$4" | sed "s#$PWD/##g" | sort -u | head -40 | cut -c1-360 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; }

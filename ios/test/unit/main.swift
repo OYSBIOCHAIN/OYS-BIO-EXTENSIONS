@@ -126,7 +126,8 @@ do {
     check("a file that cannot be read is an error, not an empty wallet", said)
     said = false
     do { try Store(folder: folder).write(["a": "1"], []) } catch { said = true }
-    check("and it is not written over", said && (try String(contentsOf: s.file, encoding: .utf8)) == "{\"box\":")
+    let left = try String(contentsOf: s.file, encoding: .utf8)
+    check("and it is not written over", said && left == "{\"box\":")
 } catch { check("the store", false, "\(error)") }
 try? FileManager.default.removeItem(at: folder)
 
