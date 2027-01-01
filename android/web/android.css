@@ -6,5 +6,7 @@ html, body { width: 100%; height: 100%; min-width: 0 !important; overflow: hidde
 html.in-tab, html.in-tab body { min-height: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 html.in-tab body { width: 100%; height: 100vh; }
 html.in-tab #app { height: 100vh; }
+/* above the keyboard of a small phone little of the page is left: there the buttons at its end stand after the fields, not over them */
+@media (max-height: 480px) { .pad > .row:last-child { position: static; background: none; box-shadow: none; } }
 /* this version shows no alerts of the system */
 label.ntoggle:has(#al-desk) { display: none; }

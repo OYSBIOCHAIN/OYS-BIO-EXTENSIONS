@@ -258,10 +258,16 @@ public final class MainActivity extends Activity implements Router.Host {
 
     // ---- what the router asks ----
     @Override public void openApproval(int id) {
-        approval = own("approve", (p, json) -> router.fromPage("approve", p, json));
+        if (approval != null) closeApproval();
+        // a request can come while the window before is closing itself: what that one still says does not count for this one
+        WalletView[] me = new WalletView[1];
+        me[0] = own("approve", (p, json) -> { if (me[0] == approval) router.fromPage("approve", p, json); });
+        approval = me[0];
         approval.deafFor(700);
         screen.approvalHolder.addView(approval, full());
         showApproval();
+        // the page holds its button for a second when it gets the focus: it gets it now, not with the first touch, which would then do nothing
+        approval.requestFocus();
         approval.loadUrl(Router.ORIGIN + "/popup.html?approve=1");
     }
 

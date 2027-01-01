@@ -138,6 +138,13 @@ const parts = {
     const r = await until(() => s.ev('window.__r'), 45000);
     check('the site gets the address and a signature', /^0x[0-9a-f]{130}$/.test(r), String(r).slice(0, 60));
     await sleep(1000); shot('08-site-after');
+    // each asked in the moment the one before is answered, while its window still closes
+    await s.ev(`window.__n=0;window.__e='';(async()=>{for(let i=0;i<8;i++){await window.oysbio.request({method:'personal_sign',params:['0x6869'+i+i,window.__a]});window.__n++}})().catch((e)=>{window.__e=e.message});1`);
+    for (const end = Date.now() + 90000; Date.now() < end && (await s.ev('window.__n')) < 8 && !(await s.ev('window.__e'));) {
+      try { const a = await page('a request', (u) => u.includes('approve=1')); try { await a.ev(`(()=>{const b=document.querySelector('[data-hold="1"]:not(:disabled)');if(b)b.click()})()`); } finally { a.close(); } } catch { /* between two windows */ }
+      await sleep(300);
+    }
+    check('eight requests in a row are all shown and signed', (await s.ev('window.__n')) === 8, `${await s.ev('window.__n')} of 8 ${await s.ev('window.__e')}`);
     s.close(); sh('input keyevent 4'); await sleep(1500); check('the Back button keeps the app in order', sh(`pidof ${PKG}`)); shot('09-after-back'); crash('site');
   },
   async lock() {
