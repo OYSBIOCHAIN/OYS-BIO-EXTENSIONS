@@ -70,9 +70,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Android 15, Pixel 6', api: 35, phone: pixel_6, parts: 'start create site lock camera release' }
-          - { name: 'Android 16, small phone', api: 36, phone: small_phone, parts: 'start create site lock camera release' }
-          - { name: 'Android 10, old WebView', api: 29, phone: pixel_6, parts: 'old' }
+          - { name: 'Android 15, Pixel 6', api: 35, phone: pixel_6, gpu: swiftshader_indirect, parts: 'start create site lock camera release published' }
+          - { name: 'Android 15, small phone', api: 35, phone: small_phone, gpu: swiftshader_indirect, parts: 'start create site lock camera release' }
+          # the emulator itself ends now and then while the keyboard of Android 16 opens; with this way of drawing it stays
+          - { name: 'Android 16, Pixel 6', api: 36, phone: pixel_6, gpu: swangle_indirect, parts: 'start create site lock camera release' }
+          - { name: 'Android 10, old WebView', api: 29, phone: pixel_6, gpu: swiftshader_indirect, parts: 'old' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -88,6 +90,7 @@ jobs:
         env:
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
           PHONE: ${{ matrix.phone }}
+          GPU: ${{ matrix.gpu }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -96,7 +99,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMAGE" -d "$PHONE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -feature -Vulkan -memory 4096 -camera-back emulated > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu $GPU -memory 4096 -camera-back emulated > "$RUNNER_TEMP/emulator.txt" 2>&1 &
           for i in $(seq 1 150); do
             [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
             sleep 2
@@ -123,6 +126,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: pictures-android-${{ matrix.api }}
+          name: pictures-android-${{ matrix.api }}-${{ matrix.phone }}
           path: ${{ runner.temp }}/pictures
           retention-days: 14

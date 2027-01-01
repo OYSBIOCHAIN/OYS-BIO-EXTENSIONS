@@ -3,6 +3,7 @@
 //   node android/build-apk.mjs --sign <the same>                                           the app itself, for the part "release"
 //   node android/test/device.mjs <folder for pictures> start create site lock camera release     (or: old, on an Android with an old WebView)
 // It removes the app and its data first: never run it on a phone with a wallet that somebody uses.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -154,6 +155,15 @@ const parts = {
     check('and the password opens it', await until(async () => (await screen(p)) === 'home', 45000), await screen(p));
     check('pictures of the wallet are refused', /\bSECURE\b/.test(sh(`dumpsys window windows | grep -A12 '${PKG}/' | grep -E 'fl=|flags' || true`)));
     crash('release');
+  },
+  // the file that wallet.oys.bio offers now, as somebody gets it: the hash that the page names, a first install, a first start
+  async published() {
+    const site = 'https://wallet.oys.bio', html = await (await fetch(site)).text(), at = html.match(/href="(\/downloads\/OysBio-Wallet-[\d.]+\.apk)"/)?.[1];
+    const r = await fetch(site + at), file = Buffer.from(await r.arrayBuffer()), hash = crypto.createHash('sha256').update(file).digest('hex');
+    check('the page offers the file with the hash it names', r.ok && html.includes(`>${hash}<`), `${at} ${r.status} ${r.headers.get('content-type')} ${file.length} ${hash}`);
+    const apk = path.join(SHOTS, '..', 'published.apk'); fs.writeFileSync(apk, file);
+    adb('uninstall', PKG); adb('logcat', '-b', 'all', '-c'); adb('install', apk); open();
+    const p = await main(); check('it installs and shows the wallet', await until(async () => (await screen(p)) === 'welcome', 60000), await screen(p)); crash('published');
   },
   async old() {
     fresh(APP); await sleep(6000);
