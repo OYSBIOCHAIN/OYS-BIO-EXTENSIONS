@@ -1,6 +1,6 @@
 // What a site asks for, read by the wallet itself before anything is shown or signed. No network and no browser here: the same
 // request always gives the same words.
-import { parseAbi, decodeFunctionData, getAddress, hashTypedData, maxUint160, maxUint256 } from 'viem';
+import { parseAbi, decodeFunctionData, getAddress, hashTypedData, isHex, maxUint160, maxUint256 } from 'viem';
 
 // ---- one change of the waiting list at a time ----
 export function makeLine() {
@@ -56,6 +56,9 @@ const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 // hashed with the description of its types, so their number times that length is bounded too.
 const MAX_DEPTH = 64; // the deepest known use, a tree of Seaport orders, needs about 30
 const MAX_HASHED = 16000000;
+// call data and bytes values: 0x and two hex digits per byte
+export const wholeBytes = (v) => isHex(v) && v.length % 2 === 0;
+const BYTES = /^bytes\d{0,2}$/;
 const misfit = (why) => new Error(`The typed data does not fit its own types: ${why}`);
 function checkWork(types, parts) {
   for (const [k, list] of Object.entries(types)) {
@@ -77,8 +80,12 @@ function checkWork(types, parts) {
     }
     const arr = /^(.*)\[\d*\]$/.exec(type);
     if (arr && Array.isArray(v)) for (const x of v) walk(arr[1], x, depth + 1);
+    // bytes are whole bytes: half a byte would be filled up when it is hashed, and the value signed would not be the one shown
+    if (BYTES.test(type) && typeof v === 'string' && /^0x/i.test(v) && !wholeBytes(v)) throw misfit(`a value of the type ${type} is not whole bytes (an odd number of hex digits, or other characters).`);
   };
   for (const [type, v] of parts) if (own(types, type)) walk(type, v, 0);
+  // a domain that the site does not describe is hashed with its salt all the same
+  if (!own(types, 'EIP712Domain') && parts[0][1].salt != null) walk('bytes32', parts[0][1].salt, 0);
 }
 
 // only what the types name is part of the signature: the rest is left out of the screen, and said

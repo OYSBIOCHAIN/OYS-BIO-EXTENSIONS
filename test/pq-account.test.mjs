@@ -55,7 +55,7 @@ chain.answer = (m) => {
   if (m.method === 'eth_getTransactionReceipt' && node.receipts) return receipt(m.params[0], '0xe');
   return undefined;
 };
-const asService = { name: 'service-key', setup(b) { b.onLoad({ filter: /pq-account\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8').replace('testnet: lower([', `testnet: lower(['${SERVICE}', `), loader: 'js' })); } };
+const asService = { name: 'service-key', setup(b) { b.onLoad({ filter: /pq-account\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8').replace('testnet: lower([', `testnet: lower(['${SERVICE}', `).replace('const stats = { seeds: 0, keys: 0 };', 'const stats = { seeds: 0, keys: 0 }; globalThis.__pqSizes = () => ({ seeds: seeds.size, keys: keys.size });'), loader: 'js' })); } };
 await load('background.js', 'bg-pq.mjs', [asService]);
 await ui('create', { password: 'a-long-password-1', mnemonic: PHRASE });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
@@ -639,4 +639,64 @@ test('the popup draws every hybrid screen from the background answer', async () 
   __pq.set({ ...st2, pending: st2.pending.slice(1) }, { name: 'approve' });
   h = __pq.approveScreen();
   assert.match(words(h), /Approve this Safe transaction on chain .*approveHash.* Cancel Approve on chain/);
+});
+
+test('a hybrid transaction whose answer was lost (0.10.27): sent when the node has it, else in Activity and said, and never sent twice', async () => {
+  await clean();
+  const was = [chain.answer, node.net, node.pq.get(ME)], mine = chain.answer;
+  node.pq.set(ME, K1);
+  let has = true, tries = 0;
+  chain.answer = (m) => {
+    if (m.method === 'eth_sendRawTransaction') { tries++; chain.sent.push(m.params[0]); return { drop: true }; }
+    if (m.method === 'eth_getTransactionByHash') return has ? { hash: m.params[0] } : null;
+    return mine(m);
+  };
+  try {
+    await ui('setNetwork', { key: 'testnet' });
+    const args = { from: ME, network: 'testnet', to: '0x00000000000000000000000000000000000000aa', amount: '1' };
+    for (has of [true, false]) {
+      await L.set({ activity: [] }); chain.sent.length = 0; tries = 0;
+      const q = await ui('quote', args);
+      const r = await ui('send', { ...args, maxFee: q.maxFee });
+      const { hash } = parsePQTx(chain.sent[0], { verify: false });
+      const [e] = (await L.get('activity')).activity;
+      assert.equal(tries, 1, 'sent once');
+      assert.deepEqual([e.hash, e.status, !!e.unsure], [hash, 'pending', !has]);
+      if (has) assert.equal(r.hash, hash, JSON.stringify(r));
+      else { assert.match(r.error, /may have been sent/); assert.equal(r.unsure.hash, hash); }
+    }
+  } finally {
+    [chain.answer, node.net] = was;
+    if (was[2]) node.pq.set(ME, was[2]); else node.pq.delete(ME);
+    await L.set({ activity: [] });
+    await clean();
+  }
+});
+
+test('a lock while the wallet waits for the network: nothing of the recovery phrase is made again after it (0.10.27)', async () => {
+  await clean();
+  const mine = chain.answer;
+  let release, asked = false;
+  const gate = new Promise((r) => { release = r; });
+  try {
+    await ui('setNetwork', { key: 'testnet' });
+    chain.answer = async (m) => { if (m.method === 'oys_pqAccount') { asked = true; await gate; } return mine(m); };
+    await ui('lock');
+    assert.deepEqual(__pqSizes(), { seeds: 0, keys: 0 });
+    await ui('unlock', { password: 'a-long-password-1' });
+    const going = ui('pqInfo');
+    for (let i = 0; i < 100 && !asked; i++) await sleep(20);
+    assert.ok(asked);
+    await ui('lock');
+    release();
+    const r = await going;
+    assert.equal(r.error || r.rotateProblem, 'Unlock the wallet first.', 'an enrolled address says it on its screen');
+    assert.deepEqual(__pqSizes(), { seeds: 0, keys: 0 }, 'no seed and no key after the lock');
+    const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+    assert.match(bg, /function quantumVault\(\{ mnemonic, at \}[^\n]*\n\s+stillOpen\(at\);/, 'the same for the quantum vault');
+  } finally {
+    release();
+    chain.answer = mine;
+    await ui('unlock', { password: 'a-long-password-1' });
+  }
 });

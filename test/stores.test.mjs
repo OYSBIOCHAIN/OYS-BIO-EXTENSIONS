@@ -18,7 +18,7 @@ test('firefox manifest: event page module, no side panel, gecko id and minimum v
   assert.deepEqual(f.permissions, chrome.permissions.filter((p) => p !== 'sidePanel'));
   assert.equal(f.minimum_chrome_version, undefined);
   assert.equal(f.browser_specific_settings.gecko.id, FIREFOX_ID);
-  assert.equal(FIREFOX_ID, 'wallet@oys.bio', 'the AMO id never changes once listed');
+  assert.equal(FIREFOX_ID, 'oysbio-wallet@oys.bio', 'the AMO id never changes once listed');
   assert.equal(f.browser_specific_settings.gecko.strict_min_version, FIREFOX_MIN);
   assert.ok(Number.parseFloat(FIREFOX_MIN) >= 128, 'content scripts in the MAIN world need Firefox 128');
   const d = f.browser_specific_settings.gecko.data_collection_permissions;

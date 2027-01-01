@@ -28,11 +28,14 @@ import * as mi from './core/mail-inbox.js';
 import { markOf, idOf } from './core/inbox.js';
 
 const DIR = 'mailDir'; // the public mail keys of other mailboxes seen on the chain (no secret, nothing of this wallet)
+const STATE_RE = /^mail:[0-9a-f]{24}$/;
 const keyOf = (me) => `mail:${markOf(mi.MAIL_NET, me)}`;
 const WINDOWS = 8; // eth_getLogs per look at most
 const MIN_SPAN = 250;
 const NOBOX_EVERY = 10 * 60_000; // an account without a mailbox: a look every ten minutes, and whenever its Email tab opens
-const NAME_TTL = 24 * 3600_000;
+const NAME_TTL = 24 * 3600_000; // the own mailbox's name: asked again once a day
+const HOLDER_TTL = 3600_000; // the holder of a sender's name: a name that moved is not confirmed for its old holder longer than this
+const ISSUED_AHEAD = 86400; // seconds: a key record dated further ahead is not taken (0.10.27)
 const NAME_CALLS = 10;
 const DIR_MOST = 2000, DIR_PER = 4;
 const RECHECK = 5;
@@ -199,8 +202,8 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     names.forEach((n, i) => { if (want.includes(n) && !res[i].error) out.set(n, addrOf(res[i].result)); });
     return out;
   }
-  // an OysBio Name -> its holder, kept a day in the account's sealed state (undefined: not known)
-  const held = (ctx, local) => { const c = ctx.state.names[local]; return c && Date.now() - c.at < NAME_TTL ? c.a : undefined; };
+  // an OysBio Name -> its holder, kept an hour in the account's sealed state (undefined: not known)
+  const held = (ctx, local) => { const c = ctx.state.names[local]; return c && Date.now() - c.at < HOLDER_TTL ? c.a : undefined; };
   // the names not known yet, asked together (NAME_CALLS a look at most)
   async function holders(ctx, locals) {
     const want = [...new Set(locals)].filter((l) => mi.NAME_RE.test(l) && held(ctx, l) === undefined).slice(0, Math.max(0, NAME_CALLS - ctx.calls));
@@ -242,11 +245,11 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
       if (k.bundleHash === ctx.keys.hash && k.issued >= ctx.state.boxIssued) { ctx.state.box = k.name; ctx.state.boxIssued = k.issued; }
       return;
     }
-    if (!k.usable) return;
+    if (!k.usable || k.issued > Date.now() / 1000 + ISSUED_AHEAD) return;
     const E = '0x' + k.bundle.slice(68, 132);
     const was = ctx.dir[k.address] || [];
     if (was.some((x) => x.E === E)) return;
-    ctx.dir[k.address] = [...was, { E, n: k.name, i: k.issued }].sort((a, b) => b.i - a.i).slice(0, DIR_PER);
+    ctx.dir[k.address] = [...was, { E, n: k.name, i: k.issued, b: r.block }].sort((a, b) => b.i - a.i).slice(0, DIR_PER);
     ctx.dirChanged = true;
   }
   const sendersOf = (ctx, a) => (ctx.dir[a] || []).map((x) => x.E);
@@ -288,7 +291,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     const body = mi.bodyOf(c);
     const m = {
       k: r.key, id: c.id, b: r.block, d: c.d, out: o.kind === 2, fa: c.f.a, fm: mi.oneLine(c.f.m, 320), fn: c.f.n ? mi.oneLine(c.f.n, 200) : '',
-      s: mi.oneLine(c.s, 300), sig, nm: o.kind === 2 ? false : c.f.a === ctx.me ? true : null,
+      ...mi.receiversKept(c), s: mi.oneLine(c.s, 300), sig, nm: o.kind === 2 ? false : c.f.a === ctx.me ? true : null,
       auth: c.x ? { spf: c.x.spf, dkim: c.x.dkim, dmarc: c.x.dmarc } : null,
       text: body.text, more: body.more, from: body.from,
       att: c.a.filter((a) => !a.inl).slice(0, 20).map((a) => ({ n: mi.oneLine(a.n, 120), sz: a.sz })), pics: c.a.filter((a) => a.inl).length,
@@ -453,6 +456,20 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
       if (res.more) break;
     }
   }
+  // The directory when it is full: the records posted last stay (the block of the chain, not the date a record gives itself), and the
+  // senders of every letter this wallet keeps, of all its accounts, always stay. The states are opened for it here, so that the
+  // directory itself, which is not sealed, never says whose mail is kept.
+  async function dirKept(ctx, keyRaw) {
+    const all = Object.entries(ctx.dir);
+    if (all.length <= DIR_MOST) return ctx.dir;
+    const wrote = new Set(ctx.state.msgs.map((m) => m.fa));
+    for (const [k, v] of Object.entries(await L.get(null))) {
+      if (!STATE_RE.test(k)) continue;
+      try { for (const m of (await openWithKey(keyRaw, v)).msgs || []) wrote.add(m.fa); } catch { /* not of this password */ }
+    }
+    const seen = (xs) => Math.max(...xs.map((x) => x.b || 0));
+    return Object.fromEntries(all.sort((a, b) => wrote.has(b[0]) - wrote.has(a[0]) || seen(b[1]) - seen(a[1])).slice(0, DIR_MOST));
+  }
   // what a look found, written in one go: only when nothing was erased meanwhile and the password is the same; read marks made meanwhile stay
   async function commit(g, keyRaw, me, ctx, before, first = false) {
     const k = keyOf(me), state = ctx.state;
@@ -470,8 +487,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
       } catch { /* another password: what this look found stays */ }
       if (JSON.stringify(state) !== before) await L.set({ [k]: await sealWithKey(keyRaw, state) });
       if (ctx.dirChanged) {
-        const all = Object.entries(ctx.dir);
-        await L.set({ [DIR]: Object.fromEntries(all.length > DIR_MOST ? all.sort((a, b) => b[1][0].i - a[1][0].i).slice(0, DIR_MOST) : all) });
+        await L.set({ [DIR]: await dirKept(ctx, keyRaw) });
       }
       if (named.length) {
         const set = await watch.settings();
@@ -544,7 +560,7 @@ export function makeMailWatch({ L, S, current, rpcUrl, sealWithKey, openWithKey,
     async resealed(oldKey, newKey) {
       const out = {};
       for (const [k, v] of Object.entries(await L.get(null))) {
-        if (!/^mail:[0-9a-f]{24}$/.test(k)) continue;
+        if (!STATE_RE.test(k)) continue;
         try { out[k] = await sealWithKey(newKey, await openWithKey(oldKey, v)); } catch { /* left as it is */ }
       }
       return out;

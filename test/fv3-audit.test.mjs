@@ -116,3 +116,17 @@ test('every Safe owner, guardian, attestor, relayer and bridge validator of the 
     assert.deepEqual([...new Set(list.map((a) => a.toLowerCase()))].filter((a) => !neverEnrol(n, a)), [], net);
   }
 });
+
+test('a page of the wallet follows a send whose answer was lost: it gets the hash and waits for the block (0.10.27)', async () => {
+  const w = await load('private/wallet.js', 'fv3-wallet-lost.mjs');
+  const real = chrome.runtime.sendMessage, hash = '0x' + 'ab'.repeat(32), to = '0x577560e8de875c80d0cc69f85d147a380377fd68';
+  let lost = true;
+  chrome.runtime.sendMessage = async (m) => (m.action === 'ctQuote' ? { kind: 'message', to, amount: '0', maxFee: '0.1', enough: true } : { error: 'It may have been sent.', ...(lost ? { unsure: { hash, network: 'mainnet' } } : {}) });
+  const go = async () => { const p = w.sendTransaction({ to, data: '0x' }); for (let i = 0; i < 50 && !w.question.open; i++) await new Promise((r) => setTimeout(r, 5)); w.answer(true); return p; };
+  try {
+    Object.assign(w.wallet, { account: accounts[1].toLowerCase(), unlocked: true });
+    assert.equal(await go(), hash);
+    lost = false;
+    await assert.rejects(go(), /may have been sent/, 'an error without a hash stays an error');
+  } finally { chrome.runtime.sendMessage = real; }
+});

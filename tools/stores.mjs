@@ -4,7 +4,7 @@
 import zlib from 'node:zlib';
 
 // the add-on id on addons.mozilla.org: never change it once the first version is listed (it ties every update to the listing)
-export const FIREFOX_ID = 'wallet@oys.bio';
+export const FIREFOX_ID = 'oysbio-wallet@oys.bio';
 // MV3 with content scripts in the page's own world ("world": "MAIN") needs Firefox 128; the data_collection_permissions key
 // below is read from Firefox 140 (desktop) and 142 (Android) on, so those are the minimums (AMO warned on 0.10.8)
 export const FIREFOX_MIN = '140.0';

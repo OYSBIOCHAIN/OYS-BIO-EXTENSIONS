@@ -93,7 +93,7 @@ function bytesOfHex(s) {
   return h.length >= 32 && h.length % 2 === 0 && /^[0-9a-f]+$/i.test(h) ? hexToBytes(`0x${h}`) : null;
 }
 function bytesOfBase64(s) {
-  const b = s.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  const b = s.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/(?<!=)=+$/, '');
   if (b.length < 24 || b.length % 4 === 1 || !/^[A-Za-z0-9+/]+$/.test(b)) return null;
   try { return Uint8Array.from(atob(b), (c) => c.charCodeAt(0)); } catch { return null; }
 }

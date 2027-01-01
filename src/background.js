@@ -9,13 +9,13 @@ import { allViewNetworks } from './core/all-networks.js';
 import { combinedOys, planSend, maxSend } from './core/combined.js';
 import { swapRecipient } from './core/own-vault.js';
 import { tokenInfo, portfolio, activity, erc20Transfer, nftTransfer, erc1155Transfer, erc1155Abi, nftMedia, describeCall, approvals, revokeCall } from './core/assets.js';
-import { activityState, lookUp, withChanges } from './core/activity-status.js';
+import { activityState, lookUp, sendErrorKind, withChanges } from './core/activity-status.js';
 import { dexInfo, quoteSwap, swapTxs, MAX_IMPACT } from './core/dex.js';
 import { privateInfo } from './core/private.js';
 import { bridgeInfo, bridgeRoutes, bridgePrepare, bridgeStatus, bridgeTrackUrl, BRIDGE_TERMINAL } from './core/bridge.js';
 import { usdPrices } from './core/smart-bridge.js';
 import { api as mainnetApi } from './core/api.js';
-import { makeLine, showHidden, signInProblem, readTyped, describeLocal } from './core/requests.js';
+import { makeLine, showHidden, signInProblem, readTyped, describeLocal, wholeBytes } from './core/requests.js';
 import { siteAccounts, isLegacy, isAllowed, allow, bindLegacy, sitesFor } from './core/sites.js';
 import { privateClient } from './core/private-tx.js';
 import { ENDED as PRIVATE_ENDED, switchWatch } from './core/private-v2.js';
@@ -99,7 +99,12 @@ async function lockIfIdle() {
   if (idleTooLong(l, s)) await lock();
 }
 
+// goes up with every lock and reset: what was started before one makes no key after it (0.10.27), so nothing of the recovery phrase
+// comes back into memory while the wallet is locked
+let locks = 0;
+const stillOpen = (at) => { if (at !== locks) throw new Error('Unlock the wallet first.'); };
 async function current() {
+  const at = locks;
   const [l, s] = await Promise.all([local(), session()]);
   if (idleTooLong(l, s)) {
     await lock();
@@ -109,6 +114,7 @@ async function current() {
   const i = Math.min(l.selected, s.vault.accounts.length - 1);
   const account = signerOf(s.vault, i);
   Object.defineProperty(account, 'oysPq', { value: hdSourceOf(s.vault, i), enumerable: false });
+  for (const x of [account, s.vault]) Object.defineProperty(x, 'oysAt', { value: at, enumerable: false });
   return { l, s, account, address: account.address, index: i };
 }
 
@@ -118,6 +124,7 @@ async function broadcast(event, data) {
 }
 
 async function lock() {
+  locks++;
   quantumCache.clear();
   priv.clear();
   pqKeys.clear();
@@ -251,6 +258,58 @@ class FeeMoved extends Error {}
 const perGas = (fees) => fees.maxFeePerGas || fees.gasPrice || 0n;
 const priceAt = async (n) => perGas(await feesOf(n)).toString();
 const shownWei = (wei) => (/^\d{1,40}$/.test(String(wei ?? '')) ? formatEther(BigInt(wei)) : undefined);
+// ---- handing a signed transaction to the network (0.10.27) ----
+// The answer to eth_sendRawTransaction can be lost although the node took the transaction. An error alone would hide a payment that
+// is on its way, and the next try would pay again. So the node is asked for the hash, which is worked out here from the signed bytes:
+//   it has the transaction         -> sent, like any other
+//   it said no                     -> its error, nothing was sent
+//   nobody can tell                -> SentUnsure: written to Activity as pending, with words that never say "nothing was sent"
+// A site gets the hash in the last case too: a hash is a promise to look for the receipt, never a success, while an error makes a
+// site offer to pay again. The user is told in the wallet's own window. Nothing is sent a second time by itself.
+class SentUnsure extends Error {
+  constructor(n, hash, text, title) {
+    super(text || `The network did not answer, so this transaction may have been sent (${hash.slice(0, 10)}…). It is in Activity as pending: look there before you send it again, or it could be paid twice.`);
+    this.hash = hash;
+    this.unsure = { hash, network: n.key, ...(title ? { title } : {}) };
+  }
+}
+// for a caller that goes on with the hash: .catch(orUnsure(box)) gives it and keeps the error in box.unsure
+const orUnsure = (box) => (e) => { if (!(e instanceof SentUnsure)) throw e; box.unsure = e; return e.hash; };
+// an approval before a swap or a bridge transfer: nothing else was sent yet
+const approvalSent = (n, sending, not) => sending.catch((e) => { throw e instanceof SentUnsure ? new SentUnsure(n, e.hash, `The network did not answer, so the approval may have been sent (${e.hash.slice(0, 10)}…). ${not} The approval is in Activity as pending: wait a minute before you try again.`) : e; });
+// whether the node has the transaction: true, false, or null when it answered none of the questions
+async function nodeHas(n, hash, tries) {
+  const c = createPublicClient({ chain: chainOf(n), transport: http(n.rpc, { timeout: 4000, retryCount: 0 }) });
+  let said = null;
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const t = await c.request({ method: 'eth_getTransactionByHash', params: [hash] });
+      if (t && same(t.hash, hash)) return true;
+      said = false;
+    } catch { /* no answer */ }
+  }
+  return said;
+}
+async function handOver(n, c, { raw, hash }, entry) {
+  let unsure = false;
+  try {
+    await c.request({ method: 'eth_sendRawTransaction', params: [raw] }, { retryCount: 0 });
+  } catch (e) {
+    const kind = sendErrorKind(e);
+    if (kind !== 'known') {
+      const has = await nodeHas(n, hash, kind === 'refused' ? 1 : 3);
+      if (!has && (kind === 'refused' || (kind === 'stale' && has === false))) throw e;
+      unsure = !has;
+    }
+  }
+  // it is out, or may be: a list that cannot be written must not turn that into an error
+  await recordActivity({ hash, network: n.key, ...entry, at: Date.now(), ...(unsure ? { unsure: true } : {}) }).catch(() => {});
+  if (unsure) throw new SentUnsure(n, hash);
+  return hash;
+}
+const entryOf = (account, tx, call) => ({ from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), data: !!(tx.data && tx.data !== '0x') || !!call });
+
 // Every field of the transaction is filled here and it is signed in this browser: the RPC gets only the signed bytes
 // (eth_sendRawTransaction). An RPC that fills it (eth_fillTransaction, as viem's sendTransaction asks) would see the calldata
 // before the broadcast (for a quantum vault, the real one-time signature), and its answer would replace the gas, the fees, the
@@ -272,10 +331,7 @@ async function sendFrom(account, n, txIn, shown, at) {
     ...(fees.maxFeePerGas ? { type: 'eip1559', maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas } : { type: 'legacy', gasPrice: fees.gasPrice }),
   });
   // the hash is worked out here: an RPC cannot make the wallet record another transaction
-  const hash = keccak256(signed);
-  await c.sendRawTransaction({ serializedTransaction: signed });
-  await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') });
-  return hash;
+  return handOver(n, c, { raw: signed, hash: keccak256(signed) }, entryOf(account, tx));
 }
 
 // a swap: the gas of its transactions is fixed (core/dex.js), so the price the review showed bounds the fee; without one nothing is sent
@@ -305,7 +361,7 @@ async function pqInfoOf(n, address, fresh = false) {
     // a node without the method has no hybrid accounts
     // only the answer of a node that lacks the method: 'header not found' or 'missing trie node' is a failed read, not 'no hybrid
     // accounts', and is never kept as an answer
-    if (e && (e.code === -32601 || /method\b.*(does not exist|is not available|not found)/i.test(String(e.details || e.message || '')))) raw = null;
+    if (e && (e.code === -32601 || /method\b.*(does not exist|is not available|not found)/i.test(String(e.details || e.message || '').slice(0, 400)))) raw = null;
     else throw e;
   }
   const info = raw == null ? null : readPQAccount(raw, address);
@@ -362,10 +418,14 @@ async function pqEnrolledSender(account, n) {
 // the same, for a site's signature request. When the node does not answer, the wallet asks as usual: the precompile of
 // the node refuses an ECDSA-only signature of an enrolled address anyway (docs/hybrid-pq-accounts.md section 4)
 const pqRefuses = pqEnrolledSender;
+// before the window opens this waits two seconds at most: with a slow RPC the user saw no window for up to forty. resolve() asks
+// again, without this limit, before anything is signed.
+const pqRefusesSoon = (account, n) => Promise.race([pqRefuses(account, n), new Promise((r) => setTimeout(r, 2000, false))]);
 // the keys of an account of a recovery phrase: the ECDSA key must give the account's own address
 function pqKeysOf(account, n, info, { enrol = false, rotate = false } = {}) {
   const src = account.oysPq;
   if (!src) throw new Error(IMPORTED_TEXT);
+  stillOpen(account.oysAt);
   const net = PQ_NETWORKS[n.key];
   const ecdsa = ecdsaKey(src.mnemonic, src.index);
   if (addressOf(ecdsa).toLowerCase() !== account.address.toLowerCase()) throw new Error('The keys of this account do not match its address. Nothing was signed.');
@@ -409,10 +469,7 @@ async function pqSend(account, n, tx, { enrol = false, rotate = false } = {}, sh
   const tip = fees.maxFeePerGas ? fees.maxPriorityFeePerGas : fees.gasPrice;
   const { raw, hash, from } = signPQTx({ chainId: n.id, nonce, maxPriorityFeePerGas: tip, maxFeePerGas: feeCap, gas, to: tx.to || null, value: tx.value || 0n, data: tx.data || '0x', accessList: [] }, { key: keys.key, enrol, newKey: keys.newKey, ecdsa: keys.ecdsa });
   if (from.toLowerCase() !== account.address.toLowerCase()) throw new Error('The signature is not of this account. Nothing was sent.');
-  await c.request({ method: 'eth_sendRawTransaction', params: [raw] });
-  pqCache.delete(pqCacheKey(n, account.address));
-  await recordActivity({ hash, network: n.key, from: account.address, to: tx.to || null, value: (tx.value || 0n).toString(), at: Date.now(), data: !!(tx.data && tx.data !== '0x') || enrol || rotate });
-  return hash;
+  try { return await handOver(n, c, { raw, hash }, entryOf(account, tx, enrol || rotate)); } finally { pqCache.delete(pqCacheKey(n, account.address)); }
 }
 // the view of an account, with the service keys of OysBio (core/pq-account.js PQ_NEVER_ENROL) never offered enrolment
 function pqViewOf(n, address, info, account) {
@@ -537,6 +594,8 @@ function dappTx(t, from, n) {
   if (t.data != null && t.input != null && String(t.data).toLowerCase() !== String(t.input).toLowerCase()) throw new Error('The transaction gives two different data fields (data and input).');
   const data = t.data || t.input;
   if (data != null && !isHex(data)) throw new Error('Invalid transaction data.');
+  // whole bytes only: half a byte would be filled up when it is signed, and the call signed would not be the one shown
+  if (data != null && !wholeBytes(data)) throw new Error('Invalid transaction data: an odd number of hex digits.');
   const big = (v, name) => {
     if (v == null) return undefined;
     if (!isHex(v) || v.length > 66) throw new Error(`Invalid ${name}.`); // a word of the chain is 32 bytes
@@ -593,10 +652,11 @@ function quantumWalletOf(vault, index) {
   const id = a && a.type === 'hd' ? a.phrase || 0 : ws[0].id;
   const w = ws.find((x) => x.id === id) || ws[0];
   const mnemonic = w.id === 0 ? vault.mnemonic : (vault.phrases || []).find((p) => p.id === w.id).mnemonic;
-  return { id: w.id, name: w.name, mnemonic };
+  return { id: w.id, name: w.name, mnemonic, at: vault.oysAt };
 }
 // the vault of one derivation (core/quantum.js DERIVATIONS; the newest by default)
-function quantumVault(mnemonic, n, d = quantumDerivations(n)[0]) {
+function quantumVault({ mnemonic, at }, n, d = quantumDerivations(n)[0]) {
+  stillOpen(at);
   const k = `${n.id}|${d.id}|${mnemonic}`;
   if (!quantumCache.has(k)) {
     if (quantumCache.size > 16) quantumCache.clear();
@@ -612,8 +672,8 @@ function quantumDerivations(n) {
 }
 // all vaults of a phrase on a network, newest derivation first, with whether each one exists on chain. A vault made by
 // an earlier release (another creation code or tag) is still found here, so no update can hide it.
-async function quantumVaults(c, mnemonic, n) {
-  const vs = quantumDerivations(n).map((d) => quantumVault(mnemonic, n, d));
+async function quantumVaults(c, w, n) {
+  const vs = quantumDerivations(n).map((d) => quantumVault(w, n, d));
   const codes = await Promise.all(vs.map((v) => c.getCode({ address: v.address })));
   return vs.map((v, i) => ({ v, deployed: !!codes[i] && codes[i] !== '0x' }));
 }
@@ -637,7 +697,7 @@ async function quantumBalanceOf(n, s, index, wait = ALL_WAIT, owner) {
     return await Promise.race([late, (async () => {
       const c = reader(n);
       await quantumGenesis(n, c);
-      const picked = quantumPick(await quantumVaults(c, w.mnemonic, n));
+      const picked = quantumPick(await quantumVaults(c, w, n));
       if (!picked || !picked.deployed) return none;
       const balance = await c.getBalance({ address: picked.v.address });
       if (owner && balance === 0n && (await pqHybridHere(n, owner))) return { ...none, pqEmpty: true };
@@ -787,7 +847,7 @@ async function quantumContext(args, required) {
   const c = reader(n);
   await quantumGenesis(n, c);
   // the vault the review named, among every derivation of these words; else the newest that exists
-  const picked = quantumPick(await quantumVaults(c, w.mnemonic, n), args && args.vault !== undefined ? args.vault : undefined);
+  const picked = quantumPick(await quantumVaults(c, w, n), args && args.vault !== undefined ? args.vault : undefined);
   // a transfer reviewed for one vault is never signed by another (the selected account changed meanwhile)
   if (!picked) throw new Error('The selected account changed while you were reviewing: this is another vault. Nothing was signed. Review again.');
   const v = picked.v;
@@ -947,9 +1007,12 @@ async function quantumSign(ctx, call, resend, shown) {
   if (!same(proves(v.salt, m, sig), ctx.onKey)) throw new Error('The signature does not match the vault key. Nothing was sent.');
   const args = [call.to, call.value, call.data, call.minGas, next, sig];
   // gas fixed to the shown bound: sendFrom estimates nothing, so the signature is not in an eth_estimateGas
-  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }), gas: qGasShown(call.minGas) }, shown);
+  const sent = {};
+  const hash = await sendFrom(account, n, { to: v.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'execute', args }), gas: qGasShown(call.minGas) }, shown).catch(orUnsure(sent));
+  // the journal keeps the hash also when the answer was lost: "Send it now" then sees a transfer that still waits
   j = await quantumJournal(jkey);
   if (j.e[String(nonce)]) await quantumJournalSave(jkey, journalAdd(j, nonce, { ...j.e[String(nonce)], hash }));
+  if (sent.unsure) throw sent.unsure;
   const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 });
   const ev = parseEventLogs({ abi: VAULT_ABI, logs: r.logs, eventName: 'Executed' }).find((x) => same(x.address, v.address));
   if (r.status !== 'success' || !ev) throw new Error(`The vault did not run the transfer (transaction ${hash.slice(0, 10)}…). It stays signed as the next transfer: open the vault and choose "Send it now".`);
@@ -1891,23 +1954,26 @@ const uiActions = {
       if (have < BigInt(p.approve.amount)) {
         // USDT on Ethereum refuses a new allowance over one that is not zero
         if (have > 0n) {
-          const h0 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, 0n] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt);
+          const h0 = await approvalSent(n, sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, 0n] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt), 'Nothing was bridged.');
           await c.waitForTransactionReceipt({ hash: h0, timeout: 180000 });
         }
-        const h1 = await sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, BigInt(p.approve.amount)] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt);
+        const h1 = await approvalSent(n, sendFrom(account, n, { to: p.approve.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [p.approve.spender, BigInt(p.approve.amount)] }) }, saved.ofApprove ? saved.maxFee : undefined, saved.priceAt), 'Nothing was bridged.');
         const r1 = await c.waitForTransactionReceipt({ hash: h1, timeout: 180000 });
         if (r1.status !== 'success') throw new Error('The approval failed. Nothing was bridged.');
       }
       if (Date.now() - saved.at > 300000) throw new Error('The approval took so long that the quote is too old. Nothing was bridged and the approval stays: review again for a fresh quote.');
     }
-    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) }, transferCap, saved.priceAt);
+    const sent = {};
+    const hash = await sendFrom(account, n, { to: p.tx.to, data: p.tx.data && p.tx.data !== '0x' ? p.tx.data : undefined, value: BigInt(p.tx.value) }, transferCap, saved.priceAt).catch(orUnsure(sent));
+    // followed under Transfers also when the answer was lost: the coins may be on their way
     const job = {
       router: p.router, mode: p.mode, hash, chainId: p.chainId, track: p.track || {}, depositAddress: p.depositAddress || null, from: p.from, to: p.to, amount: p.amount,
       amountOut: p.amountOut, minOut: p.minOut, recipient: p.recipient, fromSymbol: p.fromSymbol, toSymbol: p.toSymbol, fromChain: p.fromChain, toChain: p.toChain,
-      fromDecimals: p.fromDecimals, toDecimals: p.toDecimals, explorer: n.explorer || '', created: Date.now(), state: 'run', label: 'Sent', outTx: null,
+      fromDecimals: p.fromDecimals, toDecimals: p.toDecimals, explorer: n.explorer || '', created: Date.now(), state: 'run', label: sent.unsure ? 'Not confirmed' : 'Sent', outTx: null,
     };
     const prev = (await L.get('bridgeJobs')).bridgeJobs || [];
     await L.set({ bridgeJobs: [job, ...prev].slice(0, 20) });
+    if (sent.unsure) throw sent.unsure;
     return { hash, job };
   },
   async bridgeJobs() {
@@ -1952,14 +2018,16 @@ const uiActions = {
     let approveHash = null;
     let hash = null;
     for (const tx of txs) {
-      const h = await sendFrom(account, n, tx, undefined, at);
+      const sending = sendFrom(account, n, tx, undefined, at);
+      const h = await (tx.approval ? approvalSent(n, sending, 'Nothing was swapped.') : sending);
       if (tx.approval) {
         approveHash = h;
         const r = await c.waitForTransactionReceipt({ hash: h, timeout: 120000 });
         if (r.status !== 'success') throw new Error('The approval failed. Nothing was swapped.');
       } else hash = h;
     }
-    const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 });
+    // no receipt in time is not a failure: an error alone would invite a second swap
+    const r = await c.waitForTransactionReceipt({ hash, timeout: 120000 }).catch(() => { throw new SentUnsure(n, hash, `The swap was sent (${hash.slice(0, 10)}…), but the network has not confirmed it yet. Look at Activity before you swap again, or it could be done twice.`, 'Sent, not confirmed yet'); });
     if (r.status !== 'success') throw new Error(`The swap was cancelled by the contract: the price moved beyond your tolerance. Nothing was swapped (transaction ${hash.slice(0, 10)}…).`);
     return { hash, approveHash, amountIn: q.amountIn, amountOut: q.amountOut, fromSymbol: q.fromSymbol, toSymbol: q.toSymbol, fromDecimals: q.fromDecimals, toDecimals: q.toDecimals, kind: q.kind };
   },
@@ -1977,7 +2045,7 @@ const uiActions = {
     const c = reader(n);
     await quantumGenesis(n, c);
     // every derivation a release has used: the newest vault that exists is shown, the others are listed
-    const [list, payerBalance, fees] = await Promise.all([quantumVaults(c, w.mnemonic, n), c.getBalance({ address }), c.estimateFeesPerGas().catch(() => ({}))]);
+    const [list, payerBalance, fees] = await Promise.all([quantumVaults(c, w, n), c.getBalance({ address }), c.estimateFeesPerGas().catch(() => ({}))]);
     const shownVault = quantumPick(list);
     const v = shownVault.v;
     const others = list.filter((x) => x.deployed && x !== shownVault).map((x) => x.v.address);
@@ -2022,7 +2090,7 @@ const uiActions = {
       if (!w) throw new Error(QUANTUM_PHRASE);
       const c = reader(n);
       await quantumGenesis(n, c);
-      const v = quantumVault(w.mnemonic, n);
+      const v = quantumVault(w, n);
       if (args && args.vault !== undefined && !same(args.vault, v.address)) throw new Error('The selected account changed while you were reviewing: this is another vault. Nothing was sent.');
       const code = await c.getCode({ address: v.address });
       if (code && code !== '0x') return { address: v.address, hash: null, already: true };
@@ -2142,6 +2210,7 @@ const uiActions = {
       return { vault: vaultPart, account: { hash } };
     } catch (e) {
       if (!vaultPart) throw e;
+      if (e instanceof SentUnsure) throw new SentUnsure(n, e.hash, `The vault part was sent (${vaultPart.hash.slice(0, 10)}…). The network did not answer for the account part (${e.hash.slice(0, 10)}…), so it may have been sent too. It is in Activity as pending: look there before you send it again, or it could be paid twice.`);
       return { vault: vaultPart, account: null, accountError: `${e.message || e}`.slice(0, 200) };
     }
   },
@@ -2452,6 +2521,7 @@ const uiActions = {
     });
     let out;
     let told = null; // what only the user is told, when the site gets less
+    const sent = {}; // sent.unsure: the network's answer was lost (SentUnsure); the site has the hash, the user is told
     // a transaction or a token is bound to the network the site asked on: if the wallet is on another one now, nothing is sent or
     // added there. A request without a network (none should exist) is treated the same way.
     const moved = (p.kind === 'tx' || p.kind === 'watch' || p.kind === 'private' || p.kind === 'pqSafe') && p.payload.network !== l.network;
@@ -2539,7 +2609,7 @@ const uiActions = {
           const tx = dappTx(p.payload.tx, address, netOf(l));
           const d = describeLocal(tx);
           await ownVaultInTx(netOf(l), tx);
-          out = { result: await sendFrom(account, netOf(l), tx, maxFee, at) };
+          out = { result: await sendFrom(account, netOf(l), tx, maxFee, at).catch(orUnsure(sent)) };
           if (d && !d.permit2 && !d.owner && (d.action === 'approve' || (d.action === 'approveAll' && d.approved))) {
             const who = address.toLowerCase();
             const byNet = (l.approvals[l.network] = l.approvals[l.network] || {});
@@ -2551,12 +2621,14 @@ const uiActions = {
       } catch (e) {
         // nothing was signed: the request stays, with the new fee on the screen
         if (e instanceof FeeMoved) { keep = true; await done(); throw e; }
+        if (e instanceof SentUnsure) sent.unsure = e;
         out = E.internal(e.shortMessage || e.message || 'The request failed.');
       }
     }
     await done();
     toRequester(p, { type: 'oys-rpc-result', id: p.reqId, ...out });
     if (approve && p.kind === 'connect' && out.result) toRequester(p, { type: 'oys-event', event: 'accountsChanged', data: null });
+    if (sent.unsure) return { error: sent.unsure.message, unsure: sent.unsure.unsure, result: out.result || null };
     if (told && told.secret) return { error: null, result: null }; // the signature that opens the history goes to the app alone
     return { error: (told && told.error) || (out.error ? out.error.message : null), result: out.result || null, ...(told && told.done ? { done: told.done } : {}) };
   },
@@ -2633,11 +2705,15 @@ const uiActions = {
     const n = reviewedNet(l, { network }, true);
     return { hash: await sendFrom(account, n, revokeCall({ kind: kind === 'all' ? 'all' : 'token', token, spender }), needShownFee(maxFee)) };
   },
+  // in line with ask(): a request that came while the window was closing itself was written down, found the window still there, and
+  // then waited without any window
   async closing() {
-    const s = await session();
-    if (Object.keys(s.pending).some((id) => !atWork.has(id))) return { stay: true };
-    await S.set({ windowId: null });
-    return { stay: false };
+    return inLine(async () => {
+      const s = await session();
+      if (Object.keys(s.pending).some((id) => !atWork.has(id))) return { stay: true };
+      await S.set({ windowId: null });
+      return { stay: false };
+    });
   },
   async reset({ confirm }) {
     if (confirm !== 'RESET') throw new Error('Type RESET to confirm.');
@@ -2655,6 +2731,7 @@ const uiActions = {
       mail.forget();
       await L.clear();
       await S.clear();
+      locks++;
       quantumCache.clear();
       priv.clear();
       // what lock() forgets goes here too: the BIP-39 seeds and ML-DSA keys of the erased phrases, and the hybrid-account answers
@@ -2687,7 +2764,7 @@ const ask = (kind, origin, tabId, reqId, payload, documentId) => inLine(async ()
   let open = false;
   if (s.windowId != null) {
     try {
-      await chrome.windows.update(s.windowId, { focused: true });
+      await chrome.windows.update(s.windowId, { focused: true, state: 'normal' }); // also when it was minimised
       open = true;
     } catch {
       open = false;
@@ -2845,7 +2922,7 @@ async function handleRpc(msg, sender) {
       // a sign-in text of another site (0.9.2): refused for the sites of OysBio, said in red for the others
       // an enrolled address signs nothing off chain for a site (8.9), except the fixed key texts of the chat, the private
       // balance and OysBio Mail, word for word, for itself, from the sites allowed to ask for them (core/own-keys.js, 8.12)
-      if (address && !siteKeyTextOnly(h, ct, address, mt) && (await pqRefuses({ address }, n))) return ask('pqRefused', origin, tabId, msg.id, { method, network: n.key, who: address.toLowerCase(), text: refusalText(origin.replace(/^https?:\/\//, '')) }, sender.documentId);
+      if (address && !siteKeyTextOnly(h, ct, address, mt) && (await pqRefusesSoon({ address }, n))) return ask('pqRefused', origin, tabId, msg.id, { method, network: n.key, who: address.toLowerCase(), text: refusalText(origin.replace(/^https?:\/\//, '')) }, sender.documentId);
       const signIn = signInProblem(text != null ? text : raw, origin);
       if (signIn && signIn.refuse) return rpcError(4100, signIn.refuse);
       return ask('sign', origin, tabId, msg.id, { data, text, hidden, ...(signIn ? { signIn } : {}), who: h && !h.claim ? h.owner : ct && ct.owner ? ct.owner : mt && mt.owner ? mt.owner : isAddress(String(who || '')) ? who.toLowerCase() : null, ...(h ? (h.claim ? { claim: { until: h.until } } : h.shielded ? { shielded: true, chainId: h.chainId } : { history: true }) : {}) }, sender.documentId);
@@ -2865,7 +2942,7 @@ async function handleRpc(msg, sender) {
       if (address && signer && signer !== address.toLowerCase()) return E.unauthorized();
       // an enrolled address signs nothing off chain; a Safe transaction can be approved on chain instead (section 8.9).
       // The one exception is the private pool unlock of the OysBio pages, a seed that no contract checks (8.12)
-      if (address && !sitePoolUnlockOnly(typed, origin) && (await pqRefuses({ address }, n))) {
+      if (address && !sitePoolUnlockOnly(typed, origin) && (await pqRefusesSoon({ address }, n))) {
         const d = typedDecision(typed);
         if (d.kind !== 'safe') return ask('pqRefused', origin, tabId, msg.id, { method, network: n.key, who: address.toLowerCase(), text: refusalText(origin.replace(/^https?:\/\//, '')) }, sender.documentId);
         let fee = null;
@@ -2931,7 +3008,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       .then(() => (PASSIVE.has(msg.action) ? null : touch()))
       .then(() => fn(msg.args || {}))
       .then((r) => respond({ ok: true, ...r }))
-      .catch((e) => respond({ error: e.shortMessage || e.message || 'Something went wrong.' }));
+      .catch((e) => respond({ error: e.shortMessage || e.message || 'Something went wrong.', ...(e instanceof SentUnsure ? { unsure: e.unsure } : {}) }));
     return true;
   }
   if (msg.type === 'oys-rpc') {

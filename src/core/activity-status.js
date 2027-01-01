@@ -50,6 +50,29 @@ export async function lookUp(list, read, { now = Date.now(), first } = {}) {
   return changes;
 }
 
+// ---- the answer to a broadcast (0.10.27) ----
+// The answer can be lost although the node took the transaction (a timeout, a dropped connection, a gateway that gave up). What the
+// error of eth_sendRawTransaction says:
+//   'known'    the node already holds this very transaction
+//   'stale'    the nonce is used: by another transaction, or by this one when it came through on an earlier way
+//   'refused'  the node looked at it and said no
+//   'lost'     nobody said no: it may have been taken. Whatever cannot be told apart counts as lost
+const KNOWN = /already known|\bknown transaction|alreadyknown|transaction already (imported|exists)|already in (the )?(mem|tx)?pool/i;
+const STALE = /nonce (is )?too low|nonce.{0,40}already (been )?used|oldnonce/i;
+const SAID_NO = /insufficient (funds|balance)|underpriced|intrinsic gas|nonce too high|exceeds? .{0,30}(gas|limit|cap|size)|less than block base fee|invalid (sender|signature|chain ?id)|not supported|pool is full|reverted|rate limit|too many requests/i;
+const NO_ANSWER = /timed?[ -]?out|deadline|upstream|gateway|unavailable|respon[sd]|connect|socket|network|reset|overload|busy|internal|cancell?ed|abort|\beof\b|try again/i;
+export function sendErrorKind(e) {
+  let code = null, status = null, text = '';
+  for (let x = e, i = 0; x && typeof x === 'object' && i < 10; x = x.cause, i++) {
+    if (x.name === 'RpcRequestError') { code = Number(x.code); text = String(x.details || ''); } else if (x.name === 'HttpRequestError') { status = Number(x.status) || null; text = String(x.details || ''); }
+  }
+  if (KNOWN.test(text)) return 'known';
+  if (STALE.test(text)) return 'stale';
+  if (SAID_NO.test(text)) return 'refused';
+  if (code !== null) return !text || code === -32603 || NO_ANSWER.test(text) ? 'lost' : 'refused';
+  return status >= 400 && status < 500 && status !== 408 ? 'refused' : 'lost';
+}
+
 // The list with the changes of a look; entries written or removed meanwhile stay as they are.
 export function withChanges(list, changes) {
   return (Array.isArray(list) ? list : []).map((e) => (e && changes.has(keyOf(e)) ? { ...e, ...changes.get(keyOf(e)) } : e));

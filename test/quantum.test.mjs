@@ -786,7 +786,7 @@ test('QV-4, QV-5, QV-7: the screens claim no verified contract, name the vault n
   assert.match(map, /derivationsFor\(k, QUANTUM_NETWORKS\[k\]\.genesis\)/);
   assert.match(map, /if \(ownVaults\.key !== key\)/, 'derived once per set of phrases');
   // a site's transaction (and the recipient of a token transfer in it) is checked too
-  assert.match(bg, /await ownVaultInTx\(netOf\(l\), tx\);\n\s+out = \{ result: await sendFrom\(account, netOf\(l\), tx, maxFee, at\) \};/);
+  assert.match(bg, /await ownVaultInTx\(netOf\(l\), tx\);\n\s+out = \{ result: await sendFrom\(account, netOf\(l\), tx, maxFee, at\)\.catch\(orUnsure\(sent\)\) \};/);
 });
 
 test('QV-9: a new RPC for a vault network checks its genesis again', () => {

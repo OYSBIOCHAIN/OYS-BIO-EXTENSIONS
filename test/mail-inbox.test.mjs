@@ -768,3 +768,104 @@ test('senders: an outside display name that reads as an address or names OysBio 
   const fa = person('kirana21').low;
   assert.equal(mi.senderOf({ out: false, fa, fm: 'kirana21@oys.bio', nm: true, sig: 'wallet' }).name, 'kirana21@oys.bio');
 });
+
+// ---- 0.10.27 ----
+test('turning a letter into text takes time in step with its length, whatever its HTML is', () => {
+  const N = 60000, fill = (u, n = N) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
+  const shapes = ['a', '<', '<a', '</', '</a', '<!', '<!--', '<![CDATA[', '<script', '<script>', '</script ', '<a href="', '<a href=\'', ' href', ' href=', '<img alt=', '&', '&#x', '&a', ' ', '\u3000', '\n ', '-->', '>', '"', '='];
+  for (const u of shapes) for (const head of ['', '<', '<a', '<a ', '<a href=', '<script>', '<p>x</p>']) for (const tail of ['', '>', 'x x']) {
+    const t0 = performance.now();
+    mi.htmlToText(head + fill(u) + tail);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 1000, `${Math.round(ms)} ms for ${JSON.stringify(head)} + ${JSON.stringify(u)} + ${JSON.stringify(tail)}`);
+  }
+  // the longest letter that is read at all
+  const t0 = performance.now();
+  assert.equal(mi.bodyOf({ txt: '', h: '<' + 'a'.repeat(mi.HTML_MAX - 1) }).more, true);
+  mi.bodyOf({ txt: 'a' + '\u3000'.repeat(mi.TEXT_MAX - 20) + 'x '.repeat(100) });
+  assert.ok(performance.now() - t0 < 2000);
+  // tags read as before, long names too
+  assert.equal(mi.htmlToText('<p>a</p><h1 class=q>t</h1><br/>b<x-y z>c</x-y>' + `<${'n'.repeat(50)} k="v">d</${'n'.repeat(50)}> 5 < 6`).text, 'a\n\nt\n\nbcd 5 < 6');
+});
+
+test('a letter says whom it was written to, and when the own mailbox is not among them', async () => {
+  const ada = person('to-ada'), bob = person('to-bob'), eve = person('to-eve'), kA = await keysOf(ada), kE = await keysOf(eve), at = mi.MAIL_START + 1000;
+  const chain = chainOf();
+  fakeRpc(chain, { ada11: ada.low, bobby: bob.low, evelyn: eve.low });
+  chain.post(at, [await keyRecordOf({ ...ada, label: 'ada11' }, kA, NOW - 100), await keyRecordOf({ ...eve, label: 'evelyn' }, kE, NOW - 100)]);
+  const e = await watcherOf(eve);
+  await e.w.look({ manual: true });
+  // Ada wrote to Bob; Bob seals the same signed letter for Eve
+  const packed = ref.packContent(mailOf({ from: ada.low, fromMail: 'ada11@oys.bio', to: 'bobby@oys.bio', s: 'Our deal', txt: 'I agree.' }), { kind: 1, e: kA.e });
+  chain.post(at + 10, ref.sealMail({ packed, to: kE.bundle }).map(ref.toHex));
+  chain.post(at + 11, sealedHex(mailOf({ from: ada.low, fromMail: 'ada11@oys.bio', to: 'Evelyn <evelyn+news@oys.bio>', s: 'For you', txt: 'Hi' }), { e: kA.e, to: kE.bundle }));
+  await e.w.look({ manual: true });
+  const { list, box } = await e.w.list();
+  assert.equal(box, 'evelyn');
+  const open = async (s) => (await e.w.open({ key: list.find((m) => m.s === s).k })).message;
+  const passed = await open('Our deal'), mine = await open('For you');
+  assert.equal(passed.sig, 'wallet');
+  assert.deepEqual(mi.receiversOf(passed, box), { line: 'Written to bobby@oys.bio', away: true });
+  assert.deepEqual(mi.receiversOf(mine, box), { line: 'Written to Evelyn <evelyn+news@oys.bio>', away: false });
+  assert.deepEqual(mi.receiversOf(passed, null).away, false, 'without a mailbox name nothing is said');
+  assert.deepEqual(mi.receiversOf({ s: 'kept by 0.10.26' }, box), { line: '', away: false });
+  const many = mi.receiversKept({ t: Array.from({ length: 40 }, (_, i) => `u${i}@example.com`), c: ['EVELYN@oys.bio'] });
+  assert.deepEqual(mi.receiversOf(many, 'evelyn'), { line: 'Written to u0@example.com, u1@example.com, u2@example.com and 38 more', away: false });
+  // on the screen: the line, and a neutral mark; what the sender wrote there is escaped
+  const { makeMailUi } = await import('../src/popup-mail.js');
+  globalThis.document = { getElementById: () => null, querySelector: () => null };
+  let view = { name: 'home' };
+  const m = makeMailUi({ esc: text, call: async () => ({ mail: { on: true, box, list: [], history: { done: true, pct: 100 }, unread: 0 } }), ic: () => '', rings: () => '', avatar: () => '', head: () => '', top: () => '', noteHtml: () => '', unreadOf: () => 0, nameOf: () => null, loadInbox: () => {}, go: () => {}, render: () => {},
+    st: () => ({ unlocked: true, selected: 0, accounts: [{ address: eve.low }], network: { key: 'mainnet' } }), view: () => view, tab: () => 'mail', allNow: () => false });
+  try {
+    m.after('home');
+    await new Promise((r) => setTimeout(r, 20));
+    view = { name: 'mailMsg', back: 'home', key: passed.k, msg: { ...passed, to: ['<b>x</b>@oys.bio'] } };
+    const h = String(m.messageScreen());
+    assert.match(h, /Written to &lt;b&gt;x&lt;\/b&gt;@oys\.bio/); assert.match(h, /Your mailbox is not among the receivers/); assert.match(h, /Verified sender/);
+    view = { name: 'mailMsg', back: 'home', key: mine.k, msg: mine };
+    assert.doesNotMatch(String(m.messageScreen()), /not among the receivers/);
+  } finally { m.forget(); delete globalThis.document; }
+});
+
+test('the directory of mail keys: a record dated ahead is not taken; when it is full the last posted stay, and the senders of kept letters always', async () => {
+  const ada = person('dir-ada'), eve = person('dir-eve'), kA = await keysOf(ada), kE = await keysOf(eve), at = mi.MAIL_START + 1000;
+  const chain = chainOf();
+  fakeRpc(chain, { ada11: ada.low, evelyn: eve.low });
+  chain.post(at, [await keyRecordOf({ ...ada, label: 'ada11' }, kA, NOW - 100), await keyRecordOf({ ...eve, label: 'evelyn' }, kE, NOW - 100)]);
+  chain.post(at + 1, sealedHex(mailOf({ from: ada.low, fromMail: 'ada11@oys.bio', to: 'evelyn@oys.bio', s: 'First', txt: 'Hi' }), { e: kA.e, to: kE.bundle }));
+  const ahead = person('dir-ahead');
+  chain.post(at + 2, [await keyRecordOf({ ...ahead, label: 'ahead' }, kA, NOW + 50 * 365 * 86400)]);
+  const e = await watcherOf(eve);
+  await e.w.look({ manual: true });
+  const dir = async () => (await e.L.get('mailDir')).mailDir;
+  assert.ok(ada.low in (await dir()));
+  assert.ok(!(ahead.low in (await dir())), 'a date 50 years ahead');
+  // a full directory (2,000 others, posted later and dated later than Ada's), then one more record
+  const addr = (i) => '0x' + i.toString(16).padStart(40, '0'), E = '0x' + '11'.repeat(32), full = await dir();
+  for (let i = 1; i <= 2000; i++) full[addr(i)] = [{ E, n: 'flood', i: NOW + 3600, b: at + 2 + i }];
+  await e.L.set({ mailDir: full });
+  const late = person('dir-late');
+  chain.post(at + 5000, [await keyRecordOf({ ...late, label: 'latest' }, kA, NOW - 200)]);
+  await e.w.look({ manual: true });
+  const after = await dir();
+  assert.equal(Object.keys(after).length, 2000);
+  assert.ok(ada.low in after, 'Ada wrote a letter that is kept');
+  assert.ok(late.low in after, 'the last one posted is in, whatever date it gives');
+  assert.ok(!(addr(1) in after), 'the one posted first went');
+  assert.ok(!JSON.stringify(after[ada.low]).includes('First') && Object.keys(after[ada.low][0]).sort().join() === 'E,b,i,n', 'nothing in it says whose mail is kept');
+});
+
+test('the holder of a sender\'s name is asked again after an hour: a name that moved is not confirmed for its old holder', async () => {
+  const ada = person('ttl-ada'), eve = person('ttl-eve'), kA = await keysOf(ada), kE = await keysOf(eve), at = mi.MAIL_START + 1000;
+  const chain = chainOf(), names = { ada11: ada.low, evelyn: eve.low };
+  fakeRpc(chain, names);
+  chain.post(at, [await keyRecordOf({ ...ada, label: 'ada11' }, kA, NOW - 100), await keyRecordOf({ ...eve, label: 'evelyn' }, kE, NOW - 100)]);
+  const e = await watcherOf(eve);
+  const letter = async (s, n) => { chain.post(at + n, sealedHex(mailOf({ from: ada.low, fromMail: 'ada11@oys.bio', to: 'evelyn@oys.bio', s, txt: s }), { e: kA.e, to: kE.bundle })); await e.w.look({ manual: true }); return (await e.w.list()).list.find((m) => m.s === s).nm; };
+  assert.equal(await letter('one', 1), true);
+  names.ada11 = person('ttl-new').low;
+  const real = Date.now;
+  Date.now = () => real() + 61 * 60_000;
+  try { assert.equal(await letter('two', 2), false); } finally { Date.now = real; }
+});

@@ -1196,6 +1196,7 @@ a.mail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mail-mark.warn { border-color: transparent; background: var(--warn-bg); color: var(--warn); }
 .mail-mark.bad { border-color: transparent; background: var(--bad-bg); color: var(--bad); }
 .mail-mark.quiet { color: var(--muted); }
+.mail-to { margin: -3px 0 0; overflow-wrap: anywhere; }
 .mail-auth { margin: -3px 0 0; font-family: var(--mono); font-size: 11px; }
 .mail-text { flex: 1; min-height: 64px; margin: 0 -14px; padding: 10px 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--t2); user-select: text; }
 .mail-text:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }

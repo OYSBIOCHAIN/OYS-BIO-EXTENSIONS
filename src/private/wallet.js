@@ -19,9 +19,13 @@ export async function ui(action, args = {}) {
   let r;
   try { r = await chrome.runtime.sendMessage({ type: 'oys-ui', action, args }); } catch { r = null; }
   if (!r) throw new Error('OysBio Wallet did not answer. Load this page again.');
-  if (r.error) throw new Error(r.error);
+  // unsure: the network's answer to a send was lost (0.10.27); the hash goes with the error
+  if (r.error) throw Object.assign(new Error(r.error), r.unsure ? { hash: r.unsure.hash } : {});
   return r;
 }
+// A send whose answer was lost may be out: the page gets its hash and waits for the block, as for every send. When none comes, the
+// page says so and does not offer to send it again.
+const followed = (e) => { if (e.hash) return { hash: e.hash }; throw e; };
 // The wallet locks itself some minutes after it was last used. Working on this page is use, and so is a proof that is being made: a long list
 // is paid with many of them, one after the other, and a wallet that locks in the middle would close the page and forget the rest of the list.
 // Asking for the state is what the background counts; it locks first when the time is already over.
@@ -62,10 +66,13 @@ export async function connect() {
   return wallet.account;
 }
 export const ensureChain = async () => NET;
+// this page has a network of its own and reads through it: the wallet may be on another one
+export const network = async () => NET;
 
 const at = () => ({ network: NET.key, owner: wallet.account });
 const isChatText = (hex) => { try { return hexToString(hex).startsWith('OysBio Chat key\n'); } catch { return false; } };
 export async function rpcCall(method, params) {
+  if (method === 'eth_chainId') return `0x${NET.chainId.toString(16)}`;
   if (method === 'personal_sign') return (await ui(isChatText(params[0]) ? 'ctText' : 'pvText', { ...at(), owner: params[1], data: params[0] })).signature;
   return (await ui('pvRead', { network: NET.key, method, params })).result;
 }
@@ -104,7 +111,7 @@ async function chatTransaction({ data, value = 0n }) {
       : q.public ? 'Anyone can read it, forever.' : 'Addresses public, text private.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
-  return (await ui('ctSend', { network: NET.key, owner, data, value: v.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
+  return (await ui('ctSend', { network: NET.key, owner, data, value: v.toString(), maxFee: q.maxFee }).catch(followed)).hash; // the fee shown bounds it
 }
 async function vaultPayment({ value }) {
   const owner = wallet.account, q = await ui('pvAddQuote', { ...at(), value: value.toString() });
@@ -115,7 +122,7 @@ async function vaultPayment({ value }) {
     note: 'Your address and the amount are public.',
   });
   if (!yes) throw new Error('You cancelled. Nothing was sent.');
-  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee })).hash; // the fee shown bounds it
+  return (await ui('pvAdd', { network: NET.key, owner, value: value.toString(), maxFee: q.maxFee }).catch(followed)).hash; // the fee shown bounds it
 }
 export async function waitForReceipt(hash, { isStopped = () => false } = {}) {
   for (let i = 0; i < 60 && !isStopped(); i++) {

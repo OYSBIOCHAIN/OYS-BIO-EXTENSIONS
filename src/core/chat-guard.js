@@ -48,7 +48,7 @@ export function chatTextRequest(data, origin) {
 // A call of the chat contract that the wallet's chat page may send: -> { kind: 'key' | 'message', to, public, value } or throws.
 export function chatCall(chainId, data, value = '0') {
   if (!CHAT[chainId]) throw new Error('OysBio Chat runs on OysBio Chain and its Testnet only.');
-  if (!isHex(data) || data.length > 2 + 2 * (4 + 32 * 4 + MOST_DATA)) throw new Error('This is not a message of OysBio Chat. Nothing was sent.');
+  if (!isHex(data) || data.length % 2 || data.length > 2 + 2 * (4 + 32 * 4 + MOST_DATA)) throw new Error('This is not a message of OysBio Chat. Nothing was sent.');
   const v = /^\d{1,30}$/.test(String(value)) ? BigInt(value) : -1n;
   if (v < 0n) throw new Error('The amount cannot be read. Nothing was sent.');
   let call;

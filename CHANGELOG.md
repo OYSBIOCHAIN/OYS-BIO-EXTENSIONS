@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.27 — 2027-01-02
+
+- Stricter check of transaction data and of typed data in requests of sites: bytes that are not whole are refused before anything is shown. Tests: test/requests.test.mjs.
+- When the network does not answer a send, the wallet asks for the transaction by its hash. If the network has it, it is sent like any other. If nobody can tell, it stands in Activity as pending, and a screen says that it may have been sent and should not be sent again before a look there; a site gets the hash. A refusal of the network is an error, as before. One path for every transaction, also with hybrid signatures, from the vault, in a swap, on the bridge, and in Chat and Private. Tests: test/requests.test.mjs, test/pq-account.test.mjs, test/fv3-audit.test.mjs.
+- Email: long messages are turned into text faster, and texts in requests of sites are read faster. Tests: test/mail-inbox.test.mjs, test/private-tx.test.mjs.
+- Email: a message says whom it was written to, and when your mailbox is not among the receivers. Tests: test/mail-inbox.test.mjs.
+- Email: the list of public mail keys takes no record with a date in the future and always keeps the keys of the senders of your messages. The holder of a sender's name is read again after an hour, not after a day. Tests: test/mail-inbox.test.mjs.
+- Chat: the list, a quote, a reply and copied text say when the sender of a message is not proved, as the open chat does.
+- Locking the wallet also ends work that was waiting for the network: no key is made after the lock. Tests: test/pq-account.test.mjs.
+- Activity on OysBio Chain also shows what this account sent and no block holds yet, above the list of the explorer.
+- The dependency ws, which is not part of the built extension, is 8.23.4.
+- The window of a request takes the width it gets. Its frame makes it narrower than the popup, so on Windows the right edge was cut.
+- A request that came at the moment in which the window closed itself was written down but stayed without a window. Closing and asking now run one after the other. The look whether an address uses hybrid signatures waits 2 seconds at most before the window opens (it is made again, in full, before anything is signed), and a minimised window is brought back. Tests: test/approval-window.test.mjs (new).
+- src/core/pins.js is again the app's registry byte for byte (entries of app pages that the wallet's own screens do not use).
+- No new permission and no new host.
+
 ## 0.10.26 — 2026-12-29
 
 - Two windows: a payment, a swap, a Revoke, a connection and a signature are bound to the account that the window showed. When another account was chosen in a second window, nothing is signed, the request stays, and the approval window is drawn again. Tests: test/fv3-window.test.mjs, test/fv3-audit.test.mjs (new).

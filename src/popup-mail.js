@@ -4,7 +4,7 @@
 // What a letter became in OysBio Mail (read, starred, in Trash, deleted) comes with the background's answer (mail-sync.js), and
 // letters can be marked read or unread, starred, deleted (moved to Trash, with Undo) and moved back: one from the menu of its row
 // or from the open letter, several at once after Select. A change shows at once; the background keeps it and sends it.
-import { MAIL_SITE, textHtml, senderOf, sizeWords, authWords } from './core/mail-inbox.js';
+import { MAIL_SITE, textHtml, senderOf, receiversOf, sizeWords, authWords } from './core/mail-inbox.js';
 import { FIELD_OF, ID_RE, IDS_MAX } from './core/mail-sync.js';
 import { html, joinHtml, setHTML } from './core/safe-html.js';
 
@@ -199,9 +199,10 @@ export function makeMailUi(h) {
       <section class="card mail-msg">${v.err ? stateHtml('alert', 'This message did not open', v.err, '', 'mail-open-error') : html`<div class="skeleton"></div><div class="skeleton tall"></div>`}</section>
       <div class="row"><button class="btn ghost" data-act="mail-back" type="button">Back</button></div></div>`;
     }
-    const m = v.msg, who = senderOf(m);
+    const m = v.msg, who = senderOf(m), mine = ours(), got = receiversOf(m, mine && mine.box);
     const marks = [...who.marks];
     if (!m.out && m.sig === 'wallet' && m.nm) marks.unshift({ text: 'Verified sender', tone: 'ok' });
+    if (got.away) marks.push({ text: 'Your mailbox is not among the receivers', tone: 'quiet' });
     if (m.out && m.sig === 'gateway') marks.push({ text: 'Delivered by OysBio Mail', tone: 'quiet' });
     const notes = [];
     if (m.from === 'html') notes.push('Shown as plain text.');
@@ -213,6 +214,7 @@ export function makeMailUi(h) {
     <div class="head">${back}<div class="grow"><h1 class="mail-subject" title="${h.esc(subjectOf(m))}">${h.esc(subjectOf(m))}</h1></div>${actsHtml(v.key)}</div>
     <section class="card mail-msg" aria-label="Message">
       <div class="mail-from">${avOf(m)}<span class="grow"><b>${h.esc(who.name)}</b>${who.address ? html`<span class="small muted mail-addr">${h.esc(who.address)}</span>` : ''}</span><span class="small muted mail-date">${h.esc(fullWhen(m.d))}</span></div>
+      ${got.line ? html`<p class="small muted mail-to">${h.esc(got.line)}</p>` : ''}
       ${marks.length ? html`<div class="mail-marks">${marks.map((x) => html`<span class="mail-mark ${h.esc(x.tone)}">${h.esc(x.text)}</span>`)}</div>` : ''}
       ${m.out && m.auth ? html`<p class="small muted mail-auth" title="The sender checks OysBio Mail saw">${h.esc(authWords(m.auth))}</p>` : ''}
       <div class="mail-text" id="mail-text" tabindex="0" data-test="mail-text">${textHtml(text)}</div>

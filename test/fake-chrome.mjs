@@ -40,7 +40,7 @@ export const server = http.createServer((q, r) => {
       const gp = typeof chain.gasPrice === 'function' ? chain.gasPrice() : chain.gasPrice;
       const A = { eth_chainId: '0x110a5', eth_blockNumber: '0x10', eth_getTransactionCount: '0x' + (chain.nonce ? chain.nonce() : 1).toString(16), eth_estimateGas: '0x5208', eth_gasPrice: '0x' + gp.toString(16), eth_maxPriorityFeePerGas: '0x1', eth_getBalance: '0x' + (10n ** 24n).toString(16), eth_getCode: chain.code };
       let result = A[m.method];
-      if (chain.answer) { const a = await chain.answer(m); if (a !== undefined) return a && a.error ? { jsonrpc: '2.0', id: m.id, error: a.error } : { jsonrpc: '2.0', id: m.id, result: a }; }
+      if (chain.answer) { const a = await chain.answer(m); if (a && a.drop) return a; if (a !== undefined) return a && a.error ? { jsonrpc: '2.0', id: m.id, error: a.error } : { jsonrpc: '2.0', id: m.id, result: a }; }
       if (m.method === 'eth_getBlockByNumber') result = { number: '0x10', hash: '0x' + '1'.repeat(64), parentHash: '0x' + '0'.repeat(64), baseFeePerGas: '0x' + gp.toString(16), gasLimit: '0x1c9c380', gasUsed: '0x0', timestamp: '0x1', transactions: [], difficulty: '0x1', extraData: '0x', logsBloom: '0x', miner: '0x' + '0'.repeat(40), mixHash: '0x' + '0'.repeat(64), nonce: '0x0', receiptsRoot: '0x' + '0'.repeat(64), sha3Uncles: '0x' + '0'.repeat(64), size: '0x1', stateRoot: '0x' + '0'.repeat(64), transactionsRoot: '0x' + '0'.repeat(64), uncles: [] };
       if (m.method === 'eth_call') { result = chain.call(m.params[0]); if (result && result.error) return { jsonrpc: '2.0', id: m.id, error: result.error }; }
       if (chain.answer) { const x = await chain.answer(m); if (x !== undefined) return { jsonrpc: '2.0', id: m.id, result: x }; }
@@ -49,6 +49,7 @@ export const server = http.createServer((q, r) => {
       return { jsonrpc: '2.0', id: m.id, result: result === undefined ? null : result };
     };
     const j = JSON.parse(b); const out = Array.isArray(j) ? await Promise.all(j.map(one)) : await one(j);
+    if ([].concat(out).some((x) => x.drop)) return r.destroy(); // { drop: true }: the connection ends without an answer
     r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(out));
   });
 });

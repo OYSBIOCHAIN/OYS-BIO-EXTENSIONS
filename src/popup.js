@@ -20,7 +20,8 @@ new MutationObserver(() => requestAnimationFrame(() => { for (const p of app.que
 const approveMode = new URLSearchParams(location.search).has('approve');
 // the whole wallet in Chrome's side panel (0.10.4): the same screens, the height of the browser; Private and Chat stay in the panel too
 const inPanel = new URLSearchParams(location.search).get('in') === 'panel';
-if (inPanel) document.documentElement.classList.add('in-panel');
+// the window of a request has a frame, so it is narrower than the popup: it takes the width it gets, as the side panel does
+if (inPanel || approveMode) document.documentElement.classList.add('in-panel');
 const canPanel = !inPanel && !approveMode && !!(globalThis.chrome && chrome.sidePanel && chrome.sidePanel.open);
 let panelWindow = null; // known before the click: the side panel opens only within the click itself
 if (canPanel) chrome.windows.getCurrent().then((w) => { panelWindow = w.id; }).catch(() => {});
@@ -146,7 +147,8 @@ let seen;
 const shown = () => seen || chosen();
 async function call(action, args) {
   const r = await chrome.runtime.sendMessage({ type: 'oys-ui', action, args });
-  if (!r || r.error) throw new Error(r ? r.error : 'The wallet did not answer.');
+  // unsure: the network's answer to a send was lost (0.10.27): fail() shows a screen that offers no second send
+  if (!r || r.error) throw Object.assign(new Error(r ? r.error : 'The wallet did not answer.'), r && r.unsure ? { unsure: { ...r.unsure, text: r.error } } : {});
   return r;
 }
 
@@ -427,9 +429,12 @@ const STATE_TAG = {
 };
 function localRow(t) {
   const s = activityState(t);
-  const tag = STATE_TAG[s];
+  const tag = s === 'pending' && t.unsure ? ['', 'Pending', 'The network did not answer when it was sent. It may be on its way: look before you send it again.'] : STATE_TAG[s];
   return html`<a class="item" ${st.network.explorer ? html`href="${esc(httpUrl(`${st.network.explorer}/tx/${t.hash}`))}" target="_blank" rel="noreferrer"` : ''}><span class="fi${s === 'failed' ? ' failed' : ''}">${ic('send')}</span><span class="grow"><span>${t.data ? 'Contract call' : 'Sent'}${tag ? html` <span class="tag st${tag[0]}" title="${tag[2]}">${tag[1]}</span>` : ''}</span><span class="small muted">${t.to ? html`to ${esc(short(t.to))}` : ''} · ${esc(ago(t.at))}</span></span><span class="amount${s === 'failed' ? ' muted' : ''}">-${esc(units(t.value))}</span></a>`;
 }
+// On OysBio Chain the list is the explorer's. What this account sent and no block holds yet stands above it (0.10.27): an hour as
+// pending, then a day as not confirmed.
+const waitingRows = (rows, me) => (st.activity || []).filter((t) => same(t.from, me) && ['pending', 'unconfirmed'].includes(activityState(t)) && Date.now() - Number(t.at) < 86400000 && !rows.some((r) => same(r.hash, t.hash)));
 function activityHtml() {
   const me = st.accounts[st.selected].address;
   if (feed === null) return html`<div class="skeleton"></div><div class="skeleton"></div>`;
@@ -438,8 +443,9 @@ function activityHtml() {
     if (!st.activity.length) return empty('clock', feed.local ? html`What you send from this wallet on ${esc(st.network.name)} appears here.` : 'The explorer is not reachable right now.');
     return joinHtml(st.activity.map(localRow), '');
   }
-  if (!rows.length) return empty('clock', 'Your transactions appear here.');
-  return joinHtml(rows.map((t) => {
+  const waiting = waitingRows(rows, me);
+  if (!rows.length && !waiting.length) return empty('clock', 'Your transactions appear here.');
+  return joinHtml(waiting.map(localRow).concat(rows.map((t) => {
     const out = same(t.from, me);
     const other = out ? t.to : t.from;
     let title, amount;
@@ -451,7 +457,7 @@ function activityHtml() {
       amount = BigInt(t.value) === 0n ? '' : html`${out ? '-' : '+'}${esc(units(t.value))} ${esc(st.network.symbol)}`;
     }
     return html`<a class="item" href="${esc(httpUrl(`${st.network.explorer}/tx/${t.hash}`))}" target="_blank" rel="noreferrer"><span class="fi ${t.ok ? (out ? '' : 'in') : 'failed'}">${ic(t.kind === 'tx' && t.method ? 'code' : out ? 'send' : 'receive')}</span><span class="grow"><span>${title}${t.ok ? '' : ' · failed'}</span><span class="small muted">${other ? html`${out ? 'to ' : 'from '}${esc(short(other))} · ` : ''}${esc(ago(t.at))}</span></span><span class="amount ${out ? '' : 'plus'}">${amount}</span></a>`;
-  }), '');
+  })), '');
 }
 const listHtml = () => (allNow() ? allListHtml() : tab === 'nfts' && st.network.oysbio ? nftsHtml() : tab === 'chat' && st.network.oysbio ? chatTabHtml() : tab === 'mail' && mailUi.tabbed() ? mailUi.homeHtml() : tab === 'activity' ? activityHtml() : tokensHtml());
 
@@ -2041,6 +2047,18 @@ const screens = {
   },
 
   // the outcome: "sent" only with a receipt that enough validators signed
+  // the network's answer to a send was lost, or its receipt has not come (0.10.27): what is known, and no way to send from here
+  unsure: () => {
+    const u = view.unsure, x = (netOf(u.network) || {}).explorer;
+    return html`${top(false)}<div class="pad pdone">
+      <div class="pmark">${ic('clock')}</div>
+      <h1>${esc(u.title || 'This may have been sent')}</h1>
+      <div class="note warn" id="unsure" role="alert">${esc(u.text)}</div>
+      <dl class="card kv pkv"><dt>Transaction</dt><dd class="mono">${x ? html`<a href="${esc(httpUrl(`${x}/tx/${u.hash}`))}" target="_blank" rel="noreferrer">${esc(short(u.hash))}</a>` : esc(short(u.hash))}</dd></dl>
+      <div class="spacer"></div>
+      <div class="row"><button class="btn" data-act="unsure-done" type="button">${approveMode ? 'Close' : 'See Activity'}</button></div>
+    </div>`;
+  },
   privateDone: () => {
     const d = view.done;
     const out = /^Withdraw /.test(d.action || '');
@@ -2726,12 +2744,13 @@ async function render() {
     name = name === 'reset' ? 'reset' : 'unlock';
   }
   else if (name === 'privateDone' && view.done) name = 'privateDone';
+  else if (name === 'unsure' && view.unsure) name = 'unsure';
   else if (st.pending.length) name = 'approve';
   else if (approveMode && !st.pending.length) {
     if ((await call('closing')).stay) return render();
     return window.close();
   }
-  else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone') name = 'home';
+  else if (!screens[name] || ['welcome', 'create', 'import', 'unlock'].includes(name) || (name === 'privateReview' && !view.plan) || (name === 'privateEntry' && !view.entry) || name === 'privateDone' || name === 'unsure') name = 'home';
   // the scanner only in a tab (the camera prompt closes a popup); a payment result only with its payment
   if (name === 'payScan' && !inTab) name = 'pay';
   if (name === 'payDone' && !view.done) name = 'home';
@@ -2837,7 +2856,13 @@ function tick() {
   setTimeout(() => { if (view.name === 'settings') tick(); }, 1000);
 }
 const go = (name, extra = {}) => { const back = name === 'bridge' && view.name === 'bridgeReview' && view.back ? view.back : {}; view = { name, ...back, ...extra }; note = null; return render(); };
-const fail = (e) => { note = { kind: 'bad', text: e.message || String(e) }; busy = false; return render(); };
+const fail = (e) => {
+  busy = false;
+  // it may be out: what was typed and reviewed goes, so that no button sends it again; approval windows stay open for it too
+  if (e.unsure) { pf = null; feed = null; tot = null; actLooks = 12; return go('unsure', { unsure: e.unsure }); }
+  note = { kind: 'bad', text: e.message || String(e) };
+  return render();
+};
 
 // Amount shortcuts (25%, 50%, 75%, Max): a share of the balance of the chosen asset, written into the amount field.
 // For the coin the fee is kept back, so "Max" is the most that can really be sent. Exact integer arithmetic on the
@@ -3232,6 +3257,7 @@ app.addEventListener('click', async (e) => {
       if (r.state === 'none') return go('private');
       return go('privateDone', { done: { state: r.state, action: r.action, signers: r.signers || 0, problem: r.problem || '', order: r.order } });
     }
+    if (act === 'unsure-done') { tab = 'activity'; return go('home'); }
     if (act === 'pdone') return go(approveMode ? 'home' : 'private');
     // ---- hybrid signatures ----
     if (act === 'pq-move') {

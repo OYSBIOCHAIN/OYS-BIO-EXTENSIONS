@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { hashTypedData, recoverAddress, encodeFunctionData, parseAbi, parseTransaction, encodeAbiParameters } from 'viem';
+import { hashTypedData, recoverAddress, keccak256, erc20Abi, maxUint256, encodeFunctionData, parseAbi, parseTransaction, encodeAbiParameters } from 'viem';
 import { load, ui, page, L, S, ev, toTabs, chain, RPC, sleep, server } from './fake-chrome.mjs';
 import { showHidden, signInProblem, describeLocal } from '../src/core/requests.js';
 import { permitLines as permitHtml } from '../src/core/permits.js';
@@ -26,7 +26,7 @@ await load('background.js', 'bg.mjs');
 await ui('create', { password: 'a-long-password-1' });
 await L.set({ rpcOverrides: { mainnet: RPC, testnet: RPC } });
 chrome.runtime.sendMessage = async (m) => ui(m.action, m.args);
-await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';const __s=(f)=>(...a)=>String(f(...a));globalThis.__t={approveScreen:__s(approveScreen),describeHtml:__s(describeHtml),activityHtml:__s(activityHtml),pxNote:__s(pxNote),set:(s)=>{st=s;},feed:(f)=>{feed=f;},px:(p)=>{px=p;}};', loader: 'js' })); } }]);
+await load('popup.js', 'popup.mjs', [{ name: 'tap', setup(b) { b.onLoad({ filter: /popup\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';const __s=(f)=>(...a)=>String(f(...a));globalThis.__t={approveScreen:__s(approveScreen),describeHtml:__s(describeHtml),activityHtml:__s(activityHtml),unsure:__s((u)=>{view={name:"unsure",unsure:u};return screens.unsure();}),call,fail,look:()=>view,pxNote:__s(pxNote),set:(s)=>{st=s;},feed:(f)=>{feed=f;},px:(p)=>{px=p;}};', loader: 'js' })); } }]);
 const me = (await ui('state')).accounts[0].address;
 const pend = async () => Object.entries((await S.get('pending')).pending || {});
 const first = async () => (await pend())[0][0];
@@ -681,4 +681,158 @@ test('prices (continuous audit 25 Dec 2026): exchange rates not refreshed for an
   __t.set({ ...s, fiat: 'eur' });
   assert.equal(words(__t.pxNote()), 'Prices: market');
   __t.px(null);
+});
+
+// ---- whole bytes, and an answer that was lost (0.10.27) ----
+test('call data and bytes values are whole bytes: an odd number of hex digits is refused before anything is shown', async () => {
+  await clean();
+  const ok = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [BAD, maxUint256] });
+  const odd = '0x' + ok.slice(3);
+  for (const tx of [{ data: odd }, { input: odd }, { data: odd, input: odd }, { data: '0x0' }]) assert.match((await page('odd', 'eth_sendTransaction', [{ from: me, to: DAI, ...tx }])).error.message, /odd number of hex digits/);
+  assert.equal((await pend()).length, 0);
+  // numbers are no bytes: an odd count is normal there
+  assert.ok((await page('num', 'eth_sendTransaction', [{ from: me, to: DAI, data: ok, value: '0x1', gas: '0x186a0' }])).pending);
+  await clean();
+  const types = { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], In: [{ name: 'b', type: 'bytes' }], T: [{ name: 'a', type: 'bytes' }, { name: 'f', type: 'bytes4' }, { name: 'l', type: 'bytes[2][]' }, { name: 'i', type: 'In[]' }] };
+  const good = { a: ok, f: '0x095ea7b3', l: [['0x', '0x01']], i: [{ b: '0x02' }] };
+  const T = (m) => ({ types, primaryType: 'T', domain: { chainId: 69797 }, message: { ...good, ...m } });
+  assert.ok((await page('t0', 'eth_signTypedData_v4', [me, JSON.stringify(T({}))])).pending);
+  await clean();
+  for (const m of [{ a: odd }, { a: '0X' + ok.slice(2) }, { a: '0xzz' }, { f: '0x95ea7b3' }, { l: [['0x', '0x1']] }, { i: [{ b: '0x02' }, { b: '0x123' }] }]) {
+    assert.match((await page('t1', 'eth_signTypedData_v4', [me, JSON.stringify(T(m))])).error.message, /not whole bytes/, JSON.stringify(m).slice(0, 60));
+  }
+  const { EIP712Domain, ...bare } = types;
+  assert.match((await page('t2', 'eth_signTypedData_v4', [me, JSON.stringify({ ...T({}), types: bare, domain: { chainId: 69797, salt: '0x' + '1'.repeat(63) } })])).error.message, /not whole bytes/, 'the salt of a domain that is not described');
+  assert.equal((await pend()).length, 0);
+});
+
+// the node takes the transaction (or not), and what it says to the wallet: said(raw) for the send, has: what a look at the hash gives
+const lossy = (said, has) => {
+  const asked = [];
+  chain.answer = async (m) => {
+    if (m.method === 'eth_sendRawTransaction') { chain.sent.push(m.params[0]); asked.push('send'); return said; }
+    if (m.method === 'eth_getTransactionByHash') { asked.push('look'); return has === 'yes' ? { hash: m.params[0], blockNumber: null } : has === 'no' ? null : { drop: true }; }
+    return undefined;
+  };
+  return asked;
+};
+const activityNow = async () => (await L.get('activity')).activity || [];
+const sendFive = async () => {
+  const args = { from: me, network: 'mainnet', to, amount: '5' };
+  const q = await ui('quote', args);
+  return ui('send', { ...args, maxFee: q.maxFee });
+};
+const LOST = { drop: true }, err = (message, code = -32000) => ({ error: { code, message } });
+
+test('a send whose answer was lost: the node has it, so it is sent like any other, once', async () => {
+  try {
+    for (const [said, has, looks] of [[LOST, 'yes', 1], [err('upstream timed out'), 'yes', 1], [err('Internal error', -32603), 'yes', 1], [err('nonce too low'), 'yes', 1], [err('already known'), 'no', 0]]) {
+      await clean(); await L.set({ activity: [] });
+      const asked = lossy(said, has);
+      const r = await sendFive();
+      assert.equal(r.error, undefined, JSON.stringify(said));
+      assert.equal(r.hash, keccak256(chain.sent[0]));
+      assert.deepEqual(asked, ['send', ...Array(looks).fill('look')], 'sent once');
+      const [e, ...more] = await activityNow();
+      assert.deepEqual([e.hash, e.status, e.unsure, more.length], [r.hash, 'pending', undefined, 0]);
+    }
+  } finally { chain.answer = null; }
+});
+
+test('a send whose answer was lost and nobody can tell: in Activity as pending, never "nothing was sent"', async () => {
+  try {
+    for (const [said, has] of [[LOST, 'no'], [LOST, 'silent'], [err('nonce too low'), 'silent']]) {
+      await clean(); await L.set({ activity: [] });
+      const asked = lossy(said, has);
+      const r = await sendFive(), hash = keccak256(chain.sent[0]);
+      assert.match(r.error, /may have been sent \(0x[0-9a-f]{8}…\).*in Activity as pending.*could be paid twice/);
+      assert.doesNotMatch(r.error, /nothing was sent|not sent|failed/i);
+      assert.deepEqual(r.unsure, { hash, network: 'mainnet' });
+      assert.equal(asked.filter((x) => x === 'send').length, 1, 'nothing is sent again by itself');
+      const list = await activityNow();
+      assert.deepEqual(list.map((e) => [e.hash, e.status, e.unsure, e.value]), [[hash, 'pending', true, '5000000000000000000']]);
+    }
+  } finally { chain.answer = null; }
+});
+
+test('a clear refusal of the node stays an error, and nothing is written to Activity', async () => {
+  try {
+    for (const [said, has] of [[err('insufficient funds for gas * price + value'), 'no'], [err('insufficient funds for gas * price + value'), 'silent'], [err('replacement transaction underpriced'), 'no'], [err('nonce too low'), 'no'], [err('some rule of this chain'), 'no']]) {
+      await clean(); await L.set({ activity: [] });
+      lossy(said, has);
+      const r = await sendFive();
+      assert.ok(r.error);
+      assert.doesNotMatch(r.error, /may have been sent/);
+      assert.deepEqual([r.unsure, r.hash, (await activityNow()).length], [undefined, undefined, 0]);
+    }
+  } finally { chain.answer = null; }
+});
+
+test('what the error of a broadcast says: known, stale, refused or lost', () => {
+  const rpc = (details, code = -32000) => ({ name: 'InvalidInputRpcError', cause: { name: 'RpcRequestError', code, details } });
+  const web = (status, details = '') => ({ name: 'HttpRequestError', status, details });
+  for (const [e, want] of [[rpc('already known'), 'known'], [rpc('AlreadyKnown'), 'known'], [rpc('unknown transaction type'), 'refused'], [rpc('nonce too low: next nonce 5, tx nonce 4'), 'stale'],
+    [rpc('intrinsic gas too low'), 'refused'], [rpc('max fee per gas less than block base fee', -32603), 'refused'], [rpc('context deadline exceeded'), 'lost'], [rpc('request timed out'), 'lost'], [rpc('', -32000), 'lost'],
+    [rpc('Internal error', -32603), 'lost'], [web(502), 'lost'], [web(503, 'insufficient funds'), 'refused'], [web(408), 'lost'], [web(429), 'refused'], [web(undefined, 'fetch failed'), 'lost'], [{ name: 'TimeoutError' }, 'lost'], [new Error('x'), 'lost'], [null, 'lost']]) {
+    assert.equal(AS.sendErrorKind(e), want, JSON.stringify(e));
+  }
+});
+
+test('a site whose transaction may have been sent gets its hash, the user is told, and a permission is written down', async () => {
+  await clean(); await L.set({ activity: [], approvals: {} });
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [BAD, maxUint256] });
+  try {
+    lossy(LOST, 'no');
+    await page('lost1', 'eth_sendTransaction', [{ from: me, to: DAI, data }]);
+    const r = await ui('resolve', { id: await first(), approve: true });
+    const hash = keccak256(chain.sent[0]);
+    assert.deepEqual(answers('lost1').map((a) => [a.result, a.error]), [[hash, undefined]], 'one answer: the hash');
+    assert.match(r.error, /may have been sent/);
+    assert.equal(r.unsure.hash, hash);
+    assert.equal((await activityNow())[0].hash, hash);
+    assert.match(JSON.stringify((await L.get('approvals')).approvals).toLowerCase(), new RegExp(BAD.toLowerCase()));
+    assert.equal((await pend()).length, 0, 'the request is done: it cannot be confirmed a second time');
+    await clean();
+    lossy(err('insufficient funds for gas * price + value'), 'no');
+    await page('lost2', 'eth_sendTransaction', [{ from: me, to: DAI, data }]);
+    await ui('resolve', { id: await first(), approve: true });
+    const [a] = answers('lost2');
+    assert.ok(a.error && !a.result, 'a refusal is an error for the site');
+  } finally { chain.answer = null; await L.set({ approvals: {} }); }
+});
+
+test('the screen after a lost answer: what is known, no button that sends, and an approval window that stays open', async () => {
+  await clean(); await L.set({ activity: [] });
+  const real = globalThis.close; let closed = 0; globalThis.close = () => { closed++; };
+  try {
+    lossy(LOST, 'no');
+    await pay('scr');
+    const id = await first();
+    const e = await __t.call('resolve', { id, approve: true }).then(() => null, (x) => x);
+    assert.ok(e && e.unsure, 'the popup knows it from a plain error');
+    await sleep(100); closed = 0; // in the popup nothing is drawn while a press is being carried out
+    await __t.fail(e);
+    assert.equal(__t.look().name, 'unsure');
+    assert.equal(closed, 0, 'the window waits until it was read');
+    __t.set(await ui('state'));
+    const h = __t.unsure(__t.look().unsure);
+    assert.match(words(h), /This may have been sent .*could be paid twice.* Transaction 0x[0-9a-f]{4}…[0-9a-f]{4} Close$/);
+    assert.deepEqual(h.match(/data-act="[^"]+"/g).filter((x) => !/"(lock|back|panel|theme)"/.test(x)), ['data-act="unsure-done"']);
+    // the list of OysBio Chain is the explorer's: what it does not have yet stands above it
+    __t.feed({ rows: [] });
+    assert.match(words(__t.activityHtml()), /Sent Pending to 0x0000…00AA/i);
+    const [t] = await activityNow();
+    __t.feed({ rows: [{ hash: t.hash, from: me, to, value: '0', ok: true, at: Date.now(), kind: 'tx' }] });
+    assert.doesNotMatch(words(__t.activityHtml()), /Pending/, 'once the explorer has it, it stands there once');
+  } finally { chain.answer = null; globalThis.close = real; await L.set({ activity: [] }); }
+});
+
+test('swap and bridge: a lost answer is followed, not called a failure', () => {
+  const bg = fs.readFileSync(new URL('../src/background.js', import.meta.url), 'utf8');
+  assert.equal(bg.match(/method: 'eth_sendRawTransaction'/g).length, 1, 'one place hands transactions to the network');
+  assert.doesNotMatch(bg, /\.sendRawTransaction\(/);
+  const swap = bg.slice(bg.indexOf('  async swap(args) {'), bg.indexOf('// ---- the quantum vault (0.7.3) ----'));
+  assert.match(swap, /waitForTransactionReceipt\(\{ hash, timeout: 120000 \}\)\.catch\(\(\) => \{ throw new SentUnsure\(/);
+  const bridge = bg.slice(bg.indexOf('  async bridgeConfirm('), bg.indexOf('  async bridgeJobs('));
+  assert.ok(bridge.indexOf('bridgeJobs: [job') < bridge.indexOf('throw sent.unsure'), 'the job is kept before the user is told');
 });

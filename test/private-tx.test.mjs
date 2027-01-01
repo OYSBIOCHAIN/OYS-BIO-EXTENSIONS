@@ -916,3 +916,10 @@ test('the claim text inside typed data: refused from every site, the app include
   // the order types of version 1 are still read: their domain name and version do not count as this text
   assert.equal(privateTyped(typedOf(C.sendOrder({ from: alice.address, to: bob.address, amount: oys('1'), nonce: 3, now: Math.floor(Date.now() / 1000) })), PRIVATE_ORIGIN).kind, 'one');
 });
+
+test('a long text of a site is read for the key sentences in step with its length (0.10.27)', () => {
+  const t0 = performance.now();
+  for (const c of ['=', ' ', '\\', '%', '&#', 'a', '-']) historyTextRequest(stringToHex('A' + c.repeat(19990 / c.length) + 'x'), EVIL);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 700, `${Math.round(ms)} ms`);
+});

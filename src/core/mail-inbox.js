@@ -136,7 +136,7 @@ export function cleanText(input, max = TEXT_MAX) {
   for (const l of lines) if (l || (out.length && out[out.length - 1])) out.push(l);
   while (out.length && !out[out.length - 1]) out.pop();
   const text = out.join('\n');
-  return text.length > max ? { text: text.slice(0, max).replace(/\s+\S*$/, '') + '…', more: true } : { text, more: false };
+  return text.length > max ? { text: text.slice(0, max).replace(/(?<!\s)\s+\S*$/, '') + '…', more: true } : { text, more: false };
 }
 // one line (a name or a subject): no line breaks, short
 export const oneLine = (s, max = 160) => { const t = cleanText(String(s ?? '').replace(/\n/g, ' '), max).text; return t.replace(/\n/g, ' '); };
@@ -160,7 +160,8 @@ export function htmlToText(html, max = TEXT_MAX) {
   if (s.length > HTML_MAX) s = s.slice(0, HTML_MAX);
   s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, ' ').replace(/<[!?][^<>]*>/g, ' ').replace(NEVER_TEXT, ' ');
   let link = null; // the link that is open: its target and where its label starts
-  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^<>]*)>/g, (all, close, tag, attrs, at) => {
+  // the name of a tag is taken whole or not at all ((?!...)): a long one that never ends is read once, not once per letter
+  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?![a-zA-Z0-9])([^<>]*)>/g, (all, close, tag, attrs, at) => {
     const t = tag.toLowerCase();
     if (t === 'a') {
       if (!close) {
@@ -240,6 +241,21 @@ export function senderOf(m) {
   if (m.nm && local && m.sig === 'wallet') return { name: `${local}@oys.bio`, address: shortAddr(m.fa), marks };
   if (!m.nm || !local) marks.unshift({ text: 'Name not confirmed', tone: 'warn' });
   return { name: shortAddr(m.fa) || 'Unknown sender', address: local ? `Says ${local}@oys.bio` : '', marks };
+}
+// Whom a letter names as its receivers. The sender signs the letter, not the mailbox it is locked for: whoever got it can pass the
+// same signed letter on. So the message says whom it was written to, and when the own mailbox is not among them (a blind copy looks
+// the same). Kept per message: to, the first ones; tn, how many; ol, every OysBio Mail name among them.
+const TO_SHOWN = 3;
+export const mailNameOf = (x) => { const m = /<([^<>]{1,320})>$/.exec(String(x || '').trim()), [l, ...d] = (m ? m[1] : String(x || '')).trim().toLowerCase().split('@'); return oysLocal(`${l.split('+')[0]}@${d.join('@')}`); };
+export function receiversKept(content) {
+  const all = [...(content.t || []), ...(content.c || [])];
+  return { to: all.slice(0, TO_SHOWN).map((x) => oneLine(x, 80)), tn: all.length, ol: [...new Set(all.map(mailNameOf).filter(Boolean))] };
+}
+/** -> { line, away }: "Written to ..." ('' for a message kept before 0.10.27), and whether the own mailbox (its name) is not named. */
+export function receiversOf(m, box) {
+  if (!m || !Array.isArray(m.to)) return { line: '', away: false };
+  const more = m.tn - m.to.length;
+  return { line: m.to.length ? `Written to ${m.to.join(', ')}${more > 0 ? ` and ${more} more` : ''}` : 'Names no receiver', away: !!box && !(m.ol || []).includes(box) };
 }
 // the sender checks of outside mail, in words (results the gateway saw: pass, fail, softfail, none, unknown)
 export const authWords = (a) => (a ? ['spf', 'dkim', 'dmarc'].map((k) => `${k.toUpperCase()} ${/^[a-z]{1,20}$/.test(String(a[k] || '')) ? a[k] : 'unknown'}`).join(' · ') : '');
