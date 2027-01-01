@@ -1,0 +1,2 @@
+/* iPhone: comes after android/web/android.css, in one file with it (phone.css) */
+html, body { -webkit-touch-callout: none; } /* no menu of the system on a long press of a link */
