@@ -102,13 +102,24 @@ jobs:
             sleep 2
           done
           if [ "$i" = 150 ]; then tail -n 30 "$RUNNER_TEMP/emulator.txt"; echo "::error::Android did not start"; exit 1; fi
-          sleep 15
+          # a fresh Android works for itself first: wait until that is over
+          for i in $(seq 1 60); do
+            l=$("$ANDROID_HOME/platform-tools/adb" shell cat /proc/loadavg 2>/dev/null | cut -d. -f1)
+            [ "${l:-99}" -lt 3 ] && break
+            sleep 3
+          done
+          echo "load ${l:-unknown} after $((i * 3)) s"
           "$ANDROID_HOME/platform-tools/adb" shell 'input keyevent 82; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0'
       - name: Drive the app
         env:
           DEVICE: ${{ matrix.name }}
           PARTS: ${{ matrix.parts }}
         run: node android/test/device.mjs "$RUNNER_TEMP/pictures" $PARTS
+      - name: What the emulator said
+        if: failure()
+        run: |
+          t=$(tail -n 25 "$RUNNER_TEMP/emulator.txt" | cut -c1-240 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::warning title=Emulator::$t%0A$(free -m | sed -n 2p)%0Aemulator processes: $(pgrep -c qemu-system || true)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

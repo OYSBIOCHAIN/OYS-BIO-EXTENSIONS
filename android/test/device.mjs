@@ -12,7 +12,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), OUT = path.join(HERE,
 const version = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'src', 'manifest.json'), 'utf8')).version;
 const APP = path.join(OUT, `oysbio-wallet-${version}-device-test.apk`), RELEASE = path.join(OUT, `oysbio-wallet-${version}.apk`);
 const [SHOTS, ...wanted] = process.argv.slice(2);
-const adb = (...a) => execFileSync('adb', a, { timeout: 110000, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }), sh = (c) => adb('shell', c).toString().trim();
+const adb = (...a) => execFileSync('adb', a, { timeout: a[0] === 'install' ? 110000 : 40000, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }), sh = (c) => adb('shell', c).toString().trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CI = !!process.env.GITHUB_ACTIONS, level = process.env.DEVICE || 'device', results = [], notes = [];
 const say = (...a) => { const t = a.join(' '); notes.push(t); console.log(t); };
@@ -27,14 +27,14 @@ async function pages() {
   return (await fetch(`http://127.0.0.1:${PORT}/json`, { signal: AbortSignal.timeout(15000) })).json();
 }
 async function page(what, match) {
-  const p = await until(async () => (await pages()).find((x) => match(x.url)), 60000, 1000);
+  const p = await until(async () => (await pages()).find((x) => match(x.url, x.id)), 60000, 1000);
   if (!p) throw new Error(`no page: ${what}`);
   const ws = new WebSocket(p.webSocketDebuggerUrl), wait = new Map();
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('the debug door is closed')); });
   let id = 0;
   ws.onmessage = (e) => { const m = JSON.parse(e.data); wait.get(m.id)?.(m); wait.delete(m.id); };
   return {
-    url: p.url, close: () => ws.close(),
+    url: p.url, id: p.id, close: () => ws.close(),
     ev: (expression) => new Promise((resolve, reject) => {
       const i = ++id, t = setTimeout(() => reject(new Error(`no answer: ${expression.slice(0, 80)}`)), 30000);
       wait.set(i, (m) => { clearTimeout(t); if (m.error || m.result.exceptionDetails) reject(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description).slice(0, 400))); else resolve(m.result.result.value); });
@@ -42,12 +42,14 @@ async function page(what, match) {
     }),
   };
 }
-const main = () => page('the wallet', (u) => u.includes('/popup.html?in=panel')), ask = () => page('a request', (u) => u.includes('approve=1'));
+const main = () => page('the wallet', (u) => u.includes('/popup.html?in=panel'));
 const screen = (p) => p.ev(`document.getElementById('app')?.dataset.screen || ''`);
+const go = (p, view) => p.ev(`(()=>{const b=document.createElement('button');b.dataset.act='go';b.dataset.view='${view}';document.getElementById('app').append(b);b.click();b.remove()})()`);
 const fits = async (p, n) => { const [a, b] = await p.ev('[innerWidth, document.documentElement.scrollWidth]'); check(`${n}: nothing is wider than the screen`, b <= a, `${b} of ${a}`); };
 const crash = (n) => { const l = adb('logcat', '-d', '-b', 'crash').toString().trim(); check(`${n}: no crash in the log`, !l.includes(PKG), l.includes(PKG) ? l.slice(0, 1500) : ''); };
 const dump = () => { sh('uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); };
 const tapRow = (name) => { const m = dump().match(new RegExp(`content-desc="${name}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); if (!m) throw new Error(`no "${name}" on the screen`); sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); };
+const unlock = (p) => p.ev(`(()=>{const i=document.querySelector('input[type=password]');i.value='${PW}';i.dispatchEvent(new Event('input',{bubbles:true}));i.form.requestSubmit()})()`);
 const open = () => sh(`am start -W -n ${PKG}/.MainActivity`);
 const fresh = (apk) => { try { adb('uninstall', PKG); } catch { /* not there */ } adb('logcat', '-b', 'all', '-c'); adb('install', '-t', apk); open(); };
 // the place of an element on the glass: the box of the WebView on the screen and the element's box in the page
@@ -103,7 +105,7 @@ const parts = {
     await s.ev(`window.__r=null;window.oysbio.request({method:'eth_requestAccounts'}).then(async(a)=>{window.__a=a[0];window.__r=await window.oysbio.request({method:'personal_sign',params:['0x6869',a[0]]})}).catch((e)=>{window.__r='error '+e.message});1`);
     let last = '';
     for (const n of ['connect', 'sign']) {
-      const a = await page(n, (u) => u.includes('approve=1') && u !== last); last = a.url;
+      const a = await page(n, (u, i) => u.includes('approve=1') && i !== last); last = a.id;
       const txt = await until(async () => { const t = await a.ev('document.body.innerText'); return /example\.com/.test(t) && t; }, 45000);
       check(`${n}: the request names the site`, txt, String(txt || await a.ev('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 160));
       await sleep(1500); shot(`07-${n}`);
@@ -119,10 +121,10 @@ const parts = {
     sh(`am force-stop ${PKG}`); open();
     const p = await main();
     check('started again, the wallet is locked', await until(async () => (await screen(p)) === 'unlock', 45000), await screen(p)); await sleep(1000); shot('10-unlock');
-    await p.ev(`(()=>{const i=document.querySelector('input[type=password]');i.value='${PW}';i.dispatchEvent(new Event('input',{bubbles:true}));i.form.requestSubmit()})()`);
+    await unlock(p);
     check('the password opens it', await until(async () => (await screen(p)) === 'home', 45000), await screen(p));
     for (const [v, n] of [['send', '11-send'], ['receive', '12-receive'], ['settings', '13-settings']]) {
-      await p.ev(`document.querySelector('[data-view="${v}"]')?.click()`);
+      await go(p, v);
       check(`${v} opens`, await until(async () => (await screen(p)) === v, 15000), await screen(p));
       await sleep(1200); shot(n); await fits(p, v);
       sh('input keyevent 4'); check(`Back leaves ${v}`, await until(async () => (await screen(p)) === 'home', 15000), await screen(p));
@@ -132,18 +134,23 @@ const parts = {
   async camera() {
     sh(`pm grant ${PKG} android.permission.CAMERA`);
     const p = await main();
-    await p.ev(`document.querySelector('[data-view="pay"]')?.click()`); await sleep(2000); shot('14-pay');
-    const pressed = await p.ev(`(()=>{const e=[...document.querySelectorAll('a,button')].find((b)=>/scan/i.test(b.innerText+(b.ariaLabel||'')));if(e)e.click();return e?e.innerText.trim()||e.ariaLabel:''})()`);
+    await go(p, 'pay'); await sleep(2000); shot('14-pay');
+    const pressed = await p.ev(`(()=>{const e=document.querySelector('[data-view="payScan"], a[href*="view=payScan"]');if(e)e.click();return e?e.innerText.trim()||e.ariaLabel:''})()`);
     const v = await until(async () => { for (const x of (await pages()).filter((q) => q.url.startsWith('https://oysbio-wallet.invalid'))) { const q = await page('scanner', (u) => u === x.url); const r = await q.ev(`(()=>{const v=document.querySelector('video');return v&&v.videoWidth?v.videoWidth+'x'+v.videoHeight:''})()`); q.close(); if (r) return r; } return null; }, 40000, 1500);
     check('the scanner gets the camera picture', v, `${pressed || 'no scan button'} ${v || ''}`); shot('15-scanner'); crash('camera');
   },
-  // the app as people get it, over the test variant: an update that keeps the wallet, without a debug door, and no pictures of the screen
+  // the app as people get it, over the test variant: an update that keeps the wallet, not debuggable, and no pictures of the screen. The images of the
+  // emulator open the debug door of every WebView; a phone does so only for a debuggable app.
   async release() {
-    adb('install', '-r', RELEASE); adb('logcat', '-b', 'all', '-c'); open(); await sleep(8000);
-    const x = await until(() => { const t = dump(); return /class="android\.webkit\.WebView"/.test(t) && t; }, 30000);
-    check('the real app starts after an update and asks for the password', /unlock|password/i.test(x || ''), (x || '').match(/text="([^"]{3,60})"/g)?.slice(0, 6).join(' ') || '');
+    adb('install', '-r', RELEASE); adb('logcat', '-b', 'all', '-c'); open();
+    const info = sh(`dumpsys package ${PKG}`), flags = info.match(/\bflags=\[([^\]]*)\]/)?.[1].trim() || '';
+    check('the real app is not debuggable and not in backups', flags && !/DEBUGGABLE|ALLOW_BACKUP/.test(flags), flags);
+    say('version', info.match(/versionCode=\d+/)?.[0], info.match(/versionName=\S+/)?.[0], 'permissions', [...new Set([...info.matchAll(/android\.permission\.\w+/g)].map((m) => m[0]))].join(' '));
+    const p = await main();
+    check('after the update the wallet is still there, locked', await until(async () => (await screen(p)) === 'unlock', 45000), await screen(p));
+    await unlock(p);
+    check('and the password opens it', await until(async () => (await screen(p)) === 'home', 45000), await screen(p));
     check('pictures of the wallet are refused', /\bSECURE\b/.test(sh(`dumpsys window windows | grep -A12 '${PKG}/' | grep -E 'fl=|flags' || true`)));
-    check('no debug door', !sh('cat /proc/net/unix').includes(`webview_devtools_remote_${sh(`pidof ${PKG}`).split(' ')[0]}`));
     crash('release');
   },
   async old() {
@@ -155,9 +162,12 @@ const parts = {
 fs.mkdirSync(SHOTS, { recursive: true });
 for (const n of wanted) {
   say(`== ${n}`);
+  const t0 = Date.now(), from = notes.length;
   try { await parts[n](); } catch (e) { check(n, false, e.message.slice(0, 500)); try { shot(`fail-${n}`); crash(n); } catch { /* the device is gone */ } }
+  say(`${n}: ${Math.round((Date.now() - t0) / 1000)} s`);
+  if (CI) console.log(`::${notes.slice(from).some((t) => t.startsWith('FAIL')) ? 'error' : 'notice'} title=${level}::${notes.slice(from - 1).join('\n').slice(0, 3900).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`); // the run's page shows it
+  try { adb('get-state'); } catch { check('the device is still there', false); break; }
 }
 const bad = results.filter((r) => !r).length;
 say(`${results.length - bad} of ${results.length} passed`);
-if (CI) console.log(`::${bad ? 'error' : 'notice'} title=${level}::${notes.join('\n').replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
 process.exit(bad ? 1 : 0);

@@ -23,7 +23,7 @@ node android/build-apk.mjs
 ```
 
 `JAVA_HOME` names the JDK, `ANDROID_HOME` the SDK (else `%LOCALAPPDATA%\Android\Sdk`). The result is
-`android/out/oysbio-wallet-<version>-unsigned.apk`, aligned. The same sources give the same file.
+`android/out/oysbio-wallet-<version>-unsigned.apk`, aligned. On the same system the same sources give the same file.
 
 ## Sign
 
