@@ -37,8 +37,8 @@ async function page(what, match) {
   return {
     url: p.url, id: p.id, close: () => ws.close(),
     ev: (expression) => new Promise((resolve, reject) => {
-      const i = ++id, t = setTimeout(() => reject(new Error(`no answer: ${expression.slice(0, 80)}`)), 30000);
-      wait.set(i, (m) => { clearTimeout(t); if (m.error || m.result.exceptionDetails) reject(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description).slice(0, 400))); else resolve(m.result.result.value); });
+      const i = ++id, from = Date.now(), t = setTimeout(() => reject(new Error(`no answer in 90 s, load ${sh('cat /proc/loadavg')}: ${expression.slice(0, 80)}`)), 90000);
+      wait.set(i, (m) => { clearTimeout(t); if (Date.now() - from > 10000) say('SLOW', `an answer of the page took ${Math.round((Date.now() - from) / 1000)} s`); if (m.error || m.result.exceptionDetails) reject(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description).slice(0, 400))); else resolve(m.result.result.value); });
       ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } }));
     }),
   };

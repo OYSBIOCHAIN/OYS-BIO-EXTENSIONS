@@ -266,14 +266,14 @@ public final class MainActivity extends Activity implements Router.Host {
         approval.deafFor(700);
         screen.approvalHolder.addView(approval, full());
         showApproval();
-        // the page holds its button for a second when it gets the focus: it gets it now, not with the first touch, which would then do nothing
-        approval.requestFocus();
         approval.loadUrl(Router.ORIGIN + "/popup.html?approve=1");
     }
 
     @Override public void showApproval() {
         screen.hideKeyboard();
         screen.approvalHolder.setVisibility(View.VISIBLE);
+        // the page holds its button for a second when it gets the focus: it gets it now, not with the first touch, which would then do nothing
+        if (approval != null) approval.requestFocus();
         shown();
     }
 
