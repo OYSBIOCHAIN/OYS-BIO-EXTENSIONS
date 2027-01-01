@@ -84,12 +84,20 @@ final class WalletTests: XCTestCase {
         guard r.count == 2, let o = try ev("app", "origin \(view)") as? [Double] else { return nil }
         return CGPoint(x: o[0] + r[0], y: o[1] + r[1])
     }
-    private func touch(_ p: CGPoint) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap() }
+    /// One touch, and what the page heard of it.
+    @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
+        _ = try? ev(view, "window.__t = []; if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousedown', 'click', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
+        let heard = "return (window.__t || ['click: a new page']).join(' | ')"
+        if yes(2.5, { (try? text(view, heard))?.contains("click") ?? true }) { return true }
+        check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
+        return false
+    }
     /// Touches the button or link of a page that begins with these words.
     private func press(_ label: String, view: String = "main", _ seconds: Double = 20) throws {
         let js = "[...document.querySelectorAll('button, a[href], [role=button]')].find((x) => x.getClientRects().length && !x.disabled && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))"
         guard let p = until(seconds, 0.4, { try place(view, js) }) else { throw Stop(words: "no \"\(label)\" on the screen") }
-        touch(p)
+        if !touch(view, p, label) { rest(1); touch(view, p, "\(label), again") }
     }
     private func native(_ label: String) throws {
         let b = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.other.rawValue)).firstMatch
@@ -105,7 +113,7 @@ final class WalletTests: XCTestCase {
         guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id): \(all())") }
         guard let p = try place("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
         if abs(p.x - f.frame.midX) > 3 || abs(p.y - f.frame.midY) > 3 { say("the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system it is at \(f.frame)") }
-        touch(p)
+        touch("main", p, id)
         guard check("a touch reaches the field \(id)", yes(8) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "const b = document.getElementById('\(id)')?.getBoundingClientRect(); return (document.activeElement?.id || document.activeElement?.tagName || '') + ' ' + [b?.top, b?.bottom, innerHeight].map(Math.round).join()")) ?? "")
         else { throw Stop(words: "the fields: \(all())") }
         rest(0.8)

@@ -7,6 +7,8 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     var heard: (_ port: @escaping Port, _ json: String) -> Void = { _, _ in }, gone: () -> Void = {}, outside: (URL) -> Void = { _ in }
     var camera: (_ answer: @escaping (Bool) -> Void) -> Void = { $0(false) }
 
+    private var inset: NSKeyValueObservation?
+
     init(_ name: String, assets: Assets) {
         self.name = name
         let c = WKWebViewConfiguration()
@@ -31,6 +33,8 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         view.scrollView.isScrollEnabled = false
         view.scrollView.bounces = false
         view.scrollView.delegate = self
+        // WebKit makes room for the keyboard inside the page as well; the page ends above it already (Screen), so that room would be lost twice
+        inset = view.scrollView.observe(\.contentInset) { s, _ in if s.contentInset != .zero { s.contentInset = .zero } }
         fitText()
         NotificationCenter.default.addObserver(self, selector: #selector(fitText), name: UIContentSizeCategory.didChangeNotification, object: nil)
     }
@@ -38,6 +42,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     func open(_ path: String) { view.load(URLRequest(url: URL(string: "\(Router.origin)/\(path)")!)) }
 
     func close() {
+        inset = nil
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.configuration.userContentController.removeAllUserScripts()
         view.stopLoading()

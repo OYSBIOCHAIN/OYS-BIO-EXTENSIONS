@@ -131,7 +131,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           node ios/test/tell.mjs "$out" "$NAME"
-          c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" -name '*.ips' -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
+          c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
           for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
           if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
       - name: Pictures 1
