@@ -161,8 +161,10 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     }
 
     func showApproval() {
-        screen.endEditing(true)
+        // one more request for the page that is there already: it keeps the focus (OwnPage.focus says why)
+        if screen.approvalHolder.isHidden { screen.endEditing(true) }
         screen.approvalHolder.isHidden = false
+        approval?.focus()
         // the router counts the window from the moment it asks for it: look again after that
         DispatchQueue.main.async { [weak self] in self?.turned() }
         shown()

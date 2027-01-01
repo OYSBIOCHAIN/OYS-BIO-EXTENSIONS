@@ -67,7 +67,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     /// The page of a request holds its Confirm for a second when its window gets the focus. It gets it here, when it opens: otherwise
     /// the first touch would bring the focus, and with it the hold, and that touch would do nothing.
     private var focuses = false
-    private func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
+    func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) { focus() }
 
     func scrollViewDidScroll(_ s: UIScrollView) { if s.contentOffset != .zero { s.contentOffset = .zero } }

@@ -116,12 +116,27 @@ jobs:
             xcrun simctl list runtimes
           fi
           runtime=$(xcrun simctl list runtimes -j | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const r=JSON.parse(s).runtimes.filter((x)=>x.isAvailable&&x.identifier.includes("iOS-"+process.env.IOS+"-")).pop();if(!r){console.error(JSON.parse(s).runtimes.map((x)=>x.name).join());process.exit(1)}console.log(r.identifier)})')
+          if [ -n "$LOAD" ]; then date; xcrun simctl runtime dyld_shared_cache update "$runtime" 2>&1 | tail -3 || true; date; fi
           id=$(xcrun simctl create t "$DEVICE" "$runtime")
           echo "ID=$id" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" > /dev/null
           echo "$DEVICE, $runtime"
+          if [ -n "$LOAD" ]; then
+            # an iOS that was loaded a minute ago starts its first apps very slowly: wait until it opens this one, then take it away again
+            out="$RUNNER_TEMP/out"; mkdir -p "$out"
+            xcrun simctl install "$id" "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app"
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              echo "$(date +%T) $(xcrun simctl launch "$id" bio.oys.wallet 2>&1 | tr '\n' ' ' | cut -c1-300)" | tee -a "$out/start.txt"
+              if tail -1 "$out/start.txt" | grep -qE 'bio.oys.wallet: [0-9]+ *$'; then break; fi
+              xcrun simctl spawn "$id" log show --last 1m --style compact 2>/dev/null | grep 'bio.oys.wallet' | grep -iE 'error|fail|dyld|library|denied|exit|timed|watchdog' | tail -4 | cut -c1-350 >> "$out/start.txt" || true
+              sleep 30
+            done
+            sleep 30
+            echo "after half a minute: $(xcrun simctl spawn "$id" launchctl list | grep bio.oys.wallet || echo gone)" >> "$out/start.txt"
+            xcrun simctl uninstall "$id" bio.oys.wallet
+          fi
       - name: Drive the app
         env:
           TEST_RUNNER_PARTS: start platform create site lock pages camera large ${{ matrix.again }}
@@ -132,7 +147,7 @@ jobs:
           code=0
           run || code=1
           if [ ! -s "$out/results.txt" ]; then # nothing of the test has run yet: say what this iPhone has against it, then once more
-            echo "the first start of the test failed: $(grep -o 'Underlying Error: [^(]*' "$out/xcodebuild.txt" | sort -u | tr '\n' ' ' | cut -c1-900)" > "$out/start.txt"
+            echo "the first start of the test failed: $(grep -o 'Underlying Error: [^(]*' "$out/xcodebuild.txt" | sort -u | tr '\n' ' ' | cut -c1-900)" >> "$out/start.txt"
             r=$(ls -d "$RUNNER_TEMP"/app/Debug-iphonesimulator/*-Runner.app)
             for b in "$r/UITests-Runner" "$r/PlugIns/UITests.xctest/UITests" "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app/OysBioWallet"; do echo "$(basename "$b"): $(otool -l "$b" | grep -A4 LC_BUILD_VERSION | grep -E 'minos|sdk' | tr -s ' \n' ' ')" >> "$out/start.txt"; done
             xcrun simctl install "$ID" "$r" >> "$out/start.txt" 2>&1 || true
