@@ -1,0 +1,163 @@
+// The app on a running Android (emulator or phone, over adb): real WebView, real touch, real network. A new test wallet without funds is made each time.
+//   node android/build-apk.mjs --device-test --sign <keystore> <alias> <password file>     the variant that this script can look into
+//   node android/build-apk.mjs --sign <the same>                                           the app itself, for the part "release"
+//   node android/test/device.mjs <folder for pictures> start create site lock camera release     (or: old, on an Android with an old WebView)
+// It removes the app and its data first: never run it on a phone with a wallet that somebody uses.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), OUT = path.join(HERE, '..', 'out'), PKG = 'bio.oys.wallet', PW = 'Emulator-test-91', PORT = 9333;
+const version = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'src', 'manifest.json'), 'utf8')).version;
+const APP = path.join(OUT, `oysbio-wallet-${version}-device-test.apk`), RELEASE = path.join(OUT, `oysbio-wallet-${version}.apk`);
+const [SHOTS, ...wanted] = process.argv.slice(2);
+const adb = (...a) => execFileSync('adb', a, { timeout: 110000, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }), sh = (c) => adb('shell', c).toString().trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CI = !!process.env.GITHUB_ACTIONS, level = process.env.DEVICE || 'device', results = [], notes = [];
+const say = (...a) => { const t = a.join(' '); notes.push(t); console.log(t); };
+const check = (name, ok, detail = '') => { results.push(!!ok); say(ok ? 'PASS' : 'FAIL', name, detail === '' ? '' : `: ${detail}`); return !!ok; };
+const shot = (n) => fs.writeFileSync(path.join(SHOTS, `${n}.png`), adb('exec-out', 'screencap', '-p'));
+const until = async (f, ms = 60000, step = 500) => { for (const end = Date.now() + ms; Date.now() < end;) { try { const r = await f(); if (r) return r; } catch { /* not yet */ } await sleep(step); } return null; };
+
+// ---- the pages, through the WebView's debug door (only the test variant has one) ----
+async function pages() {
+  const pid = sh(`pidof ${PKG}`).split(' ')[0];
+  adb('forward', `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`);
+  return (await fetch(`http://127.0.0.1:${PORT}/json`, { signal: AbortSignal.timeout(15000) })).json();
+}
+async function page(what, match) {
+  const p = await until(async () => (await pages()).find((x) => match(x.url)), 60000, 1000);
+  if (!p) throw new Error(`no page: ${what}`);
+  const ws = new WebSocket(p.webSocketDebuggerUrl), wait = new Map();
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('the debug door is closed')); });
+  let id = 0;
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); wait.get(m.id)?.(m); wait.delete(m.id); };
+  return {
+    url: p.url, close: () => ws.close(),
+    ev: (expression) => new Promise((resolve, reject) => {
+      const i = ++id, t = setTimeout(() => reject(new Error(`no answer: ${expression.slice(0, 80)}`)), 30000);
+      wait.set(i, (m) => { clearTimeout(t); if (m.error || m.result.exceptionDetails) reject(new Error(JSON.stringify(m.error || m.result.exceptionDetails.exception?.description).slice(0, 400))); else resolve(m.result.result.value); });
+      ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } }));
+    }),
+  };
+}
+const main = () => page('the wallet', (u) => u.includes('/popup.html?in=panel')), ask = () => page('a request', (u) => u.includes('approve=1'));
+const screen = (p) => p.ev(`document.getElementById('app')?.dataset.screen || ''`);
+const fits = async (p, n) => { const [a, b] = await p.ev('[innerWidth, document.documentElement.scrollWidth]'); check(`${n}: nothing is wider than the screen`, b <= a, `${b} of ${a}`); };
+const crash = (n) => { const l = adb('logcat', '-d', '-b', 'crash').toString().trim(); check(`${n}: no crash in the log`, !l.includes(PKG), l.includes(PKG) ? l.slice(0, 1500) : ''); };
+const dump = () => { sh('uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); };
+const tapRow = (name) => { const m = dump().match(new RegExp(`content-desc="${name}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); if (!m) throw new Error(`no "${name}" on the screen`); sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); };
+const open = () => sh(`am start -W -n ${PKG}/.MainActivity`);
+const fresh = (apk) => { try { adb('uninstall', PKG); } catch { /* not there */ } adb('logcat', '-b', 'all', '-c'); adb('install', '-t', apk); open(); };
+// the place of an element on the glass: the box of the WebView on the screen and the element's box in the page
+const place = async (p, css) => {
+  const [x, y, d] = await p.ev(`(()=>{const e=document.querySelector(${JSON.stringify(css)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,devicePixelRatio]})()`);
+  const boxes = [...dump().matchAll(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].map((m) => m.slice(1).map(Number)).filter((b) => b[2] - b[0] > 300 && b[3] - b[1] > 300);
+  if (!boxes.length) throw new Error('the WebView is not on the screen');
+  return [Math.round(boxes[0][0] + x * d), Math.round(boxes[0][1] + y * d)];
+};
+
+const parts = {
+  async start() {
+    fresh(APP);
+    const p = await main(), s = await until(async () => (await screen(p)) === 'welcome' && 'welcome', 60000);
+    check('the app starts and shows the wallet', s === 'welcome', s || await screen(p));
+    say('WebView', (await p.ev('navigator.userAgent')).match(/Chrome\/[\d.]+/)?.[0], 'size', await p.ev('[innerWidth, innerHeight, devicePixelRatio].join()'));
+    await fits(p, 'welcome'); await sleep(1500); shot('01-welcome'); crash('start');
+  },
+  async create() {
+    const p = await main();
+    await p.ev(`document.querySelector('[data-view="create"]').click()`);
+    await until(() => p.ev(`!!document.querySelector('#pw')`));
+    for (const f of ['pw', 'pw2']) { // real touch, the phone's own keyboard
+      await sleep(1000);
+      const [x, y] = await place(p, `#${f}`);
+      sh(`input tap ${x} ${y}`);
+      check(`a touch reaches the field ${f}`, await until(() => p.ev(`document.activeElement?.id === '${f}'`), 15000), `${x},${y}`);
+      sh(`input text '${PW}'`);
+      check(`typing reaches the field ${f}`, await until(() => p.ev(`document.querySelector('#${f}').value === '${PW}'`), 15000));
+      if (f === 'pw') {
+        await sleep(2000); shot('02-keyboard');
+        const [h, b] = await p.ev(`[innerHeight, Math.round(document.querySelector('#pw').getBoundingClientRect().bottom)]`);
+        check('the keyboard does not cover the field', b <= h, `${b} of ${h}, keyboard ${/mInputShown=true/.test(sh('dumpsys input_method | grep mInputShown || true')) ? 'open' : 'not open'}`);
+      }
+    }
+    await p.ev(`document.querySelector('form').requestSubmit()`);
+    check('the recovery phrase is shown', await until(() => p.ev(`!!document.querySelector('[data-act="backup-done"]')`), 60000));
+    await fits(p, 'recovery phrase'); await sleep(1000); shot('03-recovery-phrase');
+    await p.ev(`document.querySelector('[data-act="backup-done"]').click()`);
+    const home = await until(async () => { await p.ev(`document.querySelector('[data-act="name-skip"]')?.click()`); return (await screen(p)) === 'home'; }, 45000, 1000);
+    check('a wallet is made', home, await screen(p));
+    const bal = await until(() => p.ev(`(document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]`), 45000);
+    check('the balance comes from the real network', bal, (bal || (await p.ev('document.body.innerText')).slice(0, 300)).replace(/\s+/g, ' '));
+    await fits(p, 'home'); await sleep(1500); shot('04-home'); crash('create');
+  },
+  async site() {
+    tapRow('Browser'); await sleep(1500); shot('05-browser');
+    tapRow('Address of a site'); await sleep(1000); sh(`input text 'example.com'`); sh('input keyevent 66');
+    const s = await page('the site', (u) => u.startsWith('https://example.com'));
+    const seen = `[typeof window.oysbio?.request, typeof window.oysPage, typeof window.oysNative, typeof window.chrome?.storage].join()`;
+    await until(() => s.ev(`typeof window.oysbio?.request === 'function' && document.readyState === 'complete'`), 30000);
+    check('a site opens and sees the wallet, and nothing of the app', (await s.ev(seen)) === 'function,undefined,undefined,undefined', await s.ev(seen)); await sleep(1000); shot('06-site');
+    await s.ev(`window.__r=null;window.oysbio.request({method:'eth_requestAccounts'}).then(async(a)=>{window.__a=a[0];window.__r=await window.oysbio.request({method:'personal_sign',params:['0x6869',a[0]]})}).catch((e)=>{window.__r='error '+e.message});1`);
+    let last = '';
+    for (const n of ['connect', 'sign']) {
+      const a = await page(n, (u) => u.includes('approve=1') && u !== last); last = a.url;
+      const txt = await until(async () => { const t = await a.ev('document.body.innerText'); return /example\.com/.test(t) && t; }, 45000);
+      check(`${n}: the request names the site`, txt, String(txt || await a.ev('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 160));
+      await sleep(1500); shot(`07-${n}`);
+      const pressed = await until(() => a.ev(`(()=>{const b=[...document.querySelectorAll('button')].filter((x)=>!x.disabled&&/^(Connect|Sign|Approve|Confirm)/.test(x.innerText.trim())).pop();if(!b)return '';b.click();return b.innerText.trim()})()`), 20000);
+      check(`${n}: the button works`, pressed, pressed || ''); a.close(); await sleep(1500);
+    }
+    const r = await until(() => s.ev('window.__r'), 45000);
+    check('the site gets the address and a signature', /^0x[0-9a-f]{130}$/.test(r), String(r).slice(0, 60));
+    await sleep(1000); shot('08-site-after');
+    s.close(); sh('input keyevent 4'); await sleep(1500); check('the Back button keeps the app in order', sh(`pidof ${PKG}`)); shot('09-after-back'); crash('site');
+  },
+  async lock() {
+    sh(`am force-stop ${PKG}`); open();
+    const p = await main();
+    check('started again, the wallet is locked', await until(async () => (await screen(p)) === 'unlock', 45000), await screen(p)); await sleep(1000); shot('10-unlock');
+    await p.ev(`(()=>{const i=document.querySelector('input[type=password]');i.value='${PW}';i.dispatchEvent(new Event('input',{bubbles:true}));i.form.requestSubmit()})()`);
+    check('the password opens it', await until(async () => (await screen(p)) === 'home', 45000), await screen(p));
+    for (const [v, n] of [['send', '11-send'], ['receive', '12-receive'], ['settings', '13-settings']]) {
+      await p.ev(`document.querySelector('[data-view="${v}"]')?.click()`);
+      check(`${v} opens`, await until(async () => (await screen(p)) === v, 15000), await screen(p));
+      await sleep(1200); shot(n); await fits(p, v);
+      sh('input keyevent 4'); check(`Back leaves ${v}`, await until(async () => (await screen(p)) === 'home', 15000), await screen(p));
+    }
+    crash('lock');
+  },
+  async camera() {
+    sh(`pm grant ${PKG} android.permission.CAMERA`);
+    const p = await main();
+    await p.ev(`document.querySelector('[data-view="pay"]')?.click()`); await sleep(2000); shot('14-pay');
+    const pressed = await p.ev(`(()=>{const e=[...document.querySelectorAll('a,button')].find((b)=>/scan/i.test(b.innerText+(b.ariaLabel||'')));if(e)e.click();return e?e.innerText.trim()||e.ariaLabel:''})()`);
+    const v = await until(async () => { for (const x of (await pages()).filter((q) => q.url.startsWith('https://oysbio-wallet.invalid'))) { const q = await page('scanner', (u) => u === x.url); const r = await q.ev(`(()=>{const v=document.querySelector('video');return v&&v.videoWidth?v.videoWidth+'x'+v.videoHeight:''})()`); q.close(); if (r) return r; } return null; }, 40000, 1500);
+    check('the scanner gets the camera picture', v, `${pressed || 'no scan button'} ${v || ''}`); shot('15-scanner'); crash('camera');
+  },
+  // the app as people get it, over the test variant: an update that keeps the wallet, without a debug door, and no pictures of the screen
+  async release() {
+    adb('install', '-r', RELEASE); adb('logcat', '-b', 'all', '-c'); open(); await sleep(8000);
+    const x = await until(() => { const t = dump(); return /class="android\.webkit\.WebView"/.test(t) && t; }, 30000);
+    check('the real app starts after an update and asks for the password', /unlock|password/i.test(x || ''), (x || '').match(/text="([^"]{3,60})"/g)?.slice(0, 6).join(' ') || '');
+    check('pictures of the wallet are refused', /\bSECURE\b/.test(sh(`dumpsys window windows | grep -A12 '${PKG}/' | grep -E 'fl=|flags' || true`)));
+    check('no debug door', !sh('cat /proc/net/unix').includes(`webview_devtools_remote_${sh(`pidof ${PKG}`).split(' ')[0]}`));
+    crash('release');
+  },
+  async old() {
+    fresh(APP); await sleep(6000);
+    const t = [...dump().matchAll(/text="([^"]+)"/g)].map((m) => m[1]).join(' ');
+    check('an old WebView gives a message, not an empty screen', /WebView/.test(t), t.slice(0, 300)); shot('01-old'); crash('old');
+  },
+};
+fs.mkdirSync(SHOTS, { recursive: true });
+for (const n of wanted) {
+  say(`== ${n}`);
+  try { await parts[n](); } catch (e) { check(n, false, e.message.slice(0, 500)); try { shot(`fail-${n}`); crash(n); } catch { /* the device is gone */ } }
+}
+const bad = results.filter((r) => !r).length;
+say(`${results.length - bad} of ${results.length} passed`);
+if (CI) console.log(`::${bad ? 'error' : 'notice'} title=${level}::${notes.join('\n').replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
+process.exit(bad ? 1 : 0);

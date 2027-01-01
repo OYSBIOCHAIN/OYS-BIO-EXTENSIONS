@@ -1,0 +1,10 @@
+/* The wallet's screens on a phone: the full width and height of the app, which keeps clear of the system bars and the keyboard itself.
+   Loaded after popup.css or private.css. */
+html { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+html, body { width: 100%; height: 100%; min-width: 0 !important; overflow: hidden; }
+/* the scanner and the keystore import: a tab in the extension, the whole window here */
+html.in-tab, html.in-tab body { min-height: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+html.in-tab body { width: 100%; height: 100vh; }
+html.in-tab #app { height: 100vh; }
+/* this version shows no alerts of the system */
+label.ntoggle:has(#al-desk) { display: none; }
