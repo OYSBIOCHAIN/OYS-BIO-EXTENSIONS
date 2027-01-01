@@ -88,7 +88,7 @@ final class WalletTests: XCTestCase {
     /// Touches the button or link of a page that begins with these words.
     private func press(_ label: String, view: String = "main", _ seconds: Double = 20) throws {
         let js = "[...document.querySelectorAll('button, a[href], [role=button]')].find((x) => x.getClientRects().length && !x.disabled && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))"
-        guard let p = until(seconds, { try place(view, js) }) else { throw Stop(words: "no \"\(label)\" on the screen") }
+        guard let p = until(seconds, 0.4, { try place(view, js) }) else { throw Stop(words: "no \"\(label)\" on the screen") }
         touch(p)
     }
     private func native(_ label: String) throws {
