@@ -282,7 +282,7 @@ final class Screen extends FrameLayout {
         pic.addView(i, new LayoutParams(dp(24), dp(24), Gravity.CENTER));
         if (!browserOne) pic.addView(dot, new LayoutParams(dp(8), dp(8), Gravity.TOP | Gravity.END));
         t.addView(pic, new LinearLayout.LayoutParams(dp(34), dp(26)));
-        t.addView(text(says, 11, INK, true));
+        t.addView(text(says, 11, INK, true), new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)); // else it takes the whole width and stands left of its icon
         t.setContentDescription(says);
         t.setOnClickListener(v -> select(browserOne));
         return t;

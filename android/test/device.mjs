@@ -48,8 +48,17 @@ const screen = (p) => p.ev(`document.getElementById('app')?.dataset.screen || ''
 const go = (p, view) => p.ev(`(()=>{const b=document.createElement('button');b.dataset.act='go';b.dataset.view='${view}';document.getElementById('app').append(b);b.click();b.remove()})()`);
 const fits = async (p, n) => { const [a, b] = await p.ev('[innerWidth, document.documentElement.scrollWidth]'); check(`${n}: nothing is wider than the screen`, b <= a, `${b} of ${a}`); };
 const crash = (n) => { const l = adb('logcat', '-d', '-b', 'crash').toString().trim(); check(`${n}: no crash in the log`, !l.includes(PKG), l.includes(PKG) ? l.slice(0, 1500) : ''); };
-const dump = () => { // refused while something on the screen moves, for example the keyboard
+const look = () => { // refused while something on the screen moves, for example the keyboard
   for (let i = 0; ; i++) { try { sh('rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); } catch (e) { if (i === 5) throw e; sh('sleep 2'); } }
+};
+// another app of a fresh Android (its launcher, for example) may hang and lay a message over the wallet: answer "Wait". A message about the wallet itself stays and fails the test
+const dump = () => {
+  for (let i = 0; ; i++) {
+    const x = look(), who = x.match(/text="([^"]*) (?:isn|is not)[^"]*responding"/)?.[1], m = x.match(/text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (!who || !m || /oys/i.test(who) || i === 5) return x;
+    say('NOTE', `${who} of this Android hangs, answered Wait`);
+    sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}; sleep 3`);
+  }
 };
 const tapRow = (name) => { const m = dump().match(new RegExp(`content-desc="${name}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); if (!m) throw new Error(`no "${name}" on the screen`); sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); };
 const unlock = (p) => p.ev(`(()=>{const i=document.querySelector('input[type=password]');i.value='${PW}';i.dispatchEvent(new Event('input',{bubbles:true}));i.form.requestSubmit()})()`);
@@ -73,7 +82,13 @@ const parts = {
     const p = await main(), s = await until(async () => (await screen(p)) === 'welcome' && 'welcome', 60000);
     check('the app starts and shows the wallet', s === 'welcome', s || await screen(p));
     say('WebView', (await p.ev('navigator.userAgent')).match(/Chrome\/[\d.]+/)?.[0], 'size', await p.ev('[innerWidth, innerHeight, devicePixelRatio].join()'));
-    await fits(p, 'welcome'); await sleep(1500); shot('01-welcome'); crash('start');
+    await fits(p, 'welcome'); await sleep(1500);
+    const box = (x, re) => x.match(new RegExp(`${re}[^>]*bounds="\\[(\\d+),\\d+\\]\\[(\\d+),`))?.slice(1).map(Number), x = dump();
+    for (const t of ['Wallet', 'Browser']) {
+      const tab = box(x, `content-desc="${t}"`), word = box(x, `text="${t}"[^>]*class="android.widget.TextView"`);
+      check(`the word ${t} stands under its icon`, tab && word && Math.abs(tab[0] + tab[1] - word[0] - word[1]) <= 6 && word[1] - word[0] < (tab[1] - tab[0]) / 2, `word ${word}, tab ${tab}`);
+    }
+    shot('01-welcome'); crash('start');
   },
   async create() {
     const p = await main();
