@@ -79,9 +79,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, one: '02-keyboard 03-recovery-phrase 04-home 07-connect 08-site-after', two: '12-send 16-pay 17-scanner 19-large-home 19-large-send' }
-          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, one: '01-welcome 02-keyboard 04-home 05-browser 06-site', two: '07-sign 11-unlock 12-receive 12-settings 14-accounts' }
-          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, one: '02-keyboard 04-home 07-connect 09-turned 10-no-page', two: '12-send 14-swap 15-chat 17-scanner 20-release' }
+          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '02-keyboard 04-home 19-large-send' }
+          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, pictures: '12-send 12-receive 19-large-home' }
+          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '05-browser 13-app-switcher 19-large-browser' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -135,16 +135,12 @@ jobs:
           c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
           for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
           if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
-      - name: Pictures 1
+      - name: Pictures
         if: always()
         env:
-          PICTURES: ${{ matrix.one }}
-        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" ''
-      - name: Pictures 2
-        if: always()
-        env:
-          PICTURES: ${{ matrix.two }}
-        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" ''
+          PICTURES: ${{ matrix.pictures }} fail-create fail-site fail-lock
+          NAME: ${{ matrix.name }}
+        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" "$NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
