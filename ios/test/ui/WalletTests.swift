@@ -78,10 +78,18 @@ final class WalletTests: XCTestCase {
 
     // ---- hands ----
     private func find(_ type: XCUIElement.ElementType, _ label: String) -> XCUIElement { app.webViews.descendants(matching: type).matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch }
-    private func press(_ label: String, _ type: XCUIElement.ElementType = .button, _ seconds: Double = 20) throws {
-        let b = find(type, label)
-        guard b.waitForExistence(timeout: seconds) else { throw Stop(words: "no \"\(label)\" on the screen") }
-        b.tap()
+    /// The place of an element on the glass: the page's place, and the element's in it. js gives the element.
+    private func place(_ view: String, _ js: String) throws -> CGPoint? {
+        let r = try text(view, "const e = \(js); if (!e) return ''; e.scrollIntoView({ block: 'nearest' }); await new Promise((r) => setTimeout(r, 150)); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2].join()").split(separator: ",").compactMap { Double($0) }
+        guard r.count == 2, let o = try ev("app", "origin \(view)") as? [Double] else { return nil }
+        return CGPoint(x: o[0] + r[0], y: o[1] + r[1])
+    }
+    private func touch(_ p: CGPoint) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap() }
+    /// Touches the button or link of a page that begins with these words.
+    private func press(_ label: String, view: String = "main", _ seconds: Double = 20) throws {
+        let js = "[...document.querySelectorAll('button, a[href], [role=button]')].find((x) => x.getClientRects().length && !x.disabled && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))"
+        guard let p = until(seconds, { try place(view, js) }) else { throw Stop(words: "no \"\(label)\" on the screen") }
+        touch(p)
     }
     private func native(_ label: String) throws {
         let b = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.other.rawValue)).firstMatch
@@ -91,11 +99,15 @@ final class WalletTests: XCTestCase {
     private func swipeBack() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5)).press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))) }
     /// The first time, iOS explains its keyboard over the keys.
     private func keyboardTip() { let b = app.buttons["Continue"]; if b.exists, app.keyboards.firstMatch.exists || b.isHittable { b.tap(); rest(0.5) } }
-    private func type(_ s: String, into id: String, at index: Int) throws {
-        let f = app.webViews.secureTextFields.element(boundBy: index)
-        guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id)") }
-        f.tap()
-        check("a touch reaches the field \(id)", yes(15) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "return document.activeElement?.id || document.activeElement?.tagName || ''")) ?? "")
+    private func type(_ s: String, into id: String, _ label: String) throws {
+        let f = app.webViews.secureTextFields.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        let all = { self.app.webViews.secureTextFields.allElementsBoundByIndex.map { "\($0.label) \($0.frame)" }.joined(separator: "; ") }
+        guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id): \(all())") }
+        guard let p = try place("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
+        if abs(p.x - f.frame.midX) > 3 || abs(p.y - f.frame.midY) > 3 { say("the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system it is at \(f.frame)") }
+        touch(p)
+        guard check("a touch reaches the field \(id)", yes(8) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "const b = document.getElementById('\(id)')?.getBoundingClientRect(); return (document.activeElement?.id || document.activeElement?.tagName || '') + ' ' + [b?.top, b?.bottom, innerHeight].map(Math.round).join()")) ?? "")
+        else { throw Stop(words: "the fields: \(all())") }
         rest(0.8)
         keyboardTip()
         f.typeText(s)
@@ -107,7 +119,7 @@ final class WalletTests: XCTestCase {
         app.launch()
     }
     private func unlock() throws {
-        try type(password, into: "pw", at: 0)
+        try type(password, into: "pw", "Password")
         app.typeText("\n")
         check("the password opens it", on("home", 45), (try? screen()) ?? "")
     }
@@ -149,10 +161,12 @@ final class WalletTests: XCTestCase {
     }
 
     private func create() throws {
+        let b = find(.button, "Create a new wallet")
+        say("the button for the system: \(b.waitForExistence(timeout: 10) ? "\(b.frame)" : "not there"), in the page: \((try? place("main", "document.querySelector('[data-view=create]')")).flatMap { $0 }.map { "\($0)" } ?? "-")")
         try press("Create a new wallet")
         check("the password screen opens", yes { try text("main", "return String(!!document.querySelector('#pw'))") == "true" })
-        for (i, f) in ["pw", "pw2"].enumerated() {
-            try type(password, into: f, at: i)
+        for (f, label) in [("pw", "Password"), ("pw2", "Repeat the password")] {
+            try type(password, into: f, label)
             rest(1)
             if f == "pw" { shot("02-keyboard") }
             let keys = app.keyboards.firstMatch, r = try text("main", "const b = document.getElementById('\(f)').getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), innerHeight, scrollY].join()")
@@ -217,12 +231,12 @@ final class WalletTests: XCTestCase {
             rest(1.5)
             shot("07-\(name)")
             fits(name, view: "approve")
-            try press(button)
+            try press(button, view: "approve")
             rest(1.5)
         }
         let sig = until(45) { () -> String? in let t = try text("site", "return window.__r"); return t.isEmpty ? nil : t } ?? ""
         check("the site gets the address and a signature", sig.range(of: "^0x[0-9a-f]{130}$", options: .regularExpression) != nil, "\(try text("site", "return window.__a")) \(sig)")
-        check("the request is gone", yes(10) { !app.webViews.buttons["Sign"].exists })
+        check("the request is gone", yes(10) { ((try? text("approve", "return 'there'")) ?? "") == "" })
         try ev("site", "setTimeout(() => { window.__c = String(confirm('Is this seen?')); }, 50); return 1")
         let alert = app.alerts.firstMatch
         check("a question of the page names the page", alert.waitForExistence(timeout: 10) && alert.label == "example.com says", alert.exists ? alert.label : "none")
@@ -315,7 +329,7 @@ final class WalletTests: XCTestCase {
         rest(1)
         shot("16-pay")
         fits("pay")
-        try press("Scan a QR code", .any)
+        try press("Scan a QR code")
         check("the scanner opens", on("payScan", 20), (try? screen()) ?? "")
         for b in ["Allow", "OK"] where board.alerts.buttons[b].waitForExistence(timeout: 3) { say("iOS asked: \(board.alerts.firstMatch.label)"); board.alerts.buttons[b].tap() }
         let said = until(20) { () -> String? in let t = try text("main", "return document.querySelector('.scan-msg')?.innerText || ''"); return t.isEmpty || t.hasPrefix("Starting") || t.hasPrefix("Allow") ? nil : t } ?? "nothing"
@@ -386,6 +400,7 @@ final class WalletTests: XCTestCase {
             do { try (parts[name] ?? { throw Stop(words: "unknown part") })() } catch { check(name, false, "\((error as? Stop)?.words ?? "\(error)")"); shot("fail-\(name)") }
             check("\(name): no crash", app.state == .runningForeground, "state \(app.state.rawValue)")
             say("\(name): \(Int(Date().timeIntervalSince(t))) s")
+            if name == "create", bad > 0, (try? screen()) != "home" { break }
         }
         say("\(good) of \(good + bad) passed")
         XCTAssertEqual(bad, 0)

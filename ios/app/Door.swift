@@ -56,6 +56,9 @@ final class Door {
             app.screen.right.constant = w == 0 ? 0 : w - app.screen.safeAreaLayoutGuide.layoutFrame.width
             app.screen.layoutIfNeeded()
             return Double(app.screen.walletHolder.frame.width)
+        case "origin": // where a page is on the glass
+            let v = part[1] == "approve" ? app.approval?.view : part[1] == "site" ? app.site?.view : app.wallet?.view
+            return v.map { let o = $0.convert(CGPoint.zero, to: nil); return [Double(o.x), Double(o.y)] }
         case "file":
             let f = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("wallet/wallet.json")
             let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
