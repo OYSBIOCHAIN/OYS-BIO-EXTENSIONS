@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     name: Build and tests
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -32,7 +32,7 @@ jobs:
       - run: node ios/build-www.mjs
       - name: Xcode
         run: |
-          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version | tr '\n' ' '
       - name: Tests of the rules
@@ -41,8 +41,9 @@ jobs:
           fail() { echo "::error title=$1::$(grep -E "$2" "$3" | sort -u | head -40 | cut -c1-360 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; exit 1; }
           swiftc -swift-version 5 rules/*.swift test/unit/main.swift -o out/unit > out/swiftc.txt 2>&1 || fail 'The rules do not compile' 'error:' out/swiftc.txt
           out/unit live > out/unit.txt || fail 'Tests of the rules' 'FAIL|checks:' out/unit.txt
-          echo "::notice title=Tests of the rules::$(tail -1 out/unit.txt)%0A$(grep live out/unit.txt | cut -c1-200 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"
+          echo "::notice title=Tests of the rules::$(tail -1 out/unit.txt)%0A$(grep -a live out/unit.txt | cut -c1-200 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"
       - name: The app for the simulator (with the door for tests, and as released) and for an iPhone
+        if: ${{ !cancelled() }}
         working-directory: ios
         run: |
           say() { echo "::$1 title=$2::$(grep -E "$3" "$4" | sed "s#$PWD/##g" | sort -u | head -40 | cut -c1-360 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; }
@@ -50,7 +51,7 @@ jobs:
           build -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build-for-testing > out/debug.txt 2>&1 || { say error 'Build for the tests' 'error:|BUILD FAILED|TEST BUILD' out/debug.txt; tail -40 out/debug.txt; exit 1; }
           build -configuration Release -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build > out/release.txt 2>&1 || { say error 'Release build' 'error:|BUILD FAILED' out/release.txt; exit 1; }
           build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build > out/iphone.txt 2>&1 || { say error 'Build for an iPhone' 'error:|BUILD FAILED' out/iphone.txt; exit 1; }
-          if grep -qE 'warning:' out/iphone.txt out/debug.txt; then say warning 'Warnings of the compiler' 'warning:' <(cat out/iphone.txt out/debug.txt); fi
+          if grep -hv appintents out/iphone.txt out/debug.txt | grep -q 'warning:'; then say warning 'Warnings of the compiler' 'warning:' <(grep -hv appintents out/iphone.txt out/debug.txt); fi
       - name: What is in the app
         working-directory: ios
         run: |
@@ -72,14 +73,14 @@ jobs:
   iphone:
     name: ${{ matrix.name }}
     needs: build
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE, iOS 18', device: 'iPhone SE (3rd generation)', ios: '18' }
-          - { name: 'iPhone 17 Pro Max, iOS 26', device: 'iPhone 17 Pro Max', ios: '26' }
+          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15 }
+          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -96,7 +97,7 @@ jobs:
           DEVICE: ${{ matrix.device }}
           IOS: ${{ matrix.ios }}
         run: |
-          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$x/Contents/Developer"
           tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
@@ -121,7 +122,7 @@ jobs:
           # the same test, with the release build in the place of the other
           rm -rf "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app"
           cp -R "$RUNNER_TEMP/app/Release-iphonesimulator/OysBioWallet.app" "$RUNNER_TEMP/app/Debug-iphonesimulator/"
-          TEST_RUNNER_PARTS=release run || code=1
+          if [ $code = 0 ] || grep -q 'PASS a wallet is made' "$out/results.txt"; then TEST_RUNNER_PARTS=release run || code=1; fi
           exit $code
       - name: Results
         if: always()
@@ -131,8 +132,23 @@ jobs:
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           node ios/test/tell.mjs "$out" "$NAME"
           c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" -name '*.ips' -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
-          for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME, crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
-          if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME, xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+          for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
+          if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+      - name: Pictures 1
+        if: always()
+        env:
+          PICTURES: '01 02 03 04 05 06 07 08'
+        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" ''
+      - name: Pictures 2
+        if: always()
+        env:
+          PICTURES: '09 10 11 12 13'
+        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" ''
+      - name: Pictures 3
+        if: always()
+        env:
+          PICTURES: '14 15 16 17 18 19 20 fail'
+        run: node ios/test/tell.mjs "$RUNNER_TEMP/out" ''
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

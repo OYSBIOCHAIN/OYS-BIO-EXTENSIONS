@@ -1,5 +1,5 @@
-// Puts the results of test/ui into the public page of the run: one annotation for each part (GitHub shows 10 of a kind for a step), and the
-// pictures, small, as text in the summary: an artifact can be opened only by somebody who signed in.   node test/tell.mjs <folder> <name of the iPhone>
+// Puts the results of test/ui into the public page of the run: one annotation for each part (GitHub shows 10 of a kind for a
+// step).   node test/tell.mjs <folder> <name of the iPhone>
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -10,20 +10,17 @@ const parts = [];
 for (const l of lines) { if (l.startsWith('== ') || !parts.length) parts.push([]); parts.at(-1).push(l); }
 // few parts that went well go together, so nothing is left out
 const good = parts.filter((p) => !p.some((l) => l.startsWith('FAIL'))), bad = parts.filter((p) => p.some((l) => l.startsWith('FAIL')));
-for (const p of bad) console.log(`::error title=${name}::${esc(p.join('\n'))}`);
+if (!process.env.PICTURES) for (const p of bad) console.log(`::error title=${name}::${esc(p.join('\n'))}`);
 let note = '';
-for (const p of good) { const t = p.join('\n'); if (note && note.length + t.length > 3800) { console.log(`::notice title=${name}::${esc(note)}`); note = ''; } note += (note ? '\n' : '') + t; }
+if (!process.env.PICTURES) for (const p of good) { const t = p.join('\n'); if (note && note.length + t.length > 3800) { console.log(`::notice title=${name}::${esc(note)}`); note = ''; } note += (note ? '\n' : '') + t; }
 if (note) console.log(`::notice title=${name}::${esc(note)}`);
-if (process.env.GITHUB_STEP_SUMMARY) {
-  let out = `### ${name}\n`, room = 900_000;
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.png')).sort()) {
-    const jpg = path.join(dir, f.replace('.png', '.jpg'));
-    try { execFileSync('sips', ['-Z', '640', '-s', 'format', 'jpeg', '-s', 'formatOptions', '45', path.join(dir, f), '--out', jpg], { stdio: 'ignore' }); } catch { continue; }
-    const b = fs.readFileSync(jpg).toString('base64');
-    fs.rmSync(jpg);
-    if (b.length > room) continue;
-    room -= b.length + 100;
-    out += `<details><summary>${f}</summary>\n\n\`\`\`\n${b}\n\`\`\`\n</details>\n`;
+// PICTURES: names of pictures that are shown in the page as text (AVIF, base64): an artifact can be opened only by somebody who signed in
+const kinds = ['notice', 'warning', 'error'];
+let sent = 0;
+for (const p of (process.env.PICTURES || '').split(' ').filter(Boolean)) {
+  for (const f of fs.readdirSync(dir).filter((x) => x.startsWith(p) && x.endsWith('.png'))) {
+    const small = path.join(dir, 'small.avif');
+    try { execFileSync('sips', ['-Z', '480', '-s', 'format', 'avif', '-s', 'formatOptions', '35', path.join(dir, f), '--out', small], { stdio: 'pipe' }); } catch (e) { console.log(`::notice title=${f}::${esc(String(e.stderr || e.message))}`); continue; }
+    console.log(`::${kinds[Math.floor(sent++ / 9) % 3]} title=picture ${f}::${fs.readFileSync(small).toString('base64')}`);
   }
-  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
 }
