@@ -7,6 +7,8 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     var heard: (_ port: @escaping Port, _ json: String) -> Void = { _, _ in }, gone: () -> Void = {}, outside: (URL) -> Void = { _ in }
     var camera: (_ answer: @escaping (Bool) -> Void) -> Void = { $0(false) }
 
+    private var inset: NSKeyValueObservation?
+
     init(_ name: String, assets: Assets) {
         self.name = name
         let c = WKWebViewConfiguration()
@@ -31,6 +33,8 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         view.scrollView.isScrollEnabled = false
         view.scrollView.bounces = false
         view.scrollView.delegate = self
+        // WebKit makes room for the keyboard inside the page as well; the page ends above it already (Screen), so that room would be lost twice
+        inset = view.scrollView.observe(\.contentInset) { s, _ in if s.contentInset != .zero { s.contentInset = .zero } }
         fitText()
         NotificationCenter.default.addObserver(self, selector: #selector(fitText), name: UIContentSizeCategory.didChangeNotification, object: nil)
     }
@@ -38,6 +42,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     func open(_ path: String) { view.load(URLRequest(url: URL(string: "\(Router.origin)/\(path)")!)) }
 
     func close() {
+        inset = nil
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.configuration.userContentController.removeAllUserScripts()
         view.stopLoading()
@@ -55,8 +60,15 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     /// No touch counts for a moment: a tap meant for the page below does not land on a screen that just opened.
     func deaf(for seconds: Double) {
         view.isUserInteractionEnabled = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak view] in view?.isUserInteractionEnabled = true }
+        focuses = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.view.isUserInteractionEnabled = true; self?.focus() }
     }
+
+    /// The page of a request holds its Confirm for a second when its window gets the focus. It gets it here, when it opens: otherwise
+    /// the first touch would bring the focus, and with it the hold, and that touch would do nothing.
+    private var focuses = false
+    private func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { focus() }
 
     func scrollViewDidScroll(_ s: UIScrollView) { if s.contentOffset != .zero { s.contentOffset = .zero } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { nil }

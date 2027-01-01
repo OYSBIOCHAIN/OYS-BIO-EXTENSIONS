@@ -39,6 +39,9 @@ TEST_RUNNER_OUT=<folder> TEST_RUNNER_PARTS="start platform create site lock page
 The workflow `iPhone app` does both on GitHub, on a small and a large iPhone, and runs the release build as well. Use a new simulator: the test makes
 a wallet of its own.
 
+A simulator cannot show some things; they need a real iPhone before a release: the file protection while the iPhone is locked (the simulator has
+none), a QR code in front of the camera, a real call or switch to another app in the middle of a request, and the speed of the proofs.
+
 ## Rules of the app
 
 - The open wallet is only in the memory of the background page. When the app or the process of that page ends, the wallet is locked.

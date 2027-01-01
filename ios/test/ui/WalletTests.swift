@@ -84,12 +84,22 @@ final class WalletTests: XCTestCase {
         guard r.count == 2, let o = try ev("app", "origin \(view)") as? [Double] else { return nil }
         return CGPoint(x: o[0] + r[0], y: o[1] + r[1])
     }
-    private func touch(_ p: CGPoint) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap() }
+    /// One touch, and what the page heard of it.
+    @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
+        _ = try? ev(view, "window.__t = []; if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
+        let heard = "return (window.__t || ['click: a new page']).join(' | ')"
+        if yes(2.5, { (try? text(view, heard))?.contains("click") ?? true }) { return true }
+        check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
+        return false
+    }
     /// Touches the button or link of a page that begins with these words.
     private func press(_ label: String, view: String = "main", _ seconds: Double = 20) throws {
         let js = "[...document.querySelectorAll('button, a[href], [role=button]')].find((x) => x.getClientRects().length && !x.disabled && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))"
-        guard let p = until(seconds, 0.4, { try place(view, js) }) else { throw Stop(words: "no \"\(label)\" on the screen") }
-        touch(p)
+        // where it stays: a screen that still loads moves its buttons
+        var last: CGPoint?
+        guard let p = until(seconds, 0.4, { () -> CGPoint? in let p = try place(view, js), same = p != nil && p == last; last = p; return same ? p : nil }) else { throw Stop(words: "no \"\(label)\" on the screen") }
+        if !touch(view, p, label) { rest(1); touch(view, p, "\(label), again") }
     }
     private func native(_ label: String) throws {
         let b = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.other.rawValue)).firstMatch
@@ -105,7 +115,7 @@ final class WalletTests: XCTestCase {
         guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id): \(all())") }
         guard let p = try place("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
         if abs(p.x - f.frame.midX) > 3 || abs(p.y - f.frame.midY) > 3 { say("the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system it is at \(f.frame)") }
-        touch(p)
+        touch("main", p, id)
         guard check("a touch reaches the field \(id)", yes(8) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "const b = document.getElementById('\(id)')?.getBoundingClientRect(); return (document.activeElement?.id || document.activeElement?.tagName || '') + ' ' + [b?.top, b?.bottom, innerHeight].map(Math.round).join()")) ?? "")
         else { throw Stop(words: "the fields: \(all())") }
         rest(0.8)
@@ -281,7 +291,7 @@ final class WalletTests: XCTestCase {
         try unlock()
         for (view, button) in [("send", "Send"), ("receive", "Receive"), ("settings", "Settings")] {
             try press(button)
-            check("\(view) opens", on(view, 15), (try? screen()) ?? "")
+            check("\(view) opens", on(view, 15), "\((try? screen()) ?? "") after \((try? text("main", "return (window.__t || []).join(' | ')")) ?? "")")
             rest(1.2)
             shot("12-\(view)")
             fits(view)
@@ -333,11 +343,13 @@ final class WalletTests: XCTestCase {
         check("the scanner opens", on("payScan", 20), (try? screen()) ?? "")
         for b in ["Allow", "OK"] where board.alerts.buttons[b].waitForExistence(timeout: 3) { say("iOS asked: \(board.alerts.firstMatch.label)"); board.alerts.buttons[b].tap() }
         let said = until(20) { () -> String? in let t = try text("main", "return document.querySelector('.scan-msg')?.innerText || ''"); return t.isEmpty || t.hasPrefix("Starting") || t.hasPrefix("Allow") ? nil : t } ?? "nothing"
-        check("without a camera the scanner says so", said.hasPrefix("No camera was found"), said)
-        say("getUserMedia: \(try text("main", "try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); s.getTracks().forEach((t) => t.stop()); return 'a camera'; } catch (e) { return e.name + ' ' + e.message; }"))")
+        // the iPhone of a newer simulator has a camera, the one of an older does not
+        let sees = try text("main", "const v = document.querySelector('video'); return String(!!v && !v.paused && v.videoWidth > 0)") == "true"
+        check("the scanner shows the camera, or says that there is none", said.hasPrefix("No camera was found") || said.hasPrefix("Hold the code") && sees, "\(said) picture \(sees)")
         rest(1)
         shot("17-scanner")
         fits("scanner")
+        say("getUserMedia: \(try text("main", "try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); s.getTracks().forEach((t) => t.stop()); return 'a camera'; } catch (e) { return e.name + ' ' + e.message; }"))")
         // the reader itself, with a picture of a code (an address) as somebody chooses it
         try ev("main", """
             const hex = '\(Self.code)', n = hex.length / 8, c = document.createElement('canvas'), k = 8; c.width = c.height = (n + 8) * k; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';

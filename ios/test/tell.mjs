@@ -14,13 +14,13 @@ if (!process.env.PICTURES) for (const p of bad) console.log(`::error title=${nam
 let note = '';
 if (!process.env.PICTURES) for (const p of good) { const t = p.join('\n'); if (note && note.length + t.length > 3800) { console.log(`::notice title=${name}::${esc(note)}`); note = ''; } note += (note ? '\n' : '') + t; }
 if (note) console.log(`::notice title=${name}::${esc(note)}`);
-// PICTURES: names of pictures that are shown in the page as text (AVIF, base64): an artifact can be opened only by somebody who signed in
+// PICTURES: pictures that are shown in the page as text (JPEG, base64, in pieces): an artifact can be opened only by somebody who signed in
 const kinds = ['notice', 'warning', 'error'];
 let sent = 0;
-for (const p of (process.env.PICTURES || '').split(' ').filter(Boolean)) {
-  for (const f of fs.readdirSync(dir).filter((x) => x.startsWith(p) && x.endsWith('.png'))) {
-    const small = path.join(dir, 'small.avif');
-    try { execFileSync('sips', ['-Z', '480', '-s', 'format', 'avif', '-s', 'formatOptions', '35', path.join(dir, f), '--out', small], { stdio: 'pipe' }); } catch (e) { console.log(`::notice title=${f}::${esc(String(e.stderr || e.message))}`); continue; }
-    console.log(`::${kinds[Math.floor(sent++ / 9) % 3]} title=picture ${f}::${fs.readFileSync(small).toString('base64')}`);
-  }
+for (const f of (process.env.PICTURES || '').split(' ').filter((x) => x && fs.existsSync(path.join(dir, `${x}.png`)))) {
+  const small = path.join(dir, 'small.jpg');
+  execFileSync('sips', ['-Z', '480', '-s', 'format', 'jpeg', '-s', 'formatOptions', '32', path.join(dir, `${f}.png`), '--out', small], { stdio: 'pipe' });
+  const all = fs.readFileSync(small).toString('base64').match(/.{1,3900}/g);
+  if (sent + all.length > 12) break;
+  all.forEach((piece, i) => console.log(`::${kinds[Math.floor(sent++ / 9)]} title=picture ${f} ${i + 1} of ${all.length} on ${name}::${piece}`));
 }

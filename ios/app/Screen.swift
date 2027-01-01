@@ -60,7 +60,7 @@ final class Screen: UIView, UITextFieldDelegate {
         setUpBrowser()
         mark()
         showSite(false)
-        for n in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] { NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: n, object: nil) }
+        for n in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] { NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: n, object: nil) }
     }
     required init?(coder: NSCoder) { nil }
 
