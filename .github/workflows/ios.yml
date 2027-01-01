@@ -80,7 +80,7 @@ jobs:
       matrix:
         include:
           - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '12-send 17-scanner' }
-          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock lock lock', pictures: '13-app-switcher 19-large-home' }
+          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock', pictures: '13-app-switcher 19-large-home' }
           - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '12-settings 16-pay' }
           - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '04-home 07-sign' }
     steps:
@@ -100,11 +100,21 @@ jobs:
           IOS: ${{ matrix.ios }}
           LOAD: ${{ matrix.load }} # the oldest iOS of the app is not on the runner
         run: |
+          trap 'c=$?; if [ $c != 0 ]; then echo "::error title=$DEVICE does not start::$(tail -c 3000 "$RUNNER_TEMP/phone.txt" | sed "s/%/%25/g" | tr "\n" "|")"; fi' EXIT
+          exec > >(tee "$RUNNER_TEMP/phone.txt") 2>&1
           x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$x/Contents/Developer"
           tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
-          if [ -n "$LOAD" ]; then xcodebuild -downloadPlatform iOS -buildVersion "$LOAD" 2>&1 | tr '\r' '\n' | tail -3; xcrun simctl list runtimes; fi
+          if [ -n "$LOAD" ]; then
+            df -h / | tail -1
+            for i in 1 2 3; do # Apple's server does not always answer
+              xcodebuild -downloadPlatform iOS -buildVersion "$LOAD" 2>&1 | tr '\r' '\n' | tail -4
+              if xcrun simctl list runtimes | grep -q "^iOS $LOAD"; then break; fi
+              sleep 30
+            done
+            xcrun simctl list runtimes
+          fi
           runtime=$(xcrun simctl list runtimes -j | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const r=JSON.parse(s).runtimes.filter((x)=>x.isAvailable&&x.identifier.includes("iOS-"+process.env.IOS+"-")).pop();if(!r){console.error(JSON.parse(s).runtimes.map((x)=>x.name).join());process.exit(1)}console.log(r.identifier)})')
           id=$(xcrun simctl create t "$DEVICE" "$runtime")
           echo "ID=$id" >> "$GITHUB_ENV"

@@ -7,7 +7,8 @@ typealias Answer = (_ result: Any?, _ error: String?) -> Void
 
 /// What the app does for the pages. An answer comes later, on the main thread.
 protocol Host: AnyObject {
-    func openApproval()
+    /// The page of this window gives its number with each of its messages.
+    func openApproval(_ window: Int)
     func showApproval()
     func closeApproval()
     func localLoad(_ done: @escaping Answer)
@@ -71,9 +72,11 @@ final class Router {
             app.localWrite(set, del) { [weak self] r, e in self?.answer(p, n, r, e) }
         case "window.create":
             guard m["url"] as? String == "\(Router.origin)/popup.html?approve=1" else { answer(p, n, nil, "Unknown window."); return }
+            // the page before this one is still on its way out: it goes now, and nothing it says later counts for the new window
+            if openWindow != 0 { pages["approve"] = nil; app.closeApproval() }
             windows += 1
             openWindow = windows
-            app.openApproval()
+            app.openApproval(openWindow)
             answer(p, n, ["id": openWindow], nil)
         case "window.update":
             guard openWindow != 0, m["id"] as? Int == openWindow else { answer(p, n, nil, "No window with this id."); return }
@@ -92,7 +95,8 @@ final class Router {
     }
 
     // ---- the wallet's own pages (the caller has checked the origin and the frame) ----
-    func fromPage(_ view: String, _ p: @escaping Port, _ json: String) {
+    func fromPage(_ view: String, window: Int = 0, _ p: @escaping Port, _ json: String) {
+        guard view != "approve" || window != 0 && window == openWindow else { return }
         guard let m = Router.read(json), let type = m["t"] as? String else { return }
         let n = m["n"]
         switch type {

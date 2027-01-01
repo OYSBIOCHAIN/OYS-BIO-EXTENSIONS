@@ -2,3 +2,5 @@
 html, body { -webkit-touch-callout: none; } /* no menu of the system on a long press of a link */
 /* above the keyboard of a small iPhone little of the page is left: there the buttons at its end stand after the fields, not over them */
 @media (max-height: 480px) { .pad > .row:last-child { position: static; background: none; box-shadow: none; } }
+/* a touch that lasts a little longer is still a touch: it does not begin to select the words of a button */
+button, summary, label, [role=button], [role=tab] { -webkit-user-select: none; user-select: none; }

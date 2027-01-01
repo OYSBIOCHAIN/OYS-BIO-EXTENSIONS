@@ -67,6 +67,7 @@ final class Door {
             let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
             return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
         case "clipboard": return UIPasteboard.general.string
+        case "approvals": return app.screen.approvalBox.subviews.count
         case "captured": return app.view.window?.windowScene?.screen.isCaptured
         default: return nil
         }

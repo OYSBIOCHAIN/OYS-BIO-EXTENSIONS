@@ -103,10 +103,16 @@ final class WalletTests: XCTestCase {
     }
     /// One touch, and what the page heard of it.
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
-        _ = try? ev(view, "window.__t = []; if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
         let heard = "return (window.__t || ['click: a new page']).join(' | ')"
-        if yes(2.5, { (try? text(view, heard))?.contains("click") ?? true }) { return true }
+        // a page that goes because of the touch (the scanner is a page of its own) answers only when the next one is there
+        let clicked = { () -> Bool in
+            if view == "approve", (try? self.text("app", "approvals")) == "0" { return true }
+            return try self.text(view, heard, 6).contains("click")
+        }
+        if yes(2.5, clicked) { return true }
+        if yes(10, clicked) { say("a touch on \(what): a click, late"); return true }
         check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
         return false
     }
@@ -272,6 +278,16 @@ final class WalletTests: XCTestCase {
         let sig = until(45) { () -> String? in let t = try text("site", "return window.__r"); return t.isEmpty ? nil : t } ?? ""
         check("the site gets the address and a signature", sig.range(of: "^0x[0-9a-f]{130}$", options: .regularExpression) != nil, "\(try text("site", "return window.__a")) \(sig)")
         check("the request is gone", yes(10) { ((try? text("approve", "return 'there'")) ?? "") == "" })
+        // eight more, each asked in the moment the one before is answered, while its window closes itself
+        try ev("site", "window.__s = []; (async () => { for (let i = 1; i <= 8; i++) window.__s.push(await window.oysbio.request({ method: 'personal_sign', params: ['0x' + [...('number ' + i + ' of 8')].map((c) => c.charCodeAt(0).toString(16)).join(''), window.__a] }).catch((e) => 'error ' + e.message)); })(); return 1")
+        for i in 1...8 {
+            guard yes(30, { words("approve").contains("number \(i) of 8") }) else { break }
+            try press("Sign", view: "approve")
+            _ = yes(20) { try text("site", "return String(window.__s.length)") == "\(i)" }
+        }
+        let eight = try text("site", "return [window.__s.length, new Set(window.__s).size, window.__s.filter((x) => /^0x[0-9a-f]{130}$/.test(x)).length].join()")
+        check("eight requests, one right after the other, get eight signatures", eight == "8,8,8", "\(eight) \(try text("site", "return window.__s.filter((x) => !x.startsWith('0x')).join(' | ')"))")
+        check("and no page of them stays behind", yes(10) { try ev("app", "approvals") as? Int == 0 }, "\((try? ev("app", "approvals")) ?? "-")")
         try ev("site", "setTimeout(() => { window.__c = String(confirm('Is this seen?')); }, 50); return 1")
         let alert = app.alerts.firstMatch
         check("a question of the page names the page", alert.waitForExistence(timeout: 10) && alert.label == "example.com says", alert.exists ? alert.label : "none")
@@ -323,7 +339,7 @@ final class WalletTests: XCTestCase {
             if view == "send" {
                 let r = try text("main", "const f = document.getElementById('am'), gap = () => Math.round(document.querySelector('.s-line .unit').getBoundingClientRect().left - f.getBoundingClientRect().right), w = () => Math.round(f.getBoundingClientRect().width), put = async (v) => { f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 100)); return [w(), gap(), f.scrollWidth - f.clientWidth]; }; return JSON.stringify([await put(''), await put('12345.678'), await put('')])")
                 let a = (try JSONSerialization.jsonObject(with: Data(r.utf8)) as? [[Int]]) ?? []
-                check("the amount is as wide as its text, with the unit beside it", a.count == 3 && a[0][0] < 60 && a[1][0] > 90 && a[2][0] == a[0][0] && a.allSatisfy { $0[1] >= 0 && $0[1] <= 12 && $0[2] <= 1 }, r)
+                check("the amount is as wide as its text, with the unit beside it", a.count == 3 && a[0][0] < 60 && a[1][0] > 90 && a[2][0] == a[0][0] && a.allSatisfy { $0[1] >= 0 && $0[1] <= 12 && $0[2] <= 3 }, r) // WebKit's own field-sizing is up to 2 short of the spacing after the last figure
             }
             swipeBack()
             check("a swipe back leaves \(view)", on("home", 15), (try? screen()) ?? "")

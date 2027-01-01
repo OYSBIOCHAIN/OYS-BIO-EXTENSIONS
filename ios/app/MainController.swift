@@ -151,8 +151,8 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     }
 
     // ---- what the router asks ----
-    func openApproval() {
-        let p = own("approve") { [unowned self] p, json in self.router.fromPage("approve", p, json) }
+    func openApproval(_ window: Int) {
+        let p = own("approve") { [unowned self] p, json in self.router.fromPage("approve", window: window, p, json) }
         p.deaf(for: 0.7)
         fill(screen.approvalBox, p.view)
         approval = p
