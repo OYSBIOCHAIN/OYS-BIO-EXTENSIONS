@@ -1,0 +1,141 @@
+name: iPhone app
+
+# Builds the iPhone app, runs its tests, then drives it on iPhones of the simulator (ios/test/ui). It publishes nothing, signs nothing for
+# Apple and holds no secret.
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:store
+      - run: node ios/build-www.mjs
+      - name: Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version | tr '\n' ' '
+      - name: Tests of the rules
+        working-directory: ios
+        run: |
+          fail() { echo "::error title=$1::$(grep -E "$2" "$3" | sort -u | head -40 | cut -c1-360 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; exit 1; }
+          swiftc -swift-version 5 rules/*.swift test/unit/main.swift -o out/unit > out/swiftc.txt 2>&1 || fail 'The rules do not compile' 'error:' out/swiftc.txt
+          out/unit live > out/unit.txt || fail 'Tests of the rules' 'FAIL|checks:' out/unit.txt
+          echo "::notice title=Tests of the rules::$(tail -1 out/unit.txt)%0A$(grep live out/unit.txt | cut -c1-200 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"
+      - name: The app for the simulator (with the door for tests, and as released) and for an iPhone
+        working-directory: ios
+        run: |
+          say() { echo "::$1 title=$2::$(grep -E "$3" "$4" | sed "s#$PWD/##g" | sort -u | head -40 | cut -c1-360 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; }
+          build() { xcodebuild -project OysBioWallet.xcodeproj -scheme OysBioWallet -derivedDataPath out/build "$@"; }
+          build -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build-for-testing > out/debug.txt 2>&1 || { say error 'Build for the tests' 'error:|BUILD FAILED|TEST BUILD' out/debug.txt; tail -40 out/debug.txt; exit 1; }
+          build -configuration Release -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build > out/release.txt 2>&1 || { say error 'Release build' 'error:|BUILD FAILED' out/release.txt; exit 1; }
+          build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build > out/iphone.txt 2>&1 || { say error 'Build for an iPhone' 'error:|BUILD FAILED' out/iphone.txt; exit 1; }
+          if grep -qE 'warning:' out/iphone.txt out/debug.txt; then say warning 'Warnings of the compiler' 'warning:' <(cat out/iphone.txt out/debug.txt); fi
+      - name: What is in the app
+        working-directory: ios
+        run: |
+          p=out/build/Build/Products
+          node build-www.mjs --check "$p/Release-iphoneos/OysBioWallet.app"
+          if grep -q OYS_DOOR "$p"/Release-iphone*/OysBioWallet.app/OysBioWallet; then echo '::error::the release build has the door of the tests'; exit 1; fi
+          grep -q OYS_DOOR "$p"/Debug-iphonesimulator/OysBioWallet.app/OysBioWallet* -r
+          plutil -lint Info.plist app/PrivacyInfo.xcprivacy
+          test -f "$p/Release-iphoneos/OysBioWallet.app/PrivacyInfo.xcprivacy"
+          echo "::notice title=The app for an iPhone::$(plutil -extract CFBundleShortVersionString raw "$p/Release-iphoneos/OysBioWallet.app/Info.plist") ($(plutil -extract CFBundleVersion raw "$p/Release-iphoneos/OysBioWallet.app/Info.plist")), iOS $(plutil -extract MinimumOSVersion raw "$p/Release-iphoneos/OysBioWallet.app/Info.plist") or later, $(du -sh "$p/Release-iphoneos/OysBioWallet.app" | cut -f1), $(xcodebuild -version | tr '\n' ' ')"
+          tar -cf "$RUNNER_TEMP/app.tar" -C "$p" $(cd "$p" && ls -d Debug-iphonesimulator Release-iphonesimulator ./*.xctestrun)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: simulator-app
+          path: ${{ runner.temp }}/app.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  iphone:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'iPhone SE, iOS 18', device: 'iPhone SE (3rd generation)', ios: '18' }
+          - { name: 'iPhone 17 Pro Max, iOS 26', device: 'iPhone 17 Pro Max', ios: '26' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: simulator-app
+          path: ${{ runner.temp }}/app
+      - name: Start the iPhone
+        env:
+          DEVICE: ${{ matrix.device }}
+          IOS: ${{ matrix.ios }}
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$x/Contents/Developer"
+          tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
+          runtime=$(xcrun simctl list runtimes -j | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const r=JSON.parse(s).runtimes.filter((x)=>x.isAvailable&&x.identifier.includes("iOS-"+process.env.IOS+"-")).pop();if(!r){console.error(JSON.parse(s).runtimes.map((x)=>x.name).join());process.exit(1)}console.log(r.identifier)})')
+          id=$(xcrun simctl create t "$DEVICE" "$runtime")
+          echo "ID=$id" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" > /dev/null
+          echo "$DEVICE, $runtime"
+      - name: Drive the app
+        env:
+          TEST_RUNNER_PARTS: start platform create site lock pages camera large
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')
+          run() { xcodebuild test-without-building -xctestrun "$(ls "$RUNNER_TEMP"/app/*.xctestrun)" -destination "id=$ID" -parallel-testing-enabled NO -collect-test-diagnostics never >> "$out/xcodebuild.txt" 2>&1; }
+          code=0
+          run || code=1
+          xcrun simctl terminate "$ID" bio.oys.wallet || true
+          xcrun simctl install "$ID" "$RUNNER_TEMP/app/Release-iphonesimulator/OysBioWallet.app"
+          # the same test, with the release build in the place of the other
+          rm -rf "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app"
+          cp -R "$RUNNER_TEMP/app/Release-iphonesimulator/OysBioWallet.app" "$RUNNER_TEMP/app/Debug-iphonesimulator/"
+          TEST_RUNNER_PARTS=release run || code=1
+          exit $code
+      - name: Results
+        if: always()
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          node ios/test/tell.mjs "$out" "$NAME"
+          c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" -name '*.ips' -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
+          for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME, crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
+          if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME, xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.device }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14

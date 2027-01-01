@@ -1,0 +1,395 @@
+import XCTest
+
+/// The app on an iPhone of the simulator: real WebKit, real touch and typing, the real network. A new test wallet without funds is made each
+/// time; the phrase is thrown away with the simulator. The same list as android/test/device.mjs.
+/// From the environment (xcodebuild hands on what begins with TEST_RUNNER_): OUT a folder for results and pictures, PARTS the parts to run.
+final class WalletTests: XCTestCase {
+    private let app = XCUIApplication(), board = XCUIApplication(bundleIdentifier: "com.apple.springboard"), env = ProcessInfo.processInfo.environment, password = "Simulator-test-91"
+    private var asked = Int(Date().timeIntervalSince1970) % 1_000_000 * 1000, good = 0, bad = 0
+    private lazy var out = URL(fileURLWithPath: env["OUT"] ?? NSTemporaryDirectory())
+    private struct Stop: Error { let words: String }
+
+    // ---- what is written down ----
+    private func say(_ s: String) {
+        print("OYS \(s)")
+        let f = out.appendingPathComponent("results.txt")
+        if !FileManager.default.fileExists(atPath: f.path) { try? Data().write(to: f) }
+        if let h = try? FileHandle(forWritingTo: f) { _ = try? h.seekToEnd(); h.write(Data((s + "\n").utf8)); try? h.close() }
+    }
+    @discardableResult private func check(_ name: String, _ ok: Bool, _ detail: String = "") -> Bool {
+        if ok { good += 1 } else { bad += 1 }
+        say("\(ok ? "PASS" : "FAIL") \(name)\(detail.isEmpty ? "" : ": \(detail.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(400))")")
+        return ok
+    }
+    private func shot(_ name: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png")) }
+    private func rest(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+    private func until<T>(_ seconds: Double = 30, _ step: Double = 0.4, _ f: () throws -> T?) -> T? {
+        let end = Date().addingTimeInterval(seconds)
+        repeat { if let r = try? f() { return r }; rest(step) } while Date() < end
+        return nil
+    }
+    private func yes(_ seconds: Double = 30, _ f: () throws -> Bool) -> Bool { until(seconds) { try f() ? true : nil } ?? false }
+
+    // ---- the pages, through the door of the test build (app/Door.swift) ----
+    @discardableResult private func ev(_ view: String, _ js: String, _ seconds: Double = 20) throws -> Any {
+        asked += 1
+        let answer = out.appendingPathComponent("answer.json")
+        try JSONSerialization.data(withJSONObject: ["id": asked, "view": view, "js": js] as [String: Any]).write(to: out.appendingPathComponent("question.json"), options: .atomic)
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if let d = try? Data(contentsOf: answer), let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], m["id"] as? Int == asked {
+                if let e = m["error"] as? String { throw Stop(words: "\(view): \(e)") }
+                return m["r"] ?? NSNull()
+            }
+            rest(0.05)
+        }
+        throw Stop(words: "no answer from \(view): \(js.prefix(80))")
+    }
+    private func text(_ view: String, _ js: String, _ seconds: Double = 20) throws -> String { let r = try ev(view, js, seconds); return r is NSNull ? "" : "\(r)" }
+    private func screen() throws -> String { try text("main", "return document.getElementById('app')?.dataset.screen || ''") }
+    private func on(_ name: String, _ seconds: Double = 30) -> Bool { yes(seconds) { try screen() == name } }
+    private func words(_ view: String = "main") -> String { (try? text(view, "return document.body.innerText")) ?? "" }
+
+    /// Nothing is wider than the screen, on this iPhone and on narrower ones (the pages get the width of those).
+    private func fits(_ name: String, view: String = "main") {
+        let own = app.frame.width
+        var said: [String] = [], ok = true
+        for w in [320, 375, 430] where CGFloat(w) <= own {
+            do {
+                try ev("app", "width \(w)")
+                rest(0.35)
+                let r = try text(view, """
+                    const W = innerWidth, over = [...document.querySelectorAll('#app *')].filter((e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e);
+                      if (!b.width || !b.height || s.visibility === 'hidden' || b.right <= W + 1 && b.left >= -1) return false;
+                      for (let p = e.parentElement; p; p = p.parentElement) if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(p).overflowX) && p !== document.body && p.id !== 'app' && !p.matches('.pad')) return false;
+                      return true; });
+                    return JSON.stringify([W, document.documentElement.scrollWidth, Math.max(0, ...[...document.querySelectorAll('.pad')].map((p) => p.scrollWidth - p.clientWidth)), over.slice(0, 3).map((e) => e.tagName + '.' + e.className).join(' ')]);
+                    """)
+                let a = (try JSONSerialization.jsonObject(with: Data(r.utf8)) as? [Any]) ?? []
+                let fine = a.count == 4 && a[0] as? Int == w && (a[1] as? Int ?? 9999) <= w && a[2] as? Int == 0 && (a[3] as? String ?? "?").isEmpty
+                ok = ok && fine
+                said.append(fine ? "\(w)" : r)
+            } catch { ok = false; said.append("\(w): \(error)") }
+        }
+        _ = try? ev("app", "width 0")
+        rest(0.3)
+        check("\(name): nothing is wider than the screen", ok, said.joined(separator: ", "))
+    }
+
+    // ---- hands ----
+    private func find(_ type: XCUIElement.ElementType, _ label: String) -> XCUIElement { app.webViews.descendants(matching: type).matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch }
+    private func press(_ label: String, _ type: XCUIElement.ElementType = .button, _ seconds: Double = 20) throws {
+        let b = find(type, label)
+        guard b.waitForExistence(timeout: seconds) else { throw Stop(words: "no \"\(label)\" on the screen") }
+        b.tap()
+    }
+    private func native(_ label: String) throws {
+        let b = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)", label, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.other.rawValue)).firstMatch
+        guard b.waitForExistence(timeout: 15) else { throw Stop(words: "no \"\(label)\" in the app") }
+        b.tap()
+    }
+    private func swipeBack() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5)).press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))) }
+    /// The first time, iOS explains its keyboard over the keys.
+    private func keyboardTip() { let b = app.buttons["Continue"]; if b.exists, app.keyboards.firstMatch.exists || b.isHittable { b.tap(); rest(0.5) } }
+    private func type(_ s: String, into id: String, at index: Int) throws {
+        let f = app.webViews.secureTextFields.element(boundBy: index)
+        guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id)") }
+        f.tap()
+        check("a touch reaches the field \(id)", yes(15) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "return document.activeElement?.id || document.activeElement?.tagName || ''")) ?? "")
+        rest(0.8)
+        keyboardTip()
+        f.typeText(s)
+        check("typing reaches the field \(id)", yes(15) { try text("main", "return document.getElementById('\(id)')?.value || ''") == s }, (try? text("main", "return String(document.getElementById('\(id)')?.value.length)")) ?? "")
+    }
+    private func launch(_ more: [String] = []) {
+        app.launchEnvironment["OYS_DOOR"] = out.path
+        app.launchArguments = more
+        app.launch()
+    }
+    private func unlock() throws {
+        try type(password, into: "pw", at: 0)
+        app.typeText("\n")
+        check("the password opens it", on("home", 45), (try? screen()) ?? "")
+    }
+
+    // ---- the parts ----
+    private func start() throws {
+        launch()
+        check("the app starts and shows the wallet", on("welcome", 90), (try? screen()) ?? "no answer")
+        say("WebKit \(try text("main", "return navigator.userAgent")) size \(try text("main", "return [innerWidth, innerHeight, devicePixelRatio].join()")) text \(try text("main", "return document.documentElement.style.webkitTextSizeAdjust"))")
+        rest(1.5)
+        shot("01-welcome")
+        fits("welcome")
+    }
+
+    /// What the private origin gives the pages.
+    private func platform() throws {
+        check("the origin is the app's own and counts as secure", try text("main", "return [location.origin, isSecureContext].join()") == "oysbio-wallet://localhost,true", try text("main", "return [location.origin, isSecureContext].join()"))
+        let hash = try text("main", "const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join('')")
+        check("crypto.subtle works", hash == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash)
+        let aes = try text("main", "const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']), iv = new Uint8Array(12), c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new Uint8Array([1, 2, 3])); return [...new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, k, c))].join()")
+        check("sealing and opening works", aes == "1,2,3", aes)
+        let db = try text("main", "return await new Promise((done) => { const q = indexedDB.open('t', 1); q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onerror = () => done('error ' + q.error); q.onsuccess = () => { const t = q.result.transaction('s', 'readwrite'); t.objectStore('s').put(7, 'k'); const g = t.objectStore('s').get('k'); t.oncomplete = () => { q.result.close(); indexedDB.deleteDatabase('t'); done(String(g.result)); }; }; })")
+        check("IndexedDB works", db == "7", db)
+        check("the camera can be asked for from this origin", try text("main", "return typeof navigator.mediaDevices?.getUserMedia") == "function")
+        let eval = "let a = 'ran', b = 'loaded'; try { a = String((0, eval)('1+1')); } catch (e) { a = e.name; } try { await fetch('http://localhost:1/'); } catch (e) { b = 'refused'; } const s = document.createElement('script'); s.textContent = 'window.__x = 1'; document.head.append(s); s.remove(); return [a, b, typeof window.__x].join()"
+        for view in ["core", "main"] { let r = try text(view, eval); check("\(view): the security policy holds (no eval, no script in the page, no http)", r.hasPrefix("EvalError,refused,undefined"), r) }
+        let out = try text("main", "try { const r = await fetch('https://example.com/'); return 'read ' + r.status; } catch (e) { return e.name; }")
+        check("a page of the wallet reads no other server", out == "TypeError", out)
+        let missing = try text("main", "const r = await fetch('/../../Info.plist').catch((e) => ({ status: e.name })); return String(r.status)")
+        check("and no other file of the app", missing == "404" || missing == "TypeError", missing)
+        if let circuit = env["CIRCUIT"] { // the program of the private page: worker, WebAssembly, and the proving key (16 MB) through the app
+            let run = "const c = \(circuit); const w = new Worker('private-worker.js'); const got = []; const t = Date.now(); return await new Promise((done) => { w.onerror = (e) => done('worker: ' + e.message); w.onmessage = (e) => { const m = e.data; if (m.progress) { got.push(m.progress + ' ' + m.name + ' ' + m.got); return; } w.terminate(); done([...new Set(got)].slice(-3).join(' | ') + ' | ' + (m.ok ? 'proof' : m.error) + ' | ' + (Date.now() - t) + ' ms'); }; w.postMessage({ id: 1, op: 'prove', input: { nothing: '1' }, wasm: { ...c.wasm, url: chrome.runtime.getURL('circuits/' + c.wasm.file) }, zkey: { ...c.zkey, url: 'https://explorer-testnet.oys.bio/vendor/shielded/' + c.zkey.file } }); })"
+            let r = try text("main", run, 180)
+            // an empty question is refused by the circuit itself: everything before that has worked
+            check("the worker runs the circuit program with its key", r.contains("prove") && (r.range(of: "signal", options: .caseInsensitive) != nil || r.contains("input")), r)
+            let again = try text("main", run, 120)
+            say("the second time, with the kept key: \(again)")
+        }
+    }
+
+    private func create() throws {
+        try press("Create a new wallet")
+        check("the password screen opens", yes { try text("main", "return String(!!document.querySelector('#pw'))") == "true" })
+        for (i, f) in ["pw", "pw2"].enumerated() {
+            try type(password, into: f, at: i)
+            rest(1)
+            if f == "pw" { shot("02-keyboard") }
+            let keys = app.keyboards.firstMatch, r = try text("main", "const b = document.getElementById('\(f)').getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), innerHeight, scrollY].join()")
+            let n = r.split(separator: ",").compactMap { Int($0) }
+            check("the keyboard does not cover the field \(f)", n.count == 4 && n[0] >= 0 && n[1] <= n[2] && n[3] == 0, "\(r), keyboard \(keys.exists ? "open, top \(Int(keys.frame.minY)) of \(Int(app.frame.height))" : "not open")")
+        }
+        fits("password with the keyboard")
+        app.typeText("\n")
+        check("the recovery phrase is shown", yes(60) { try text("main", "return String(!!document.querySelector('[data-act=\"backup-done\"]'))") == "true" }, String(words().prefix(120)))
+        rest(1)
+        shot("03-recovery-phrase")
+        fits("recovery phrase")
+        let phrase = try text("main", "return document.querySelector('.card').innerText.toLowerCase().match(/[a-z]{3,}/g).join(' ')")
+        try press("I wrote the words down")
+        let home = yes(60) {
+            if try screen() == "home" { return true }
+            try ev("main", "document.querySelector('[data-act=\"name-skip\"]')?.click(); return 1")
+            return false
+        }
+        check("a wallet is made", home, (try? screen()) ?? "")
+        let balance = until(45) { () -> String? in let t = try text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
+        check("the balance comes from the real network", balance != nil, balance ?? String(words().prefix(300)))
+        rest(1.5)
+        shot("04-home")
+        fits("home")
+        let f = try ev("app", "file") as? [String: Any] ?? [:], kept = f["text"] as? String ?? ""
+        let list = phrase.split(separator: " ").map(String.init)
+        check("the wallet's file is sealed and left out of backups", f["excluded"] as? Bool == true && !kept.isEmpty && list.count >= 12 && !kept.contains(password) && !kept.contains(list.prefix(3).joined(separator: " ")), "\(f["bytes"] ?? 0) bytes, \(list.count) words, protection \(f["protection"] ?? "-")")
+        check("the open wallet is not given to a page", try text("main", "return JSON.stringify(await chrome.storage.session.get(['vault', 'keyRaw', 'pending']))") == "{}")
+    }
+
+    private func site() throws {
+        try native("Browser")
+        rest(1)
+        shot("05-browser")
+        let field = app.textFields["Address of a site"]
+        field.tap()
+        rest(0.8)
+        keyboardTip()
+        field.typeText("example.com\n")
+        check("a site opens", yes(45) { try text("site", "return location.href + document.readyState") == "https://example.com/complete" }, (try? text("site", "return location.href")) ?? "")
+        let seen = "return [typeof window.oysbio?.request, typeof window.oysPage, typeof window.oysNative, typeof window.oysTake, typeof window.webkit?.messageHandlers?.oysPage, typeof window.webkit?.messageHandlers?.oysNative, typeof window.chrome?.storage].join()"
+        check("it sees the wallet, and nothing of the app", yes(15) { try text("site", seen) == "function,undefined,undefined,undefined,undefined,undefined,undefined" }, try text("site", seen))
+        say("window.webkit in the page: \(try text("site", "return typeof window.webkit + ' ' + Object.keys(window).filter((k) => /oys|eth|webkit/i.test(k)).join(' ')"))")
+        let frame = try text("site", "const f = document.createElement('iframe'); f.srcdoc = '<p>x'; document.body.append(f); await new Promise((r) => { f.onload = r; }); const t = typeof f.contentWindow.oysbio; f.remove(); return t")
+        check("a frame gets no wallet", frame == "undefined", frame)
+        check("the address bar names the site", field.value as? String == "example.com", "\(field.value ?? "")")
+        rest(1)
+        shot("06-site")
+        // closing the request is a no
+        try ev("site", "window.__r = null; window.oysbio.request({ method: 'eth_requestAccounts' }).then((a) => { window.__r = 'got ' + a; }, (e) => { window.__r = e.code + ' ' + e.message; }); return 1")
+        check("a request opens", yes(45) { words("approve").contains("example.com") }, String(words("approve").prefix(200)))
+        rest(1.2)
+        swipeBack()
+        let no = until { () -> String? in let t = try text("site", "return window.__r"); return t.isEmpty ? nil : t } ?? ""
+        check("closing it rejects it", no.hasPrefix("4001"), no)
+        // connect, then sign; the same window may show the second request, so it is known by its words
+        try ev("site", "window.__r = null; window.oysbio.request({ method: 'eth_requestAccounts' }).then(async (a) => { window.__a = a[0]; window.__r = await window.oysbio.request({ method: 'personal_sign', params: ['0x6869', a[0]] }); }).catch((e) => { window.__r = 'error ' + e.message; }); return 1")
+        for (name, mark, button) in [("connect", "Connect to this site", "Connect"), ("sign", "ign", "Sign")] {
+            let said = until(45) { () -> String? in let t = words("approve"); return t.contains("example.com") && t.contains(mark) && !(name == "sign" && t.contains("Connect to this site")) ? t : nil }
+            check("\(name): the request names the site", said != nil, said ?? String(words("approve").prefix(220)))
+            rest(1.5)
+            shot("07-\(name)")
+            fits(name, view: "approve")
+            try press(button)
+            rest(1.5)
+        }
+        let sig = until(45) { () -> String? in let t = try text("site", "return window.__r"); return t.isEmpty ? nil : t } ?? ""
+        check("the site gets the address and a signature", sig.range(of: "^0x[0-9a-f]{130}$", options: .regularExpression) != nil, "\(try text("site", "return window.__a")) \(sig)")
+        check("the request is gone", yes(10) { !app.webViews.buttons["Sign"].exists })
+        try ev("site", "setTimeout(() => { window.__c = String(confirm('Is this seen?')); }, 50); return 1")
+        let alert = app.alerts.firstMatch
+        check("a question of the page names the page", alert.waitForExistence(timeout: 10) && alert.label == "example.com says", alert.exists ? alert.label : "none")
+        if alert.exists { alert.buttons["OK"].tap() }
+        check("and gets its answer", yes(10) { try text("site", "return window.__c") == "true" })
+        rest(1)
+        shot("08-site-after")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        check("the browser turns with the iPhone", yes(10) { try text("site", "return String(innerWidth > innerHeight)") == "true" }, try text("site", "return [innerWidth, innerHeight].join()"))
+        rest(1)
+        shot("09-turned")
+        try native("Wallet")
+        check("the wallet stands upright", yes(10) { try text("main", "return String(innerWidth < innerHeight)") == "true" }, try text("main", "return [innerWidth, innerHeight].join()"))
+        shot("09-turned-wallet")
+        XCUIDevice.shared.orientation = .portrait
+        rest(1)
+        try native("Browser")
+        // another page of the site, then the swipe back of WebKit
+        try ev("site", "location.href = 'https://example.com/?two'; return 1")
+        check("another page opens", yes(30) { try text("site", "return location.search + document.readyState") == "?twocomplete" })
+        rest(1)
+        try native("Back")
+        check("Back goes to the page before, and the wallet still answers it", yes(30) { try text("site", "return location.search + (await window.oysbio.request({ method: 'eth_accounts' })).length") == "1" }, (try? text("site", "return location.href + ' ' + JSON.stringify(await window.oysbio.request({ method: 'eth_accounts' }).catch((e) => e.message))")) ?? "")
+        try native("Close this page")
+        check("closing the page shows the start page", app.staticTexts["Use your wallet on a site."].waitForExistence(timeout: 10))
+        field.tap(); rest(0.5)
+        field.typeText("nothing.invalid\n")
+        check("a page that does not come says so", app.staticTexts["This page could not be opened."].waitForExistence(timeout: 30))
+        rest(0.5)
+        shot("10-no-page")
+        try native("Close this page")
+        try native("Wallet")
+    }
+
+    private func lock() throws {
+        app.terminate()
+        launch()
+        check("started again, the wallet is locked", on("unlock", 60), (try? screen()) ?? "")
+        rest(1)
+        shot("11-unlock")
+        fits("unlock")
+        try unlock()
+        for (view, button) in [("send", "Send"), ("receive", "Receive"), ("settings", "Settings")] {
+            try press(button)
+            check("\(view) opens", on(view, 15), (try? screen()) ?? "")
+            rest(1.2)
+            shot("12-\(view)")
+            fits(view)
+            swipeBack()
+            check("a swipe back leaves \(view)", on("home", 15), (try? screen()) ?? "")
+        }
+        // away and back: covered in the app switcher, open again after it
+        XCUIDevice.shared.press(.home)
+        rest(2)
+        if app.frame.height > 700 { board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)).press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 1.2) }
+        else { XCUIDevice.shared.press(.home); XCUIDevice.shared.press(.home) }
+        rest(1.5)
+        shot("13-app-switcher")
+        app.activate()
+        check("back after a short time it is still open", on("home", 20), (try? screen()) ?? "")
+        check("and the cover is gone", yes(10) { !app.otherElements["cover"].exists })
+    }
+
+    private func pages() throws {
+        for (view, name) in [("swap", "Swap"), ("accounts", "Accounts")] {
+            try press(name)
+            check("\(view) opens", on(view, 20), (try? screen()) ?? "")
+            rest(1.5)
+            shot("14-\(view)")
+            fits(view)
+            swipeBack()
+            check("a swipe back leaves \(view)", on("home", 15), (try? screen()) ?? "")
+        }
+        for view in ["private", "chat"] {
+            try ev("main", "setTimeout(() => location.assign('app.html?view=\(view)&net=mainnet&in=panel'), 20); return 1")
+            check("\(view) opens", yes(30) { try text("main", "return String(location.pathname === '/app.html' && !!document.querySelector('[data-test=\"iw-top\"]'))") == "true" }, String(words().prefix(200)))
+            rest(2.5)
+            shot("15-\(view)")
+            fits(view)
+            swipeBack()
+            check("a swipe back leaves \(view)", on("home", 30), (try? screen()) ?? "")
+        }
+        try ev("main", "await navigator.clipboard.writeText('0x000000000000000000000000000000000000dEaD'); return 1")
+        check("an address is copied", try text("app", "clipboard") == "0x000000000000000000000000000000000000dEaD")
+    }
+
+    private func camera() throws {
+        try press("Pay")
+        check("pay opens", on("pay", 15), (try? screen()) ?? "")
+        rest(1)
+        shot("16-pay")
+        fits("pay")
+        try press("Scan a QR code", .any)
+        check("the scanner opens", on("payScan", 20), (try? screen()) ?? "")
+        for b in ["Allow", "OK"] where board.alerts.buttons[b].waitForExistence(timeout: 3) { say("iOS asked: \(board.alerts.firstMatch.label)"); board.alerts.buttons[b].tap() }
+        let said = until(20) { () -> String? in let t = try text("main", "return document.querySelector('.scan-msg')?.innerText || ''"); return t.isEmpty || t.hasPrefix("Starting") || t.hasPrefix("Allow") ? nil : t } ?? "nothing"
+        check("without a camera the scanner says so", said.hasPrefix("No camera was found"), said)
+        say("getUserMedia: \(try text("main", "try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); s.getTracks().forEach((t) => t.stop()); return 'a camera'; } catch (e) { return e.name + ' ' + e.message; }"))")
+        rest(1)
+        shot("17-scanner")
+        fits("scanner")
+        // the reader itself, with a picture of a code (an address) as somebody chooses it
+        try ev("main", """
+            const hex = '\(Self.code)', n = hex.length / 8, c = document.createElement('canvas'), k = 8; c.width = c.height = (n + 8) * k; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+            for (let r = 0; r < n; r++) { const b = parseInt(hex.slice(r * 8, r * 8 + 8), 16).toString(2).padStart(32, '0'); for (let i = 0; i < n; i++) if (b[i] === '1') x.fillRect((i + 4) * k, (r + 4) * k, k, k); }
+            const blob = await new Promise((done) => c.toBlob(done, 'image/png')), d = new DataTransfer(); d.items.add(new File([blob], 'code.png', { type: 'image/png' }));
+            const f = document.getElementById('scan-img'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true })); return 1;
+            """)
+        check("a picture of a code is read", on("send", 20), "\((try? screen()) ?? "") \((try? text("main", "return document.querySelector('#to')?.value || document.querySelector('.scan-msg')?.innerText || ''")) ?? "")")
+        shot("18-code-read")
+    }
+
+    /// The largest text that iOS has: the pages and the app's own parts still fit.
+    private func large() throws {
+        app.terminate()
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        check("with the largest text the wallet starts", on("unlock", 60), (try? screen()) ?? "")
+        let size = try text("main", "return document.documentElement.style.webkitTextSizeAdjust")
+        check("the text is larger", size == "115%", size)
+        fits("unlock, large text")
+        try unlock()
+        rest(1)
+        shot("19-large-home")
+        fits("home, large text")
+        try press("Send")
+        _ = on("send", 15)
+        rest(1)
+        shot("19-large-send")
+        fits("send, large text")
+        swipeBack()
+        try native("Browser")
+        rest(1)
+        shot("19-large-browser")
+        let t = app.staticTexts["Use your wallet on a site."]
+        check("the start page fits", t.exists && t.frame.maxX <= app.frame.width && t.frame.minX >= 0, "\(t.exists ? "\(t.frame)" : "")")
+    }
+
+    /// The app as people get it (built for release, no door), over the test build: an update that keeps the wallet.
+    private func release() throws {
+        app.launchEnvironment["OYS_DOOR"] = out.path
+        app.launch()
+        let field = app.webViews.secureTextFields.firstMatch
+        check("the release build starts, with the wallet of before, locked", field.waitForExistence(timeout: 90))
+        do { asked += 1; try ev("main", "return 1", 4); check("it has no door for tests", false) } catch { check("it has no door for tests", true) }
+        guard field.exists else { shot("20-release"); return }
+        field.tap()
+        rest(0.8)
+        keyboardTip()
+        field.typeText(password + "\n")
+        check("the password opens it", find(.button, "Receive").waitForExistence(timeout: 45))
+        rest(1.5)
+        shot("20-release")
+    }
+
+    func testWallet() {
+        continueAfterFailure = true
+        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "pages": pages, "camera": camera, "large": large, "release": release]
+        for name in (env["PARTS"] ?? "start").split(separator: " ").map(String.init) {
+            say("== \(name)")
+            let t = Date()
+            do { try (parts[name] ?? { throw Stop(words: "unknown part") })() } catch { check(name, false, "\((error as? Stop)?.words ?? "\(error)")"); shot("fail-\(name)") }
+            check("\(name): no crash", app.state == .runningForeground, "state \(app.state.rawValue)")
+            say("\(name): \(Int(Date().timeIntervalSince(t))) s")
+        }
+        say("\(good) of \(good + bad) passed")
+        XCTAssertEqual(bad, 0)
+    }
+
+    private static let code = "fe319bf882855208ba72aae8ba219ae8baa19ae882055208feaaabf800055000aa5c60905dd463484690aaa8e115555003006348d81463483298aaa8a8675550474c63405c7c6348a7caaab8790f55508e706fc8009468c8fe38baa8821558d8ba826fc0ba5474d8bab8aca8824b4d50feec6ad8"
+}

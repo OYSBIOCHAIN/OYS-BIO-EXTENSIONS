@@ -1,0 +1,69 @@
+#if DEBUG
+import UIKit
+import WebKit
+
+/// The door of test/ui into the pages, like the debug door of a WebView on Android. It is not in the app for people (Release leaves this file
+/// out, and the workflow looks for its name there), and it opens only in the simulator, in a folder that the test names.
+final class Door {
+    private weak var app: MainController?
+    private let folder: URL
+    private var timer: Timer?, last = 0
+
+    init?(_ app: MainController) {
+        #if targetEnvironment(simulator)
+        guard let path = ProcessInfo.processInfo.environment["OYS_DOOR"] else { return nil }
+        self.app = app
+        folder = URL(fileURLWithPath: path)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.look() }
+        #else
+        return nil
+        #endif
+    }
+    deinit { timer?.invalidate() }
+
+    private func look() {
+        let q = folder.appendingPathComponent("question.json")
+        guard let data = try? Data(contentsOf: q), let m = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = m["id"] as? Int, id != last, let app else { return }
+        last = id
+        try? FileManager.default.removeItem(at: q)
+        let give = { (r: Any?, error: String?) in
+            let a: [String: Any] = ["id": id, "r": r ?? NSNull(), "error": error ?? NSNull()]
+            try? JSONSerialization.data(withJSONObject: JSONSerialization.isValidJSONObject(a) ? a : ["id": id, "r": NSNull(), "error": "the answer is no JSON"]).write(to: self.folder.appendingPathComponent("answer.json"), options: .atomic)
+        }
+        let js = m["js"] as? String ?? ""
+        let view: WKWebView?
+        switch m["view"] as? String {
+        case "core": view = app.core?.view
+        case "main": view = app.wallet?.view
+        case "approve": view = app.approval?.view
+        case "site": view = app.site?.view
+        default: give(answer(js, app), nil); return
+        }
+        guard let view else { give(nil, "no such page"); return }
+        view.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
+            switch r {
+            case .success(let v): give(v, nil)
+            case .failure(let e): give(nil, ((e as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String) ?? e.localizedDescription)
+            }
+        }
+    }
+
+    private func answer(_ what: String, _ app: MainController) -> Any? {
+        let part = what.split(separator: " ").map(String.init)
+        switch part.first {
+        case "width": // the pages in another width than this iPhone has; 0: as it is
+            let w = CGFloat(Double(part[1]) ?? 0)
+            app.screen.right.constant = w == 0 ? 0 : w - app.screen.safeAreaLayoutGuide.layoutFrame.width
+            app.screen.layoutIfNeeded()
+            return Double(app.screen.walletHolder.frame.width)
+        case "file":
+            let f = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("wallet/wallet.json")
+            let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
+            return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
+        case "clipboard": return UIPasteboard.general.string
+        case "captured": return app.view.window?.windowScene?.screen.isCaptured
+        default: return nil
+        }
+    }
+}
+#endif
