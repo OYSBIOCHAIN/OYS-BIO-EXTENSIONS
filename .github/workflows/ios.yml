@@ -82,6 +82,7 @@ jobs:
           - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '02-keyboard 04-home 19-large-send' }
           - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, pictures: '12-send 12-receive 19-large-home' }
           - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '05-browser 13-app-switcher 19-large-browser' }
+          - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '04-home 12-send 07-sign' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -97,11 +98,13 @@ jobs:
         env:
           DEVICE: ${{ matrix.device }}
           IOS: ${{ matrix.ios }}
+          LOAD: ${{ matrix.load }} # the oldest iOS of the app is not on the runner
         run: |
           x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$x/Contents/Developer"
           tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
+          if [ -n "$LOAD" ]; then xcodebuild -downloadPlatform iOS -buildVersion "$LOAD" 2>&1 | tr '\r' '\n' | tail -3; xcrun simctl list runtimes; fi
           runtime=$(xcrun simctl list runtimes -j | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const r=JSON.parse(s).runtimes.filter((x)=>x.isAvailable&&x.identifier.includes("iOS-"+process.env.IOS+"-")).pop();if(!r){console.error(JSON.parse(s).runtimes.map((x)=>x.name).join());process.exit(1)}console.log(r.identifier)})')
           id=$(xcrun simctl create t "$DEVICE" "$runtime")
           echo "ID=$id" >> "$GITHUB_ENV"
@@ -134,7 +137,7 @@ jobs:
           node ios/test/tell.mjs "$out" "$NAME"
           c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
           for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
-          if ! grep -q 'passed$' "$out/results.txt" 2>/dev/null; then echo "::error title=$NAME xcodebuild::$(grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -25 | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+          if [ "$(grep -c 'passed$' "$out/results.txt" 2>/dev/null)" != 2 ]; then echo "::error title=$NAME xcodebuild::$( (grep -iE 'error:|crash|restarting|exited|lost connection' "$out/xcodebuild.txt" | head -12; grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -14) | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
       - name: Pictures
         if: always()
         env:

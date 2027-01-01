@@ -22,5 +22,5 @@ for (const f of (process.env.PICTURES || '').split(' ').filter((x) => x && fs.ex
   execFileSync('sips', ['-Z', '480', '-s', 'format', 'jpeg', '-s', 'formatOptions', '32', path.join(dir, `${f}.png`), '--out', small], { stdio: 'pipe' });
   const all = fs.readFileSync(small).toString('base64').match(/.{1,3900}/g);
   if (sent + all.length > 12) break;
-  all.forEach((piece, i) => console.log(`::${kinds[Math.floor(sent++ / 9)]} title=picture ${f} ${i + 1} of ${all.length}, ${name}::${piece}`));
+  all.forEach((piece, i) => console.log(`::${kinds[Math.floor(sent++ / 9)]} title=picture ${f} ${i + 1} of ${all.length} on ${name}::${piece}`));
 }
