@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import AVFoundation
 
 /// One page of the wallet itself: "core" (the background), "main", or "approve" (a request). It opens only files of the app.
 final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
@@ -54,6 +55,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         let size = Int(min(115, max(100, UIFontMetrics.default.scaledValue(for: 100)))), script = "document.documentElement.style.setProperty('-webkit-text-size-adjust', '\(size)%')"
         view.configuration.userContentController.removeAllUserScripts()
         view.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if name == "main", AVCaptureDevice.default(for: .video) == nil { view.configuration.userContentController.addUserScript(WKUserScript(source: "window.oysNoCamera = true", injectionTime: .atDocumentStart, forMainFrameOnly: true)) } // ios.js
         if view.url != nil { view.evaluateJavaScript(script, completionHandler: nil) }
     }
 

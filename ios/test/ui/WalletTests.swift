@@ -27,7 +27,15 @@ final class WalletTests: XCTestCase {
         if !ended { bad += 1; say("FAIL the system: \(issue.compactDescription.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(400))") }
         super.record(issue)
     }
-    private func shot(_ name: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png")) }
+    /// A picture of the screen. XCTest ends the whole test when its own picture takes too long ("Timed out while requesting screenshot"), so
+    /// the workflow takes it (simctl) when the test asks; a picture that does not come is written down and hides no result.
+    private func shot(_ name: String) {
+        guard env["SHOTS"] == "host" else { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png")); return }
+        let done = out.appendingPathComponent("shot-done.txt")
+        try? FileManager.default.removeItem(at: done)
+        try? Data(name.utf8).write(to: out.appendingPathComponent("shot.txt"), options: .atomic)
+        if !yes(30, { FileManager.default.fileExists(atPath: done.path) }) { say("no picture \(name)") }
+    }
     private func rest(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
     private func until<T>(_ seconds: Double = 30, _ step: Double = 0.4, _ f: () throws -> T?) -> T? {
         let end = Date().addingTimeInterval(seconds)

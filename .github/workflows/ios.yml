@@ -144,6 +144,16 @@ jobs:
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')
           run() { xcodebuild test-without-building -xctestrun "$(ls "$RUNNER_TEMP"/app/*.xctestrun)" -destination "id=$ID" -parallel-testing-enabled NO -collect-test-diagnostics never >> "$out/xcodebuild.txt" 2>&1; }
+          export TEST_RUNNER_SHOTS=host
+          ( while sleep 0.2; do # the pictures that the test asks for
+              if [ -f "$out/shot.txt" ]; then
+                n=$(cat "$out/shot.txt"); rm -f "$out/shot.txt"
+                for i in 1 2 3; do if xcrun simctl io "$ID" screenshot --type=png "$out/$n.png" > /dev/null 2>&1; then break; fi; done
+                echo "$n" > "$out/shot-done.txt"
+              fi
+            done ) &
+          pictures=$!
+          trap 'kill $pictures 2>/dev/null || true' EXIT
           code=0
           run || code=1
           if [ ! -s "$out/results.txt" ]; then # nothing of the test has run yet: say what this iPhone has against it, then once more
