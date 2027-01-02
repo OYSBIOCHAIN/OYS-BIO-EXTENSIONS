@@ -39,7 +39,8 @@ TEST_RUNNER_OUT=<folder> TEST_RUNNER_PARTS="start platform create site lock touc
 The workflow `iPhone app` does both on GitHub, on a small and a large iPhone and on the oldest iOS (16.4, 18 and 26), and runs the release build as
 well. It takes the pictures itself (`simctl`), because XCTest ends a whole test when one of its own pictures is late. Use a new simulator: the test makes
 a wallet of its own. When XCTest itself gives up because the computer answers it too late, and no check had failed, the workflow runs the whole test
-once more and writes that down in the page of the run.
+once more and writes that down in the page of the run. A balance or a proving key that comes late is written down too, with what the app and the
+computer say about that server; one that does not come is a failure. A touch counts only when the page got its click.
 
 A simulator cannot show some things; they need a real iPhone before a release: the file protection while the iPhone is locked (the simulator has
 none), a QR code in front of the camera, a real call or switch to another app in the middle of a request, and the speed of the proofs.
