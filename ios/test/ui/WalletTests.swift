@@ -109,9 +109,13 @@ final class WalletTests: XCTestCase {
             return same ? p : nil
         }
     }
+    /// The page writes down what it hears from now on.
+    private func listen(_ view: String) {
+        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+    }
     /// One touch, and what the page heard of it.
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
-        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        listen(view)
         _ = try? ev("app", "watch")
         let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y))
         finger.tap()
@@ -391,26 +395,40 @@ final class WalletTests: XCTestCase {
         check("36 touches are 36 clicks", bad == before, "\(bad - before) lost")
     }
 
-    /// The first touch after a start, on the page and on a button of the app itself, in turn: what iOS did with it is written down. A touch
-    /// that iOS cancels on both is not the page's doing.
-    private func first() throws {
-        var said: [String] = []
-        for n in 1...12 {
-            app.terminate()
-            launch()
-            guard on("unlock", 60) else { throw Stop(words: "the wallet does not start") }
-            let page = n % 2 == 1, b = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Browser'")).firstMatch
-            var at: CGPoint?
-            if page { at = settled("main", "document.getElementById('pw')") } else if b.waitForExistence(timeout: 15) { at = CGPoint(x: b.frame.midX, y: b.frame.midY) }
-            guard let p = at else { throw Stop(words: "nothing to touch") }
-            try ev("app", "watch")
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
-            _ = yes(5) { let t = try text("app", "notes"); return t.contains("window: up") || t.contains("window: cancelled") }
-            let t = try text("app", "notes"), end = t.contains("window: up") ? "up" : t.contains("window: cancelled") ? "cancelled" : t.contains("window: down") ? "no end" : "not given"
-            said.append("\(page ? "page" : "app") \(end)")
-            if end != "up" { say("start \(n): \(t)") }
+    /// A finger that stays a third of a second is still a touch. A button that shrinks under the finger (popup.css) gets another layer, the layer
+    /// of before goes away, and iOS cancels the touch in it: ios.css leaves the buttons where they are. Here with its rule and without it.
+    private func held() throws {
+        try ready()
+        let button = { (label: String) in "[...document.querySelectorAll('button, a[href]')].find((x) => x.getClientRects().length && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))" }
+        let hold = { (label: String) throws -> String in
+            guard let p = self.settled("main", button(label)) else { throw Stop(words: "no \"\(label)\" on the screen") }
+            self.listen("main")
+            try self.ev("app", "watch")
+            self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).press(forDuration: 0.3)
+            if self.yes(3, { try self.text("main", "return window.__t.join(' ')").contains("click") }) { return "click" }
+            let n = try self.text("app", "notes")
+            self.say("held on \(label): \(try self.text("main", "return window.__t.join(' | ')")); \(n)")
+            return n.contains("window: cancelled") ? "cancelled" : n.contains("window: up") ? "no click" : "not given"
         }
-        say("first touches: \(said.joined(separator: ", "))")
+        var lost: [String] = []
+        for name in ["NFTs", "Activity", "Tokens", "Settings"] { let r = try hold(name); if r != "click" { lost.append("\(name) \(r)") } }
+        if (try? screen()) != "settings" { try ev("main", "document.querySelector('[data-view=settings]')?.click(); return 1") }
+        _ = on("settings", 10)
+        swipeBack()
+        guard on("home", 15) else { throw Stop(words: "not back on the home screen") }
+        let r = try hold("Receive")
+        if r != "click" { lost.append("Receive \(r)"); try press("Receive") }
+        guard on("receive", 15) else { throw Stop(words: "receive does not open") }
+        let six = { () throws -> [String] in try (1...6).map { _ in self.rest(2.2); return try hold("Copy address") } }
+        try ev("main", "const s = new CSSStyleSheet(); s.replaceSync('button.btn:active { transform: scale(.985) !important; }'); document.adoptedStyleSheets = [s]; return 1")
+        say("with a button that shrinks: \(try six().joined(separator: ", "))")
+        try ev("main", "document.adoptedStyleSheets = []; return 1")
+        let ours = try six()
+        say("with a button that stays: \(ours.joined(separator: ", "))")
+        lost += ours.filter { $0 != "click" }.map { "Copy address \($0)" }
+        check("11 touches of a third of a second are 11 clicks", lost.isEmpty, lost.joined(separator: ", "))
+        swipeBack()
+        _ = on("home", 15)
     }
 
     private func pages() throws {
@@ -512,7 +530,7 @@ final class WalletTests: XCTestCase {
 
     func testWallet() {
         continueAfterFailure = true
-        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "first": first, "release": release]
+        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "held": held, "release": release]
         for name in (env["PARTS"] ?? "start").split(separator: " ").map(String.init) {
             say("== \(name)")
             let t = Date()

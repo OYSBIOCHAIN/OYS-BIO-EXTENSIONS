@@ -141,7 +141,7 @@ jobs:
           fi
       - name: Drive the app
         env:
-          TEST_RUNNER_PARTS: start platform create site lock touches pages camera large first ${{ matrix.again }}
+          TEST_RUNNER_PARTS: start platform create site lock touches pages camera large held ${{ matrix.again }}
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')
