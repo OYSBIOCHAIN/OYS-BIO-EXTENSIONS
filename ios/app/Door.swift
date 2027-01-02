@@ -95,6 +95,7 @@ final class Door {
             let s = app.view.window?.windowScene
             return "device \(UIDevice.current.orientation.rawValue) screen \(s?.interfaceOrientation.rawValue ?? -1) open ways \(app.supportedInterfaceOrientations.rawValue) over it \(app.presentedViewController.map { "\(type(of: $0))" } ?? "nothing")"
         case "covered": return covered
+        case "net": return Net.Load.said.joined(separator: ", ")
         case "approvals": return app.screen.approvalBox.subviews.count
         case "captured": return app.view.window?.windowScene?.screen.isCaptured
         default: return nil

@@ -36,6 +36,14 @@ final class WalletTests: XCTestCase {
         try? Data(name.utf8).write(to: out.appendingPathComponent("shot.txt"), options: .atomic)
         if !yes(30, { FileManager.default.fileExists(atPath: done.path) }) { say("no picture \(name)") }
     }
+    /// How the transfers of the app ended, and whether the computer itself reaches that server now.
+    private func network(_ host: String) {
+        let done = out.appendingPathComponent("host-done.txt")
+        try? FileManager.default.removeItem(at: done)
+        try? Data(host.utf8).write(to: out.appendingPathComponent("host.txt"), options: .atomic)
+        _ = yes(40) { FileManager.default.fileExists(atPath: done.path) }
+        say("the app: \((try? text("app", "net")) ?? "-"); this computer: \(((try? String(contentsOf: done, encoding: .utf8)) ?? "no answer").split(whereSeparator: \.isWhitespace).joined(separator: " "))")
+    }
     private func rest(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
     private func until<T>(_ seconds: Double = 30, _ step: Double = 0.4, _ f: () throws -> T?) -> T? {
         let end = Date().addingTimeInterval(seconds)
@@ -219,7 +227,9 @@ final class WalletTests: XCTestCase {
         check("and no other file of the app", missing == "404" || missing == "TypeError", missing)
         if let circuit = env["CIRCUIT"] { // the program of the private page: worker, WebAssembly, and the proving key (16 MB) through the app
             let run = "const c = \(circuit); const w = new Worker('private-worker.js'); const got = []; const t = Date.now(); return await new Promise((done) => { w.onerror = (e) => done('worker: ' + e.message); w.onmessage = (e) => { const m = e.data; if (m.progress) { got.push(m.progress + ' ' + m.name + ' ' + m.got); return; } w.terminate(); done([...new Set(got)].slice(-3).join(' | ') + ' | ' + (m.ok ? 'proof' : m.error) + ' | ' + (Date.now() - t) + ' ms'); }; w.postMessage({ id: 1, op: 'prove', input: { nothing: '1' }, wasm: { ...c.wasm, url: chrome.runtime.getURL('circuits/' + c.wasm.file) }, zkey: { ...c.zkey, url: 'https://explorer-testnet.oys.bio/vendor/shielded/' + c.zkey.file } }); })"
-            let r = try text("main", run, 180)
+            var r = try text("main", run, 180)
+            // the key comes from the real server: when the app could not reach it, the test says so, and asks again for some minutes as a person would
+            for _ in 1...8 where r.contains("Load failed") { say("the key did not come: \(r)"); network("explorer-testnet.oys.bio"); rest(15); r = try text("main", run, 180) }
             // an empty question is refused by the circuit itself: everything before that has worked
             check("the worker runs the circuit program with its key", r.contains("prove") && (r.range(of: "signal", options: .caseInsensitive) != nil || r.contains("input")), r)
             let again = try text("main", run, 120)
@@ -257,8 +267,10 @@ final class WalletTests: XCTestCase {
         let began = Date(), read = { () -> String? in let t = try self.text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
         var balance = until(45, 0.4, read)
         if balance == nil { // the network of this computer, or the app? The same question, asked through the app, says it; a slow network gets two minutes more
+            network("rpc.oys.bio")
             for _ in 1...3 { say("the network through the app: \((try? text("core", "const t = performance.now(), ms = () => Math.round(performance.now() - t) + ' ms'; try { const r = await fetch('https://rpc.oys.bio/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), signal: AbortSignal.timeout(15000) }); return r.status + ' ' + (await r.text()).slice(0, 80) + ' after ' + ms(); } catch (e) { return e.name + ' ' + e.message + ' after ' + ms(); }", 25)) ?? "no answer")") }
             balance = until(120, 1, read)
+            network("rpc.oys.bio")
         }
         check("the balance comes from the real network", balance != nil, "\(balance ?? String(words().prefix(300))) after \(Int(Date().timeIntervalSince(began))) s")
         rest(1.5)

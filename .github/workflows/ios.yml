@@ -125,6 +125,14 @@ jobs:
           sleep 45 # a new iPhone has much to do in its first minutes: wait until the computer is calm, 5 minutes at most
           for i in $(seq 1 17); do l=$(sysctl -n vm.loadavg | tr -d '{}' | awk '{print int($1)}'); echo "$(date +%T) load $l"; if [ "$l" -lt 5 ]; then break; fi; sleep 15; done
           echo "$DEVICE, $runtime"
+          mkdir -p "$RUNNER_TEMP/out"
+          for h in rpc testnet-rpc explorer explorer-testnet email; do # the servers of the test have to be in reach of this computer
+            for i in 1 2 3 4 5 6; do
+              if r=$(curl -s -o /dev/null -m 20 -w '%{http_code} in %{time_total} s' "https://$h.oys.bio/"); then break; fi
+              echo "$(date +%T) $h.oys.bio from this computer: $r" | tee -a "$RUNNER_TEMP/out/start.txt"; sleep 10
+            done
+            echo "$h.oys.bio: $r"
+          done
           if [ -n "$LOAD" ]; then
             # an iOS that was loaded a minute ago starts its first apps very slowly: wait until it opens this one, then take it away again
             out="$RUNNER_TEMP/out"; mkdir -p "$out"
@@ -152,6 +160,11 @@ jobs:
                 n=$(cat "$out/shot.txt"); rm -f "$out/shot.txt"
                 for i in 1 2 3; do if xcrun simctl io "$ID" screenshot --type=png "$out/$n.png" > /dev/null 2>&1; then break; fi; done
                 echo "$n" > "$out/shot-done.txt"
+              fi
+              if [ -f "$out/host.txt" ]; then # does this computer reach the server that the app did not reach?
+                n=$(tr -cd 'a-z.-' < "$out/host.txt"); rm -f "$out/host.txt"
+                curl -s -o /dev/null -m 20 -w "$n %{http_code} name %{time_namelookup} connection %{time_connect} tls %{time_appconnect} all %{time_total} %{errormsg}" "https://$n/" > "$out/host.part" 2>&1 || true
+                mv "$out/host.part" "$out/host-done.txt"
               fi
               if [ -f "$out/log.txt" ]; then # a touch that was no click: what the system wrote in these seconds
                 n=$(tr -c 'A-Za-z0-9\n' '-' < "$out/log.txt"); rm -f "$out/log.txt"
