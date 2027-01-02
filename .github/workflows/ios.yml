@@ -74,15 +74,15 @@ jobs:
     name: ${{ matrix.name }}
     needs: build
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '02-keyboard 04-home 19-large-send' }
-          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, pictures: '12-send 12-receive 19-large-home' }
-          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '05-browser 13-app-switcher 19-large-browser' }
-          - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '04-home 12-send 07-sign' }
+          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '03-recovery-phrase 14-accounts' }
+          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock', pictures: '02-keyboard 08-site-after' }
+          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '13-app-switcher 09-turned-wallet' }
+          - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '17-scanner 09-turned' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -100,27 +100,81 @@ jobs:
           IOS: ${{ matrix.ios }}
           LOAD: ${{ matrix.load }} # the oldest iOS of the app is not on the runner
         run: |
+          trap 'c=$?; if [ $c != 0 ]; then echo "::error title=$DEVICE does not start::$(tail -c 3000 "$RUNNER_TEMP/phone.txt" | sed "s/%/%25/g" | tr "\n" "|")"; fi' EXIT
+          exec > >(tee "$RUNNER_TEMP/phone.txt") 2>&1
           x=/Applications/Xcode_26.3.app
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$x/Contents/Developer"
           tar -xf "$RUNNER_TEMP/app/app.tar" -C "$RUNNER_TEMP/app"
-          if [ -n "$LOAD" ]; then xcodebuild -downloadPlatform iOS -buildVersion "$LOAD" 2>&1 | tr '\r' '\n' | tail -3; xcrun simctl list runtimes; fi
+          if [ -n "$LOAD" ]; then
+            df -h / | tail -1
+            for i in 1 2 3; do # Apple's server does not always answer
+              xcodebuild -downloadPlatform iOS -buildVersion "$LOAD" 2>&1 | tr '\r' '\n' | tail -4
+              if xcrun simctl list runtimes | grep -q "^iOS $LOAD"; then break; fi
+              sleep 30
+            done
+            xcrun simctl list runtimes
+          fi
           runtime=$(xcrun simctl list runtimes -j | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{const r=JSON.parse(s).runtimes.filter((x)=>x.isAvailable&&x.identifier.includes("iOS-"+process.env.IOS+"-")).pop();if(!r){console.error(JSON.parse(s).runtimes.map((x)=>x.name).join());process.exit(1)}console.log(r.identifier)})')
+          if [ -n "$LOAD" ]; then date; xcrun simctl runtime dyld_shared_cache update "$runtime" 2>&1 | tail -3 || true; date; fi
           id=$(xcrun simctl create t "$DEVICE" "$runtime")
           echo "ID=$id" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" > /dev/null
           echo "$DEVICE, $runtime"
+          if [ -n "$LOAD" ]; then
+            # an iOS that was loaded a minute ago starts its first apps very slowly: wait until it opens this one, then take it away again
+            out="$RUNNER_TEMP/out"; mkdir -p "$out"
+            xcrun simctl install "$id" "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app"
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              echo "$(date +%T) $(xcrun simctl launch "$id" bio.oys.wallet 2>&1 | tr '\n' ' ' | cut -c1-300)" | tee -a "$out/start.txt"
+              if tail -1 "$out/start.txt" | grep -qE 'bio.oys.wallet: [0-9]+ *$'; then break; fi
+              xcrun simctl spawn "$id" log show --last 1m --style compact 2>/dev/null | grep 'bio.oys.wallet' | grep -iE 'error|fail|dyld|library|denied|exit|timed|watchdog' | tail -4 | cut -c1-350 >> "$out/start.txt" || true
+              sleep 30
+            done
+            sleep 30
+            echo "after half a minute: $(xcrun simctl spawn "$id" launchctl list | grep bio.oys.wallet || echo gone)" >> "$out/start.txt"
+            xcrun simctl uninstall "$id" bio.oys.wallet
+          fi
       - name: Drive the app
         env:
-          TEST_RUNNER_PARTS: start platform create site lock pages camera large
+          TEST_RUNNER_PARTS: start platform create site lock pages camera large ${{ matrix.again }}
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')
           run() { xcodebuild test-without-building -xctestrun "$(ls "$RUNNER_TEMP"/app/*.xctestrun)" -destination "id=$ID" -parallel-testing-enabled NO -collect-test-diagnostics never >> "$out/xcodebuild.txt" 2>&1; }
+          export TEST_RUNNER_SHOTS=host
+          ( while sleep 0.2; do # the pictures that the test asks for
+              if [ -f "$out/shot.txt" ]; then
+                n=$(cat "$out/shot.txt"); rm -f "$out/shot.txt"
+                for i in 1 2 3; do if xcrun simctl io "$ID" screenshot --type=png "$out/$n.png" > /dev/null 2>&1; then break; fi; done
+                echo "$n" > "$out/shot-done.txt"
+              fi
+            done ) &
+          pictures=$!
+          trap 'kill $pictures 2>/dev/null || true' EXIT
           code=0
           run || code=1
+          if [ ! -s "$out/results.txt" ]; then # nothing of the test has run yet: say what this iPhone has against it, then once more
+            echo "the first start of the test failed: $(grep -o 'Underlying Error: [^(]*' "$out/xcodebuild.txt" | sort -u | tr '\n' ' ' | cut -c1-900)" >> "$out/start.txt"
+            r=$(ls -d "$RUNNER_TEMP"/app/Debug-iphonesimulator/*-Runner.app)
+            for b in "$r/UITests-Runner" "$r/PlugIns/UITests.xctest/UITests" "$RUNNER_TEMP/app/Debug-iphonesimulator/OysBioWallet.app/OysBioWallet"; do echo "$(basename "$b"): $(otool -l "$b" | grep -A4 LC_BUILD_VERSION | grep -E 'minos|sdk' | tr -s ' \n' ' ')" >> "$out/start.txt"; done
+            xcrun simctl install "$ID" "$r" >> "$out/start.txt" 2>&1 || true
+            for b in bio.oys.wallet.uitests.xctrunner bio.oys.wallet; do echo "start $b: $(xcrun simctl launch "$ID" $b 2>&1 | tr '\n' ' ')" >> "$out/start.txt"; done
+            xcrun simctl spawn "$ID" log show --last 3m --style compact 2>/dev/null | grep -iE 'xctrunner|UITests-Runner' | grep -iE 'error|fail|dyld|library|denied|exit' | tail -12 | cut -c1-400 >> "$out/start.txt" || true
+            sleep 20
+            code=0
+            run || code=1
+          fi
+          # a run that stopped in a part: that part has failed, and the parts after it are still tested, in a run of their own
+          last=$(grep '^== ' "$out/results.txt" | tail -1 | cut -c4-)
+          if ! grep -q 'passed$' "$out/results.txt"; then
+            echo "FAIL the test run ended by itself in the part ${last:-none}" >> "$out/results.txt"
+            code=1
+            left=" $TEST_RUNNER_PARTS "; left="${left#* $last }"
+            if grep -q 'PASS a wallet is made' "$out/results.txt" && [ -n "$left" ]; then TEST_RUNNER_PARTS="$left" run || true; fi
+          fi
           xcrun simctl terminate "$ID" bio.oys.wallet || true
           xcrun simctl install "$ID" "$RUNNER_TEMP/app/Release-iphonesimulator/OysBioWallet.app"
           # the same test, with the release build in the place of the other
@@ -135,9 +189,10 @@ jobs:
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           node ios/test/tell.mjs "$out" "$NAME"
-          c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
+          c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' -o -name 'UITests*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
           for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
-          if [ "$(grep -c 'passed$' "$out/results.txt" 2>/dev/null)" != 2 ]; then echo "::error title=$NAME xcodebuild::$( (grep -iE 'error:|crash|restarting|exited|lost connection' "$out/xcodebuild.txt" | head -12; grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -14) | cut -c1-300 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+          if [ -s "$out/start.txt" ]; then echo "::warning title=$NAME start of the test::$(sed 's/%/%25/g' "$out/start.txt" | head -c 3900 | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
+          if [ "$(grep -c 'passed$' "$out/results.txt" 2>/dev/null)" != 2 ] || grep -q 'ended by itself' "$out/results.txt"; then echo "::error title=$NAME xcodebuild::$( (grep -iE 'error:|crash|restarting|exited|lost connection' "$out/xcodebuild.txt" | head -12; grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -14) | cut -c1-700 | head -c 3800 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
       - name: Pictures
         if: always()
         env:

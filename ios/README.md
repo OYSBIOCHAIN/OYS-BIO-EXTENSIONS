@@ -36,7 +36,8 @@ TEST_RUNNER_OUT=<folder> TEST_RUNNER_PARTS="start platform create site lock page
   xcodebuild -project OysBioWallet.xcodeproj -scheme OysBioWallet -destination 'platform=iOS Simulator,name=<iPhone>' test
 ```
 
-The workflow `iPhone app` does both on GitHub, on a small and a large iPhone, and runs the release build as well. Use a new simulator: the test makes
+The workflow `iPhone app` does both on GitHub, on a small and a large iPhone and on the oldest iOS (16.4, 18 and 26), and runs the release build as
+well. It takes the pictures itself (`simctl`), because XCTest ends a whole test when one of its own pictures is late. Use a new simulator: the test makes
 a wallet of its own.
 
 A simulator cannot show some things; they need a real iPhone before a release: the file protection while the iPhone is locked (the simulator has

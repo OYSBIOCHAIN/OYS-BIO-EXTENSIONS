@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import AVFoundation
 
 /// One page of the wallet itself: "core" (the background), "main", or "approve" (a request). It opens only files of the app.
 final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
@@ -54,6 +55,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
         let size = Int(min(115, max(100, UIFontMetrics.default.scaledValue(for: 100)))), script = "document.documentElement.style.setProperty('-webkit-text-size-adjust', '\(size)%')"
         view.configuration.userContentController.removeAllUserScripts()
         view.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if name == "main", AVCaptureDevice.default(for: .video) == nil { view.configuration.userContentController.addUserScript(WKUserScript(source: "window.oysNoCamera = true", injectionTime: .atDocumentStart, forMainFrameOnly: true)) } // ios.js
         if view.url != nil { view.evaluateJavaScript(script, completionHandler: nil) }
     }
 
@@ -67,7 +69,7 @@ final class OwnPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
     /// The page of a request holds its Confirm for a second when its window gets the focus. It gets it here, when it opens: otherwise
     /// the first touch would bring the focus, and with it the hold, and that touch would do nothing.
     private var focuses = false
-    private func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
+    func focus() { if focuses, view.isUserInteractionEnabled, view.window != nil, !view.isLoading { view.becomeFirstResponder() } }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) { focus() }
 
     func scrollViewDidScroll(_ s: UIScrollView) { if s.contentOffset != .zero { s.contentOffset = .zero } }

@@ -7,13 +7,17 @@ import WebKit
 final class Door {
     private weak var app: MainController?
     private let folder: URL
-    private var timer: Timer?, last = 0
+    private var timer: Timer?, last = 0, covered = 0
 
     init?(_ app: MainController) {
         #if targetEnvironment(simulator)
         guard let path = ProcessInfo.processInfo.environment["OYS_DOOR"] else { return nil }
         self.app = app
         folder = URL(fileURLWithPath: path)
+        // iOS takes the picture for the app switcher when the app is in the background: the cover has to be over everything by then
+        NotificationCenter.default.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self, weak app] _ in
+            if let w = app?.view.window, let top = w.subviews.last as? Cover, top.frame == w.bounds, !top.isHidden, top.alpha == 1 { self?.covered += 1 }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.look() }
         #else
         return nil
@@ -67,6 +71,11 @@ final class Door {
             let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
             return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
         case "clipboard": return UIPasteboard.general.string
+        case "turned":
+            let s = app.view.window?.windowScene
+            return "device \(UIDevice.current.orientation.rawValue) screen \(s?.interfaceOrientation.rawValue ?? -1) open ways \(app.supportedInterfaceOrientations.rawValue) over it \(app.presentedViewController.map { "\(type(of: $0))" } ?? "nothing")"
+        case "covered": return covered
+        case "approvals": return app.screen.approvalBox.subviews.count
         case "captured": return app.view.window?.windowScene?.screen.isCaptured
         default: return nil
         }

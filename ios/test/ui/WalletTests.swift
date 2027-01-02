@@ -21,7 +21,21 @@ final class WalletTests: XCTestCase {
         say("\(ok ? "PASS" : "FAIL") \(name)\(detail.isEmpty ? "" : ": \(detail.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(400))")")
         return ok
     }
-    private func shot(_ name: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png")) }
+    /// What XCTest itself finds wrong (an element that took no typing, an app that did not come back) is a result like the others.
+    private var ended = false
+    override func record(_ issue: XCTIssue) {
+        if !ended { bad += 1; say("FAIL the system: \(issue.compactDescription.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(400))") }
+        super.record(issue)
+    }
+    /// A picture of the screen. XCTest ends the whole test when its own picture takes too long ("Timed out while requesting screenshot"), so
+    /// the workflow takes it (simctl) when the test asks; a picture that does not come is written down and hides no result.
+    private func shot(_ name: String) {
+        guard env["SHOTS"] == "host" else { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("\(name).png")); return }
+        let done = out.appendingPathComponent("shot-done.txt")
+        try? FileManager.default.removeItem(at: done)
+        try? Data(name.utf8).write(to: out.appendingPathComponent("shot.txt"), options: .atomic)
+        if !yes(30, { FileManager.default.fileExists(atPath: done.path) }) { say("no picture \(name)") }
+    }
     private func rest(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
     private func until<T>(_ seconds: Double = 30, _ step: Double = 0.4, _ f: () throws -> T?) -> T? {
         let end = Date().addingTimeInterval(seconds)
@@ -57,6 +71,7 @@ final class WalletTests: XCTestCase {
         for w in [320, 375, 430] where CGFloat(w) <= own {
             do {
                 try ev("app", "width \(w)")
+                _ = yes(8) { try text(view, "return String(innerWidth)") == "\(w)" }
                 rest(0.35)
                 let r = try text(view, """
                     const W = innerWidth, over = [...document.querySelectorAll('#app *')].filter((e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e);
@@ -72,6 +87,7 @@ final class WalletTests: XCTestCase {
             } catch { ok = false; said.append("\(w): \(error)") }
         }
         _ = try? ev("app", "width 0")
+        _ = yes(8) { try text(view, "return String(innerWidth)") == "\(Int(own))" }
         rest(0.3)
         check("\(name): nothing is wider than the screen", ok, said.joined(separator: ", "))
     }
@@ -84,21 +100,34 @@ final class WalletTests: XCTestCase {
         guard r.count == 2, let o = try ev("app", "origin \(view)") as? [Double] else { return nil }
         return CGPoint(x: o[0] + r[0], y: o[1] + r[1])
     }
+    /// The place of it when it stays there: a screen that still loads, or a keyboard that comes, moves it.
+    private func settled(_ view: String, _ js: String, _ seconds: Double = 20) -> CGPoint? {
+        var last: CGPoint?
+        return until(seconds, 0.4) { () -> CGPoint? in
+            let p = try place(view, js), same = p != nil && p == last
+            last = p
+            return same ? p : nil
+        }
+    }
     /// One touch, and what the page heard of it.
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
-        _ = try? ev(view, "window.__t = []; if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
         let heard = "return (window.__t || ['click: a new page']).join(' | ')"
-        if yes(2.5, { (try? text(view, heard))?.contains("click") ?? true }) { return true }
+        // a page that goes because of the touch (the scanner is a page of its own) answers only when the next one is there
+        let clicked = { () -> Bool in
+            if view == "approve", (try? self.text("app", "approvals")) == "0" { return true }
+            return try self.text(view, heard, 6).contains("click")
+        }
+        if yes(2.5, clicked) { return true }
+        if yes(10, clicked) { say("a touch on \(what): a click, late"); return true }
         check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
         return false
     }
     /// Touches the button or link of a page that begins with these words.
     private func press(_ label: String, view: String = "main", _ seconds: Double = 20) throws {
         let js = "[...document.querySelectorAll('button, a[href], [role=button]')].find((x) => x.getClientRects().length && !x.disabled && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))"
-        // where it stays: a screen that still loads moves its buttons
-        var last: CGPoint?
-        guard let p = until(seconds, 0.4, { () -> CGPoint? in let p = try place(view, js), same = p != nil && p == last; last = p; return same ? p : nil }) else { throw Stop(words: "no \"\(label)\" on the screen") }
+        guard let p = settled(view, js, seconds) else { throw Stop(words: "no \"\(label)\" on the screen") }
         if !touch(view, p, label) { rest(1); touch(view, p, "\(label), again") }
     }
     private func native(_ label: String) throws {
@@ -108,13 +137,13 @@ final class WalletTests: XCTestCase {
     }
     private func swipeBack() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5)).press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))) }
     /// The first time, iOS explains its keyboard over the keys.
-    private func keyboardTip() { let b = app.buttons["Continue"]; if b.exists, app.keyboards.firstMatch.exists || b.isHittable { b.tap(); rest(0.5) } }
+    private func keyboardTip() { _ = app.keyboards.firstMatch.waitForExistence(timeout: 8); let b = app.buttons["Continue"]; if b.exists, app.keyboards.firstMatch.exists || b.isHittable { b.tap(); rest(0.5) } }
     private func type(_ s: String, into id: String, _ label: String) throws {
-        let f = app.webViews.secureTextFields.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
         let all = { self.app.webViews.secureTextFields.allElementsBoundByIndex.map { "\($0.label) \($0.frame)" }.joined(separator: "; ") }
-        guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id): \(all())") }
-        guard let p = try place("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
-        if abs(p.x - f.frame.midX) > 3 || abs(p.y - f.frame.midY) > 3 { say("the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system it is at \(f.frame)") }
+        // the system's field at that place (iOS 16 gives password fields no label)
+        guard let p = settled("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
+        guard let f = until(20, 0.4, { self.app.webViews.secureTextFields.allElementsBoundByIndex.first { abs(p.x - $0.frame.midX) <= 3 && abs(p.y - $0.frame.midY) <= 3 } }) else { throw Stop(words: "the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system: \(all())") }
+        if !f.label.hasPrefix(label) { say("the system calls the field \(id) \"\(f.label)\"") }
         touch("main", p, id)
         guard check("a touch reaches the field \(id)", yes(8) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "const b = document.getElementById('\(id)')?.getBoundingClientRect(); return (document.activeElement?.id || document.activeElement?.tagName || '') + ' ' + [b?.top, b?.bottom, innerHeight].map(Math.round).join()")) ?? "")
         else { throw Stop(words: "the fields: \(all())") }
@@ -132,6 +161,15 @@ final class WalletTests: XCTestCase {
         try type(password, into: "pw", "Password")
         app.typeText("\n")
         check("the password opens it", on("home", 45), (try? screen()) ?? "")
+    }
+
+    /// A part needs the open wallet; when a run begins with it, it opens the wallet itself.
+    private func ready() throws {
+        if app.state == .runningForeground, (try? screen()) == "home" { return }
+        app.terminate()
+        launch()
+        guard on("unlock", 60) else { throw Stop(words: "the wallet does not start: \((try? screen()) ?? "-")") }
+        try unlock()
     }
 
     // ---- the parts ----
@@ -209,6 +247,7 @@ final class WalletTests: XCTestCase {
     }
 
     private func site() throws {
+        try ready()
         try native("Browser")
         rest(1)
         shot("05-browser")
@@ -217,7 +256,7 @@ final class WalletTests: XCTestCase {
         rest(0.8)
         keyboardTip()
         field.typeText("example.com\n")
-        check("a site opens", yes(45) { try text("site", "return location.href + document.readyState") == "https://example.com/complete" }, (try? text("site", "return location.href")) ?? "")
+        check("a site opens", yes(60) { try text("site", "return location.href + document.readyState") == "https://example.com/complete" }, (try? text("site", "return location.href")) ?? "")
         let seen = "return [typeof window.oysbio?.request, typeof window.oysPage, typeof window.oysNative, typeof window.oysTake, typeof window.webkit?.messageHandlers?.oysPage, typeof window.webkit?.messageHandlers?.oysNative, typeof window.chrome?.storage].join()"
         check("it sees the wallet, and nothing of the app", yes(15) { try text("site", seen) == "function,undefined,undefined,undefined,undefined,undefined,undefined" }, try text("site", seen))
         say("window.webkit in the page: \(try text("site", "return typeof window.webkit + ' ' + Object.keys(window).filter((k) => /oys|eth|webkit/i.test(k)).join(' ')"))")
@@ -247,6 +286,16 @@ final class WalletTests: XCTestCase {
         let sig = until(45) { () -> String? in let t = try text("site", "return window.__r"); return t.isEmpty ? nil : t } ?? ""
         check("the site gets the address and a signature", sig.range(of: "^0x[0-9a-f]{130}$", options: .regularExpression) != nil, "\(try text("site", "return window.__a")) \(sig)")
         check("the request is gone", yes(10) { ((try? text("approve", "return 'there'")) ?? "") == "" })
+        // eight more, each asked in the moment the one before is answered, while its window closes itself
+        try ev("site", "window.__s = []; (async () => { for (let i = 1; i <= 8; i++) window.__s.push(await window.oysbio.request({ method: 'personal_sign', params: ['0x' + [...('number ' + i + ' of 8')].map((c) => c.charCodeAt(0).toString(16)).join(''), window.__a] }).catch((e) => 'error ' + e.message)); })(); return 1")
+        for i in 1...8 {
+            guard yes(30, { words("approve").contains("number \(i) of 8") }) else { break }
+            try press("Sign", view: "approve")
+            _ = yes(20) { try text("site", "return String(window.__s.length)") == "\(i)" }
+        }
+        let eight = try text("site", "return [window.__s.length, new Set(window.__s).size, window.__s.filter((x) => /^0x[0-9a-f]{130}$/.test(x)).length].join()")
+        check("eight requests, one right after the other, get eight signatures", eight == "8,8,8", "\(eight) \(try text("site", "return window.__s.filter((x) => !x.startsWith('0x')).join(' | ')"))")
+        check("and no page of them stays behind", yes(10) { try ev("app", "approvals") as? Int == 0 }, "\((try? ev("app", "approvals")) ?? "-")")
         try ev("site", "setTimeout(() => { window.__c = String(confirm('Is this seen?')); }, 50); return 1")
         let alert = app.alerts.firstMatch
         check("a question of the page names the page", alert.waitForExistence(timeout: 10) && alert.label == "example.com says", alert.exists ? alert.label : "none")
@@ -254,12 +303,16 @@ final class WalletTests: XCTestCase {
         check("and gets its answer", yes(10) { try text("site", "return window.__c") == "true" })
         rest(1)
         shot("08-site-after")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        check("the browser turns with the iPhone", yes(10) { try text("site", "return String(innerWidth > innerHeight)") == "true" }, try text("site", "return [innerWidth, innerHeight].join()"))
+        for (n, way) in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait, .landscapeLeft].enumerated() {
+            XCUIDevice.shared.orientation = way
+            let turned = yes(25) { try text("site", "return String(innerWidth > innerHeight)") == (way == .portrait ? "false" : "true") }
+            check("the browser turns with the iPhone, \(n + 1)", turned, "\((try? text("site", "return [innerWidth, innerHeight].join()")) ?? "-") \((try? text("app", "turned")) ?? "-")")
+            rest(0.5)
+        }
         rest(1)
         shot("09-turned")
         try native("Wallet")
-        check("the wallet stands upright", yes(10) { try text("main", "return String(innerWidth < innerHeight)") == "true" }, try text("main", "return [innerWidth, innerHeight].join()"))
+        check("the wallet stands upright", yes(25) { try text("main", "return String(innerWidth < innerHeight)") == "true" }, try text("main", "return [innerWidth, innerHeight].join()"))
         shot("09-turned-wallet")
         XCUIDevice.shared.orientation = .portrait
         rest(1)
@@ -295,6 +348,11 @@ final class WalletTests: XCTestCase {
             rest(1.2)
             shot("12-\(view)")
             fits(view)
+            if view == "send" {
+                let r = try text("main", "const f = document.getElementById('am'), gap = () => Math.round(document.querySelector('.s-line .unit').getBoundingClientRect().left - f.getBoundingClientRect().right), w = () => Math.round(f.getBoundingClientRect().width), put = async (v) => { f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 100)); return [w(), gap(), f.scrollWidth - f.clientWidth]; }; return JSON.stringify([await put(''), await put('12345.678'), await put('')])")
+                let a = (try JSONSerialization.jsonObject(with: Data(r.utf8)) as? [[Int]]) ?? []
+                check("the amount is as wide as its text, with the unit beside it", a.count == 3 && a[0][0] < 60 && a[1][0] > 90 && a[2][0] == a[0][0] && a.allSatisfy { $0[1] >= 0 && $0[1] <= 12 && $0[2] <= 3 }, r) // WebKit's own field-sizing is up to 2 short of the spacing after the last figure
+            }
             swipeBack()
             check("a swipe back leaves \(view)", on("home", 15), (try? screen()) ?? "")
         }
@@ -302,15 +360,18 @@ final class WalletTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         rest(2)
         if app.frame.height > 700 { board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)).press(forDuration: 0.05, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 1.2) }
-        else { XCUIDevice.shared.press(.home); XCUIDevice.shared.press(.home) }
+        // an iPhone with a home button opens its app switcher with two quick presses; those of XCTest are too slow for that
         rest(1.5)
         shot("13-app-switcher")
         app.activate()
         check("back after a short time it is still open", on("home", 20), (try? screen()) ?? "")
+        let covers = (try? text("app", "covered")) ?? ""
+        check("it was covered when iOS took its picture for the app switcher", covers == "1", covers)
         check("and the cover is gone", yes(10) { !app.otherElements["cover"].exists })
     }
 
     private func pages() throws {
+        try ready()
         for (view, name) in [("swap", "Swap"), ("accounts", "Accounts")] {
             try press(name)
             check("\(view) opens", on(view, 20), (try? screen()) ?? "")
@@ -334,6 +395,7 @@ final class WalletTests: XCTestCase {
     }
 
     private func camera() throws {
+        try ready()
         try press("Pay")
         check("pay opens", on("pay", 15), (try? screen()) ?? "")
         rest(1)
@@ -341,10 +403,11 @@ final class WalletTests: XCTestCase {
         fits("pay")
         try press("Scan a QR code")
         check("the scanner opens", on("payScan", 20), (try? screen()) ?? "")
-        for b in ["Allow", "OK"] where board.alerts.buttons[b].waitForExistence(timeout: 3) { say("iOS asked: \(board.alerts.firstMatch.label)"); board.alerts.buttons[b].tap() }
-        let said = until(20) { () -> String? in let t = try text("main", "return document.querySelector('.scan-msg')?.innerText || ''"); return t.isEmpty || t.hasPrefix("Starting") || t.hasPrefix("Allow") ? nil : t } ?? "nothing"
+        let said = until(45) { () -> String? in
+            for b in ["Allow", "OK"] where board.alerts.buttons[b].exists { say("iOS asked: \(board.alerts.firstMatch.label)"); board.alerts.buttons[b].tap() }
+            let t = try text("main", "return document.querySelector('.scan-msg')?.innerText || ''"); return t.isEmpty || t.hasPrefix("Starting") || t.hasPrefix("Allow") ? nil : t } ?? "nothing"
         // the iPhone of a newer simulator has a camera, the one of an older does not
-        let sees = try text("main", "const v = document.querySelector('video'); return String(!!v && !v.paused && v.videoWidth > 0)") == "true"
+        let sees = said.hasPrefix("Hold the code") && yes(15) { try text("main", "const v = document.querySelector('video'); return String(!!v && !v.paused && v.videoWidth > 0)") == "true" }
         check("the scanner shows the camera, or says that there is none", said.hasPrefix("No camera was found") || said.hasPrefix("Hold the code") && sees, "\(said) picture \(sees)")
         rest(1)
         shot("17-scanner")
@@ -374,7 +437,7 @@ final class WalletTests: XCTestCase {
         shot("19-large-home")
         fits("home, large text")
         try press("Send")
-        _ = on("send", 15)
+        check("send opens", on("send", 15), (try? screen()) ?? "")
         rest(1)
         shot("19-large-send")
         fits("send, large text")
@@ -395,6 +458,7 @@ final class WalletTests: XCTestCase {
         do { asked += 1; try ev("main", "return 1", 4); check("it has no door for tests", false) } catch { check("it has no door for tests", true) }
         guard field.exists else { shot("20-release"); return }
         field.tap()
+        check("a touch opens the keyboard", app.keyboards.firstMatch.waitForExistence(timeout: 15))
         rest(0.8)
         keyboardTip()
         field.typeText(password + "\n")
@@ -415,6 +479,7 @@ final class WalletTests: XCTestCase {
             if name == "create", bad > 0, (try? screen()) != "home" { break }
         }
         say("\(good) of \(good + bad) passed")
+        ended = true
         XCTAssertEqual(bad, 0)
     }
 

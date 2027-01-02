@@ -41,6 +41,9 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
         screen.closeSite = { [unowned self] in self.closeSite() }
         screen.clearSites = { [unowned self] in self.clearSites() }
         screen.changed = { [unowned self] in self.turned() }
+        // the iPhone asks again which ways are open when it is turned: what it remembers can be from a moment when a request was shown
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(self, selector: #selector(tipped), name: UIDevice.orientationDidChangeNotification, object: nil)
         for holder in [screen.walletHolder, screen.approvalHolder] { // the iPhone's way back: a swipe from the left edge
             let g = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped(_:)))
             g.edges = .left
@@ -70,6 +73,7 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     // ---- turning: the wallet stands upright, the browser turns with the iPhone ----
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { siteOnly ? .allButUpsideDown : .portrait }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    @objc private func tipped() { setNeedsUpdateOfSupportedInterfaceOrientations() }
     private func turned() { shown(); setNeedsUpdateOfSupportedInterfaceOrientations() }
 
     // ---- the wallet's own pages ----
@@ -151,8 +155,8 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     }
 
     // ---- what the router asks ----
-    func openApproval() {
-        let p = own("approve") { [unowned self] p, json in self.router.fromPage("approve", p, json) }
+    func openApproval(_ window: Int) {
+        let p = own("approve") { [unowned self] p, json in self.router.fromPage("approve", window: window, p, json) }
         p.deaf(for: 0.7)
         fill(screen.approvalBox, p.view)
         approval = p
@@ -161,8 +165,10 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     }
 
     func showApproval() {
-        screen.endEditing(true)
+        // one more request for the page that is there already: it keeps the focus (OwnPage.focus says why)
+        if screen.approvalHolder.isHidden { screen.endEditing(true) }
         screen.approvalHolder.isHidden = false
+        approval?.focus()
         // the router counts the window from the moment it asks for it: look again after that
         DispatchQueue.main.async { [weak self] in self?.turned() }
         shown()
