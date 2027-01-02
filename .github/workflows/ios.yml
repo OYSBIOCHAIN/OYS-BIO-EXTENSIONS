@@ -80,8 +80,8 @@ jobs:
       matrix:
         include:
           - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '06-site 10-no-page' }
-          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock', pictures: '02-keyboard 08-site-after' }
-          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '13-app-switcher 09-turned-wallet' }
+          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock touches', pictures: '02-keyboard 08-site-after' }
+          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, again: 'touches touches', pictures: '13-app-switcher 09-turned-wallet' }
           - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '17-scanner 09-turned' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -139,7 +139,7 @@ jobs:
           fi
       - name: Drive the app
         env:
-          TEST_RUNNER_PARTS: start platform create site lock pages camera large ${{ matrix.again }}
+          TEST_RUNNER_PARTS: start platform create site lock touches pages camera large ${{ matrix.again }}
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')

@@ -32,7 +32,7 @@ The version comes from `src/manifest.json`; the build number is made from it as 
 ```
 cd wallet/ios
 swiftc -swift-version 5 rules/*.swift test/unit/main.swift -o out/unit && out/unit [live]
-TEST_RUNNER_OUT=<folder> TEST_RUNNER_PARTS="start platform create site lock pages camera large" \
+TEST_RUNNER_OUT=<folder> TEST_RUNNER_PARTS="start platform create site lock touches pages camera large" \
   xcodebuild -project OysBioWallet.xcodeproj -scheme OysBioWallet -destination 'platform=iOS Simulator,name=<iPhone>' test
 ```
 

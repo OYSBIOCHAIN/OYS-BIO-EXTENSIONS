@@ -112,6 +112,7 @@ final class WalletTests: XCTestCase {
     /// One touch, and what the page heard of it.
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
         _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+        _ = try? ev("app", "watch")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
         let heard = "return (window.__t || ['click: a new page']).join(' | ')"
         // a page that goes because of the touch (the scanner is a page of its own) answers only when the next one is there
@@ -121,6 +122,7 @@ final class WalletTests: XCTestCase {
         }
         if yes(2.5, clicked) { return true }
         if yes(10, clicked) { say("a touch on \(what): a click, late"); return true }
+        say("around that touch: \((try? text("app", "notes")) ?? "-")")
         check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
         return false
     }
@@ -377,6 +379,14 @@ final class WalletTests: XCTestCase {
         check("and the cover is gone", yes(10) { !app.otherElements["cover"].exists })
     }
 
+    /// Many touches, one after the other: each of them counts.
+    private func touches() throws {
+        try ready()
+        let before = bad
+        for _ in 0..<12 { for name in ["NFTs", "Activity", "Tokens"] { try press(name) } }
+        check("36 touches are 36 clicks", bad == before, "\(bad - before) lost")
+    }
+
     private func pages() throws {
         try ready()
         for (view, name) in [("swap", "Swap"), ("accounts", "Accounts")] {
@@ -476,7 +486,7 @@ final class WalletTests: XCTestCase {
 
     func testWallet() {
         continueAfterFailure = true
-        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "pages": pages, "camera": camera, "large": large, "release": release]
+        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "release": release]
         for name in (env["PARTS"] ?? "start").split(separator: " ").map(String.init) {
             say("== \(name)")
             let t = Date()
