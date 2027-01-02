@@ -126,6 +126,7 @@ final class WalletTests: XCTestCase {
         if yes(2.5, clicked) { return true }
         if yes(10, clicked) { say("a touch on \(what): a click, late"); return true }
         say("around that touch: \((try? text("app", "notes")) ?? "-")")
+        try? Data("\(what)".utf8).write(to: out.appendingPathComponent("log.txt"), options: .atomic) // the workflow asks the iPhone what it did in these seconds
         check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
         return false
     }
@@ -390,6 +391,28 @@ final class WalletTests: XCTestCase {
         check("36 touches are 36 clicks", bad == before, "\(bad - before) lost")
     }
 
+    /// The first touch after a start, on the page and on a button of the app itself, in turn: what iOS did with it is written down. A touch
+    /// that iOS cancels on both is not the page's doing.
+    private func first() throws {
+        var said: [String] = []
+        for n in 1...12 {
+            app.terminate()
+            launch()
+            guard on("unlock", 60) else { throw Stop(words: "the wallet does not start") }
+            let page = n % 2 == 1, b = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Browser'")).firstMatch
+            var at: CGPoint?
+            if page { at = settled("main", "document.getElementById('pw')") } else if b.waitForExistence(timeout: 15) { at = CGPoint(x: b.frame.midX, y: b.frame.midY) }
+            guard let p = at else { throw Stop(words: "nothing to touch") }
+            try ev("app", "watch")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
+            _ = yes(5) { let t = try text("app", "notes"); return t.contains("window: up") || t.contains("window: cancelled") }
+            let t = try text("app", "notes"), end = t.contains("window: up") ? "up" : t.contains("window: cancelled") ? "cancelled" : t.contains("window: down") ? "no end" : "not given"
+            said.append("\(page ? "page" : "app") \(end)")
+            if end != "up" { say("start \(n): \(t)") }
+        }
+        say("first touches: \(said.joined(separator: ", "))")
+    }
+
     private func pages() throws {
         try ready()
         for (view, name) in [("swap", "Swap"), ("accounts", "Accounts")] {
@@ -489,7 +512,7 @@ final class WalletTests: XCTestCase {
 
     func testWallet() {
         continueAfterFailure = true
-        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "release": release]
+        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "first": first, "release": release]
         for name in (env["PARTS"] ?? "start").split(separator: " ").map(String.init) {
             say("== \(name)")
             let t = Date()

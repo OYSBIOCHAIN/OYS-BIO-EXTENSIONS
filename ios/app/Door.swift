@@ -19,7 +19,7 @@ final class Door {
         NotificationCenter.default.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self, weak app] _ in
             if let w = app?.view.window, let top = w.subviews.last as? Cover, top.frame == w.bounds, !top.isHidden, top.alpha == 1 { self?.covered += 1 }
         }
-        for n in [UIScene.willDeactivateNotification, UIScene.didActivateNotification, UIScene.didEnterBackgroundNotification, UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification, UIApplication.userDidTakeScreenshotNotification] {
+        for n in [UIScene.willDeactivateNotification, UIScene.didActivateNotification, UIScene.didEnterBackgroundNotification, UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification, UIApplication.userDidTakeScreenshotNotification, UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification, UIDevice.orientationDidChangeNotification] {
             NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { [weak self] n in self?.note(n.name.rawValue) }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.look() }
@@ -109,6 +109,9 @@ private final class Probe: UIGestureRecognizer {
         super.init(target: target, action: action)
         cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
     }
+    // otherwise a gesture of WebKit that succeeds ends this one, and the end of the touch is not seen
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     private func say(_ what: String, _ t: Set<UITouch>) { if let x = t.first { let p = x.location(in: nil); note("window: \(what) \(Int(p.x)),\(Int(p.y)) on \(x.view.map { "\(type(of: $0))" } ?? "-")") } }
     override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { say("down", t) }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { say("up", t); state = .failed }
