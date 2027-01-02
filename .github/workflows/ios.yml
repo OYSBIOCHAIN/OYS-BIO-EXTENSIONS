@@ -122,6 +122,7 @@ jobs:
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" > /dev/null
+          sleep 45 # a new iPhone has much to do in its first minute
           echo "$DEVICE, $runtime"
           if [ -n "$LOAD" ]; then
             # an iOS that was loaded a minute ago starts its first apps very slowly: wait until it opens this one, then take it away again

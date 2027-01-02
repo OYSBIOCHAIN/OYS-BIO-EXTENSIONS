@@ -1,5 +1,6 @@
 #if DEBUG
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 /// The door of test/ui into the pages, like the debug door of a WebView on Android. It is not in the app for people (Release leaves this file
@@ -83,7 +84,10 @@ final class Door {
             return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
         case "clipboard": return UIPasteboard.general.string
         case "watch":
-            if let w = app.view.window { watch(w) }
+            if let w = app.view.window {
+                watch(w)
+                if !(w.gestureRecognizers ?? []).contains(where: { $0 is Probe }) { let p = Probe(target: nil, action: nil); p.note = { [weak self] in self?.note($0) }; w.addGestureRecognizer(p) }
+            }
             notes = []
             return true
         case "notes": return notes.map { "\(Int(-$0.0.timeIntervalSinceNow * 1000)) ms ago \($0.1)" }.joined(separator: ", ")
@@ -96,5 +100,18 @@ final class Door {
         default: return nil
         }
     }
+}
+
+/// Sees each touch that iOS gives to the window of the app, whatever lies under the finger, and takes part in nothing.
+private final class Probe: UIGestureRecognizer {
+    var note: (String) -> Void = { _ in }
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+    }
+    private func say(_ what: String, _ t: Set<UITouch>) { if let x = t.first { let p = x.location(in: nil); note("window: \(what) \(Int(p.x)),\(Int(p.y)) on \(x.view.map { "\(type(of: $0))" } ?? "-")") } }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { say("down", t) }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { say("up", t); state = .failed }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { say("cancelled by iOS", t); state = .failed }
 }
 #endif

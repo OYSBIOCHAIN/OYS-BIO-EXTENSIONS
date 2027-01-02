@@ -113,7 +113,10 @@ final class WalletTests: XCTestCase {
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
         _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
         _ = try? ev("app", "watch")
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
+        let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y))
+        finger.tap()
+        // a simulator with much to do loses a touch now and then: then iOS never gave it to the window of the app, and it says nothing about the app
+        if !yes(3, { try text("app", "notes").contains("window: down") }) { say("iOS did not give the touch on \(what) to the app: once more"); finger.tap() }
         let heard = "return (window.__t || ['click: a new page']).join(' | ')"
         // a page that goes because of the touch (the scanner is a page of its own) answers only when the next one is there
         let clicked = { () -> Bool in
@@ -176,7 +179,7 @@ final class WalletTests: XCTestCase {
 
     /// A part needs the open wallet; when a run begins with it, it opens the wallet itself.
     private func ready() throws {
-        if app.state == .runningForeground, (try? screen()) == "home" { return }
+        if app.state == .runningForeground, (try? screen()) == "home" { try native("Wallet"); rest(0.5); return } // the part before can have ended in the browser
         app.terminate()
         launch()
         guard on("unlock", 60) else { throw Stop(words: "the wallet does not start: \((try? screen()) ?? "-")") }
