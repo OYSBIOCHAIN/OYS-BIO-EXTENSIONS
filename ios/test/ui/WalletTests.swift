@@ -254,8 +254,13 @@ final class WalletTests: XCTestCase {
             return false
         }
         check("a wallet is made", home, (try? screen()) ?? "")
-        let balance = until(45) { () -> String? in let t = try text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
-        check("the balance comes from the real network", balance != nil, balance ?? String(words().prefix(300)))
+        let began = Date(), read = { () -> String? in let t = try self.text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
+        var balance = until(45, 0.4, read)
+        if balance == nil { // the network of this computer, or the app? The same question, asked through the app, says it; a slow network gets two minutes more
+            for _ in 1...3 { say("the network through the app: \((try? text("core", "const t = performance.now(), ms = () => Math.round(performance.now() - t) + ' ms'; try { const r = await fetch('https://rpc.oys.bio/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), signal: AbortSignal.timeout(15000) }); return r.status + ' ' + (await r.text()).slice(0, 80) + ' after ' + ms(); } catch (e) { return e.name + ' ' + e.message + ' after ' + ms(); }", 25)) ?? "no answer")") }
+            balance = until(120, 1, read)
+        }
+        check("the balance comes from the real network", balance != nil, "\(balance ?? String(words().prefix(300))) after \(Int(Date().timeIntervalSince(began))) s")
         rest(1.5)
         shot("04-home")
         fits("home")
@@ -395,8 +400,7 @@ final class WalletTests: XCTestCase {
         check("36 touches are 36 clicks", bad == before, "\(bad - before) lost")
     }
 
-    /// A finger that stays a third of a second is still a touch. A button that shrinks under the finger (popup.css) gets another layer, the layer
-    /// of before goes away, and iOS cancels the touch in it: ios.css leaves the buttons where they are. Here with its rule and without it.
+    /// A finger that stays a third of a second is still a touch.
     private func held() throws {
         try ready()
         let button = { (label: String) in "[...document.querySelectorAll('button, a[href]')].find((x) => x.getClientRects().length && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))" }
@@ -419,13 +423,7 @@ final class WalletTests: XCTestCase {
         let r = try hold("Receive")
         if r != "click" { lost.append("Receive \(r)"); try press("Receive") }
         guard on("receive", 15) else { throw Stop(words: "receive does not open") }
-        let six = { () throws -> [String] in try (1...6).map { _ in self.rest(2.2); return try hold("Copy address") } }
-        try ev("main", "const s = new CSSStyleSheet(); s.replaceSync('button.btn:active { transform: scale(.985) !important; }'); document.adoptedStyleSheets = [s]; return 1")
-        say("with a button that shrinks: \(try six().joined(separator: ", "))")
-        try ev("main", "document.adoptedStyleSheets = []; return 1")
-        let ours = try six()
-        say("with a button that stays: \(ours.joined(separator: ", "))")
-        lost += ours.filter { $0 != "click" }.map { "Copy address \($0)" }
+        for _ in 1...6 { rest(2.2); let r = try hold("Copy address"); if r != "click" { lost.append("Copy address \(r)") } }
         check("11 touches of a third of a second are 11 clicks", lost.isEmpty, lost.joined(separator: ", "))
         swipeBack()
         _ = on("home", 15)

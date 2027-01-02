@@ -112,9 +112,16 @@ private final class Probe: UIGestureRecognizer {
     // otherwise a gesture of WebKit that succeeds ends this one, and the end of the touch is not seen
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    private weak var under: UIView? // what the finger came down on, and whether that is still there when the touch ends
     private func say(_ what: String, _ t: Set<UITouch>) { if let x = t.first { let p = x.location(in: nil); note("window: \(what) \(Int(p.x)),\(Int(p.y)) on \(x.view.map { "\(type(of: $0))" } ?? "-")") } }
-    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { say("down", t) }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) {
+        under = t.first?.view
+        say("down", t)
+        var chain: [String] = [], v = under
+        while let x = v, chain.count < 7 { chain.append("\(type(of: x)) \(Int(x.bounds.width))x\(Int(x.bounds.height))"); v = x.superview }
+        note("it lies in " + chain.joined(separator: " < "))
+    }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { say("up", t); state = .failed }
-    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { say("cancelled by iOS", t); state = .failed }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { say("cancelled by iOS", t); note(under == nil ? "the view under it is gone" : under?.window == nil ? "the view under it was taken away" : "the view under it is still there"); state = .failed }
 }
 #endif
