@@ -38,6 +38,10 @@ final class Net {
     final class Load: NSObject, URLSessionDataDelegate {
         private let onHead: (HTTPURLResponse) -> Bool, onData: (Data) -> Bool, onEnd: (Bool) -> Void
         private var refused = false
+        #if DEBUG
+        static var said: [String] = [] // for the door of the tests: how the last transfers ended
+        private let began = Date()
+        #endif
         fileprivate(set) var task: URLSessionDataTask?
 
         init(onHead: @escaping (HTTPURLResponse) -> Bool, onData: @escaping (Data) -> Bool, onEnd: @escaping (Bool) -> Void) {
@@ -51,7 +55,13 @@ final class Net {
             completionHandler(.allow)
         }
         func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { if !refused, !onData(data) { refused = true; dataTask.cancel() } }
-        func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { onEnd(error == nil && !refused) }
+        func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            #if DEBUG
+            let words = "\(task.originalRequest?.url?.host ?? "-") \((task.response as? HTTPURLResponse).map { "\($0.statusCode)" } ?? "no answer") \(error.map { "\(($0 as NSError).domain) \(($0 as NSError).code)" } ?? "ended") after \(Int(Date().timeIntervalSince(began) * 1000)) ms"
+            DispatchQueue.main.async { Load.said = Load.said.suffix(11) + [words] }
+            #endif
+            onEnd(error == nil && !refused)
+        }
     }
 
     func start(_ request: URLRequest, _ load: Load) {

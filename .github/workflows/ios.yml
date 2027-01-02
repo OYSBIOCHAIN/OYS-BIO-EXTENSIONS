@@ -79,9 +79,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '03-recovery-phrase 14-accounts' }
-          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock', pictures: '02-keyboard 08-site-after' }
-          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '13-app-switcher 09-turned-wallet' }
+          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '06-site 10-no-page' }
+          - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock touches', pictures: '02-keyboard 08-site-after' }
+          - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, again: 'touches touches', pictures: '13-app-switcher 09-turned-wallet' }
           - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '17-scanner 09-turned' }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -122,7 +122,17 @@ jobs:
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" > /dev/null
+          sleep 45 # a new iPhone has much to do in its first minutes: wait until the computer is calm, 5 minutes at most
+          for i in $(seq 1 17); do l=$(sysctl -n vm.loadavg | tr -d '{}' | awk '{print int($1)}'); echo "$(date +%T) load $l"; if [ "$l" -lt 5 ]; then break; fi; sleep 15; done
           echo "$DEVICE, $runtime"
+          mkdir -p "$RUNNER_TEMP/out"
+          for h in rpc testnet-rpc explorer explorer-testnet email; do # the servers of the test have to be in reach of this computer
+            for i in 1 2 3 4 5 6; do
+              if r=$(curl -s -o /dev/null -m 20 -w '%{http_code} in %{time_total} s' "https://$h.oys.bio/"); then break; fi
+              echo "$(date +%T) $h.oys.bio from this computer: $r" | tee -a "$RUNNER_TEMP/out/start.txt"; sleep 10
+            done
+            echo "$h.oys.bio: $r"
+          done
           if [ -n "$LOAD" ]; then
             # an iOS that was loaded a minute ago starts its first apps very slowly: wait until it opens this one, then take it away again
             out="$RUNNER_TEMP/out"; mkdir -p "$out"
@@ -139,7 +149,7 @@ jobs:
           fi
       - name: Drive the app
         env:
-          TEST_RUNNER_PARTS: start platform create site lock pages camera large ${{ matrix.again }}
+          TEST_RUNNER_PARTS: start platform create site lock touches pages camera large held ${{ matrix.again }}
         run: |
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           export TEST_RUNNER_OUT="$out" TEST_RUNNER_CIRCUIT=$(node -p 'JSON.stringify(require("./src/private/circuits.json").circuits.S)')
@@ -150,6 +160,15 @@ jobs:
                 n=$(cat "$out/shot.txt"); rm -f "$out/shot.txt"
                 for i in 1 2 3; do if xcrun simctl io "$ID" screenshot --type=png "$out/$n.png" > /dev/null 2>&1; then break; fi; done
                 echo "$n" > "$out/shot-done.txt"
+              fi
+              if [ -f "$out/host.txt" ]; then # does this computer reach the server that the app did not reach?
+                n=$(tr -cd 'a-z.-' < "$out/host.txt"); rm -f "$out/host.txt"
+                curl -s -o /dev/null -m 20 -w "$n %{http_code} name %{time_namelookup} connection %{time_connect} tls %{time_appconnect} all %{time_total} %{errormsg}" "https://$n/" > "$out/host.part" 2>&1 || true
+                mv "$out/host.part" "$out/host-done.txt"
+              fi
+              if [ -f "$out/log.txt" ]; then # a touch that was no click: what the system wrote in these seconds
+                n=$(tr -c 'A-Za-z0-9\n' '-' < "$out/log.txt"); rm -f "$out/log.txt"
+                xcrun simctl spawn "$ID" log show --last 45s --style compact --predicate '(process == "backboardd" OR process == "SpringBoard" OR process == "OysBioWallet") AND (eventMessage CONTAINS[c] "cancel" OR eventMessage CONTAINS[c] "touch" OR eventMessage CONTAINS[c] "gesture" OR eventMessage CONTAINS[c] "hang" OR eventMessage CONTAINS[c] "banner" OR eventMessage CONTAINS[c] "deactivat")' > "$out/log-$n.txt" 2>&1 &
               fi
             done ) &
           pictures=$!
@@ -164,6 +183,18 @@ jobs:
             for b in bio.oys.wallet.uitests.xctrunner bio.oys.wallet; do echo "start $b: $(xcrun simctl launch "$ID" $b 2>&1 | tr '\n' ' ')" >> "$out/start.txt"; done
             xcrun simctl spawn "$ID" log show --last 3m --style compact 2>/dev/null | grep -iE 'xctrunner|UITests-Runner' | grep -iE 'error|fail|dyld|library|denied|exit' | tail -12 | cut -c1-400 >> "$out/start.txt" || true
             sleep 20
+            code=0
+            run || code=1
+          fi
+          # XCTest itself gave up, because this computer answered it too late, and no check of the app had failed: the whole test again, once, from
+          # an iPhone without the app. What happened stays in the page of the run.
+          if ! grep -q 'passed$' "$out/results.txt" && grep '^FAIL' "$out/results.txt" | grep -q . && ! grep '^FAIL' "$out/results.txt" | grep -qv '^FAIL the system: .*[Tt]imed out while'; then
+            { echo "XCTest stopped in the part $(grep '^== ' "$out/results.txt" | tail -1 | cut -c4-) after $(grep -c '^PASS' "$out/results.txt") good checks, the whole test runs again:"; grep '^FAIL' "$out/results.txt"; } >> "$out/start.txt"
+            mv "$out/results.txt" "$out/results-stopped.txt"
+            xcrun simctl terminate "$ID" bio.oys.wallet || true
+            xcrun simctl uninstall "$ID" bio.oys.wallet || true
+            xcrun simctl privacy "$ID" reset all || true
+            sleep 60
             code=0
             run || code=1
           fi
@@ -191,6 +222,7 @@ jobs:
           node ios/test/tell.mjs "$out" "$NAME"
           c=$(find ~/Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$ID/data/Library/Logs/CrashReporter" \( -name 'OysBio*.ips' -o -name '*WebKit*.ips' -o -name 'UITests*.ips' \) -newer "$RUNNER_TEMP/app/app.tar" 2>/dev/null | head -5)
           for f in $c; do cp "$f" "$out/" || true; echo "::warning title=$NAME crash report::$(basename "$f") $(head -c 1500 "$f" | tr '\n' ' ' | sed 's/%/%25/g')"; done
+          for f in "$out"/log-*.txt; do if [ -s "$f" ]; then echo "::warning title=$NAME system $(basename "$f")::$(cut -c1-260 "$f" | sed 's/%/%25/g' | tail -n 60 | head -c 3900 | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi; done
           if [ -s "$out/start.txt" ]; then echo "::warning title=$NAME start of the test::$(sed 's/%/%25/g' "$out/start.txt" | head -c 3900 | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
           if [ "$(grep -c 'passed$' "$out/results.txt" 2>/dev/null)" != 2 ] || grep -q 'ended by itself' "$out/results.txt"; then echo "::error title=$NAME xcodebuild::$( (grep -iE 'error:|crash|restarting|exited|lost connection' "$out/xcodebuild.txt" | head -12; grep -vE '^\s*$' "$out/xcodebuild.txt" | tail -14) | cut -c1-700 | head -c 3800 | sed 's/%/%25/g' | sed -e ':a' -e '$!{N;ba' -e '}' -e 's/\n/%0A/g')"; fi
       - name: Pictures

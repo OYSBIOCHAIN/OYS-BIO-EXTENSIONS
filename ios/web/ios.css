@@ -4,3 +4,11 @@ html, body { -webkit-touch-callout: none; } /* no menu of the system on a long p
 @media (max-height: 480px) { .pad > .row:last-child { position: static; background: none; box-shadow: none; } }
 /* a touch that lasts a little longer is still a touch: it does not begin to select the words of a button */
 button, summary, label, [role=button], [role=tab] { -webkit-user-select: none; user-select: none; }
+/* and no button moves or shrinks under the finger, which gives it another layer: iOS 26 cancelled some first touches on "Create a new wallet", and
+   the view that the touch had begun in was gone */
+button.btn:active, .action:hover .fi, .action:active .fi, .nft:hover { transform: none; }
+button.btn:active:not(:disabled) { background: #d3dccf; }
+button.btn.ghost:active:not(:disabled) { background: rgba(232, 246, 236, .2); }
+button.btn.lime:active:not(:disabled) { background: #9fd441; }
+button.btn.danger:active:not(:disabled) { background: #c97474; }
+.action:active .fi { border-color: rgba(232, 246, 236, .5); }

@@ -36,6 +36,14 @@ final class WalletTests: XCTestCase {
         try? Data(name.utf8).write(to: out.appendingPathComponent("shot.txt"), options: .atomic)
         if !yes(30, { FileManager.default.fileExists(atPath: done.path) }) { say("no picture \(name)") }
     }
+    /// How the transfers of the app ended, and whether the computer itself reaches that server now.
+    private func network(_ host: String) {
+        let done = out.appendingPathComponent("host-done.txt")
+        try? FileManager.default.removeItem(at: done)
+        try? Data(host.utf8).write(to: out.appendingPathComponent("host.txt"), options: .atomic)
+        _ = yes(40) { FileManager.default.fileExists(atPath: done.path) }
+        say("the app: \((try? text("app", "net")) ?? "-"); this computer: \(((try? String(contentsOf: done, encoding: .utf8)) ?? "no answer").split(whereSeparator: \.isWhitespace).joined(separator: " "))")
+    }
     private func rest(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
     private func until<T>(_ seconds: Double = 30, _ step: Double = 0.4, _ f: () throws -> T?) -> T? {
         let end = Date().addingTimeInterval(seconds)
@@ -109,10 +117,18 @@ final class WalletTests: XCTestCase {
             return same ? p : nil
         }
     }
+    /// The page writes down what it hears from now on.
+    private func listen(_ view: String) {
+        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
+    }
     /// One touch, and what the page heard of it.
     @discardableResult private func touch(_ view: String, _ p: CGPoint, _ what: String) -> Bool {
-        _ = try? ev(view, "window.__t = []; window.__0 = performance.now(); if (!window.__h) { window.__h = 1; for (const t of ['touchstart', 'touchend', 'touchcancel', 'mousemove', 'mousedown', 'click', 'focus', 'focusin', 'focusout', 'resize']) window.addEventListener(t, (e) => { const p = e.touches?.[0] || e; window.__t.push(Math.round(performance.now() - window.__0) + ' ms ' + t + ' ' + (e.target.id || e.target.className || e.target.tagName || 'window') + (e.target.disabled ? ' (disabled)' : '') + (p.clientX === undefined ? '' : ' ' + Math.round(p.clientX) + ',' + Math.round(p.clientY))); }, true); } return 1")
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).tap()
+        listen(view)
+        _ = try? ev("app", "watch")
+        let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y))
+        finger.tap()
+        // a simulator with much to do loses a touch now and then: then iOS never gave it to the window of the app, and it says nothing about the app
+        if !yes(3, { try text("app", "notes").contains("window: down") }) { say("iOS did not give the touch on \(what) to the app: once more"); finger.tap() }
         let heard = "return (window.__t || ['click: a new page']).join(' | ')"
         // a page that goes because of the touch (the scanner is a page of its own) answers only when the next one is there
         let clicked = { () -> Bool in
@@ -121,6 +137,8 @@ final class WalletTests: XCTestCase {
         }
         if yes(2.5, clicked) { return true }
         if yes(10, clicked) { say("a touch on \(what): a click, late"); return true }
+        say("around that touch: \((try? text("app", "notes")) ?? "-")")
+        try? Data("\(what)".utf8).write(to: out.appendingPathComponent("log.txt"), options: .atomic) // the workflow asks the iPhone what it did in these seconds
         check("a touch on \(what) is a click", false, "at \(Int(p.x)),\(Int(p.y)): \((try? text(view, heard)) ?? "-"); \((try? text("app", "scroll \(view)")) ?? "-"), \((try? text(view, "return 'visual viewport ' + [visualViewport.offsetTop, visualViewport.height, visualViewport.scale].join() + ', window ' + innerHeight")) ?? "-")")
         return false
     }
@@ -152,6 +170,15 @@ final class WalletTests: XCTestCase {
         f.typeText(s)
         check("typing reaches the field \(id)", yes(15) { try text("main", "return document.getElementById('\(id)')?.value || ''") == s }, (try? text("main", "return String(document.getElementById('\(id)')?.value.length)")) ?? "")
     }
+    /// Types an address into the browser's own field, as a person does.
+    private func go(to address: String, _ field: XCUIElement) {
+        field.tap()
+        rest(0.8)
+        keyboardTip()
+        field.typeText(address)
+        check("the address bar takes \(address)", yes(15) { field.value as? String == address }, "\(field.value ?? "-")")
+        field.typeText("\n")
+    }
     private func launch(_ more: [String] = []) {
         app.launchEnvironment["OYS_DOOR"] = out.path
         app.launchArguments = more
@@ -165,7 +192,7 @@ final class WalletTests: XCTestCase {
 
     /// A part needs the open wallet; when a run begins with it, it opens the wallet itself.
     private func ready() throws {
-        if app.state == .runningForeground, (try? screen()) == "home" { return }
+        if app.state == .runningForeground, (try? screen()) == "home" { try native("Wallet"); rest(0.5); return } // the part before can have ended in the browser
         app.terminate()
         launch()
         guard on("unlock", 60) else { throw Stop(words: "the wallet does not start: \((try? screen()) ?? "-")") }
@@ -200,7 +227,9 @@ final class WalletTests: XCTestCase {
         check("and no other file of the app", missing == "404" || missing == "TypeError", missing)
         if let circuit = env["CIRCUIT"] { // the program of the private page: worker, WebAssembly, and the proving key (16 MB) through the app
             let run = "const c = \(circuit); const w = new Worker('private-worker.js'); const got = []; const t = Date.now(); return await new Promise((done) => { w.onerror = (e) => done('worker: ' + e.message); w.onmessage = (e) => { const m = e.data; if (m.progress) { got.push(m.progress + ' ' + m.name + ' ' + m.got); return; } w.terminate(); done([...new Set(got)].slice(-3).join(' | ') + ' | ' + (m.ok ? 'proof' : m.error) + ' | ' + (Date.now() - t) + ' ms'); }; w.postMessage({ id: 1, op: 'prove', input: { nothing: '1' }, wasm: { ...c.wasm, url: chrome.runtime.getURL('circuits/' + c.wasm.file) }, zkey: { ...c.zkey, url: 'https://explorer-testnet.oys.bio/vendor/shielded/' + c.zkey.file } }); })"
-            let r = try text("main", run, 180)
+            var r = try text("main", run, 180)
+            // the key comes from the real server: when the app could not reach it, the test says so, and asks again for some minutes as a person would
+            for _ in 1...8 where r.contains("Load failed") { say("the key did not come: \(r)"); network("explorer-testnet.oys.bio"); rest(15); r = try text("main", run, 180) }
             // an empty question is refused by the circuit itself: everything before that has worked
             check("the worker runs the circuit program with its key", r.contains("prove") && (r.range(of: "signal", options: .caseInsensitive) != nil || r.contains("input")), r)
             let again = try text("main", run, 120)
@@ -235,8 +264,15 @@ final class WalletTests: XCTestCase {
             return false
         }
         check("a wallet is made", home, (try? screen()) ?? "")
-        let balance = until(45) { () -> String? in let t = try text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
-        check("the balance comes from the real network", balance != nil, balance ?? String(words().prefix(300)))
+        let began = Date(), read = { () -> String? in let t = try self.text("main", "return (document.body.innerText.match(/\\b0(\\.0+)?\\s*OYS/) || [''])[0]"); return t.isEmpty ? nil : t }
+        var balance = until(45, 0.4, read)
+        if balance == nil { // the network of this computer, or the app? The same question, asked through the app, says it; a slow network gets two minutes more
+            network("rpc.oys.bio")
+            for _ in 1...3 { say("the network through the app: \((try? text("core", "const t = performance.now(), ms = () => Math.round(performance.now() - t) + ' ms'; try { const r = await fetch('https://rpc.oys.bio/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), signal: AbortSignal.timeout(15000) }); return r.status + ' ' + (await r.text()).slice(0, 80) + ' after ' + ms(); } catch (e) { return e.name + ' ' + e.message + ' after ' + ms(); }", 25)) ?? "no answer")") }
+            balance = until(120, 1, read)
+            network("rpc.oys.bio")
+        }
+        check("the balance comes from the real network", balance != nil, "\(balance ?? String(words().prefix(300))) after \(Int(Date().timeIntervalSince(began))) s")
         rest(1.5)
         shot("04-home")
         fits("home")
@@ -252,10 +288,7 @@ final class WalletTests: XCTestCase {
         rest(1)
         shot("05-browser")
         let field = app.textFields["Address of a site"]
-        field.tap()
-        rest(0.8)
-        keyboardTip()
-        field.typeText("example.com\n")
+        go(to: "example.com", field)
         check("a site opens", yes(60) { try text("site", "return location.href + document.readyState") == "https://example.com/complete" }, (try? text("site", "return location.href")) ?? "")
         let seen = "return [typeof window.oysbio?.request, typeof window.oysPage, typeof window.oysNative, typeof window.oysTake, typeof window.webkit?.messageHandlers?.oysPage, typeof window.webkit?.messageHandlers?.oysNative, typeof window.chrome?.storage].join()"
         check("it sees the wallet, and nothing of the app", yes(15) { try text("site", seen) == "function,undefined,undefined,undefined,undefined,undefined,undefined" }, try text("site", seen))
@@ -325,9 +358,10 @@ final class WalletTests: XCTestCase {
         check("Back goes to the page before, and the wallet still answers it", yes(30) { try text("site", "return location.search + (await window.oysbio.request({ method: 'eth_accounts' })).length") == "1" }, (try? text("site", "return location.href + ' ' + JSON.stringify(await window.oysbio.request({ method: 'eth_accounts' }).catch((e) => e.message))")) ?? "")
         try native("Close this page")
         check("closing the page shows the start page", app.staticTexts["Use your wallet on a site."].waitForExistence(timeout: 10))
-        field.tap(); rest(0.5)
-        field.typeText("nothing.invalid\n")
-        check("a page that does not come says so", app.staticTexts["This page could not be opened."].waitForExistence(timeout: 30))
+        go(to: "nothing.invalid", field)
+        // WebKit itself waits up to 60 s for an answer about the name
+        let began = Date(), told = app.staticTexts["This page could not be opened."].waitForExistence(timeout: 75)
+        check("a page that does not come says so", told, "\(Int(Date().timeIntervalSince(began))) s, the address bar: \(field.value ?? "-"), the page: \((try? text("site", "return location.href + ' ' + document.readyState", 5)) ?? "no answer"), on the screen: \(app.staticTexts.allElementsBoundByIndex.prefix(6).map { $0.label }.joined(separator: " | "))")
         rest(0.5)
         shot("10-no-page")
         try native("Close this page")
@@ -368,6 +402,43 @@ final class WalletTests: XCTestCase {
         let covers = (try? text("app", "covered")) ?? ""
         check("it was covered when iOS took its picture for the app switcher", covers == "1", covers)
         check("and the cover is gone", yes(10) { !app.otherElements["cover"].exists })
+    }
+
+    /// Many touches, one after the other: each of them counts.
+    private func touches() throws {
+        try ready()
+        let before = bad
+        for _ in 0..<12 { for name in ["NFTs", "Activity", "Tokens"] { try press(name) } }
+        check("36 touches are 36 clicks", bad == before, "\(bad - before) lost")
+    }
+
+    /// A finger that stays a third of a second is still a touch.
+    private func held() throws {
+        try ready()
+        let button = { (label: String) in "[...document.querySelectorAll('button, a[href]')].find((x) => x.getClientRects().length && [x.innerText, x.ariaLabel].some((t) => (t || '').trim().startsWith('\(label)')))" }
+        let hold = { (label: String) throws -> String in
+            guard let p = self.settled("main", button(label)) else { throw Stop(words: "no \"\(label)\" on the screen") }
+            self.listen("main")
+            try self.ev("app", "watch")
+            self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)).press(forDuration: 0.3)
+            if self.yes(3, { try self.text("main", "return window.__t.join(' ')").contains("click") }) { return "click" }
+            let n = try self.text("app", "notes")
+            self.say("held on \(label): \(try self.text("main", "return window.__t.join(' | ')")); \(n)")
+            return n.contains("window: cancelled") ? "cancelled" : n.contains("window: up") ? "no click" : "not given"
+        }
+        var lost: [String] = []
+        for name in ["NFTs", "Activity", "Tokens", "Settings"] { let r = try hold(name); if r != "click" { lost.append("\(name) \(r)") } }
+        if (try? screen()) != "settings" { try ev("main", "document.querySelector('[data-view=settings]')?.click(); return 1") }
+        _ = on("settings", 10)
+        swipeBack()
+        guard on("home", 15) else { throw Stop(words: "not back on the home screen") }
+        let r = try hold("Receive")
+        if r != "click" { lost.append("Receive \(r)"); try press("Receive") }
+        guard on("receive", 15) else { throw Stop(words: "receive does not open") }
+        for _ in 1...6 { rest(2.2); let r = try hold("Copy address"); if r != "click" { lost.append("Copy address \(r)") } }
+        check("11 touches of a third of a second are 11 clicks", lost.isEmpty, lost.joined(separator: ", "))
+        swipeBack()
+        _ = on("home", 15)
     }
 
     private func pages() throws {
@@ -469,7 +540,7 @@ final class WalletTests: XCTestCase {
 
     func testWallet() {
         continueAfterFailure = true
-        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "pages": pages, "camera": camera, "large": large, "release": release]
+        let parts: [String: () throws -> Void] = ["start": start, "platform": platform, "create": create, "site": site, "lock": lock, "touches": touches, "pages": pages, "camera": camera, "large": large, "held": held, "release": release]
         for name in (env["PARTS"] ?? "start").split(separator: " ").map(String.init) {
             say("== \(name)")
             let t = Date()

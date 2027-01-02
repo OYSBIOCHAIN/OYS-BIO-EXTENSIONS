@@ -1,5 +1,6 @@
 #if DEBUG
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 /// The door of test/ui into the pages, like the debug door of a WebView on Android. It is not in the app for people (Release leaves this file
@@ -18,10 +19,21 @@ final class Door {
         NotificationCenter.default.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self, weak app] _ in
             if let w = app?.view.window, let top = w.subviews.last as? Cover, top.frame == w.bounds, !top.isHidden, top.alpha == 1 { self?.covered += 1 }
         }
+        for n in [UIScene.willDeactivateNotification, UIScene.didActivateNotification, UIScene.didEnterBackgroundNotification, UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification, UIApplication.userDidTakeScreenshotNotification, UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification, UIDevice.orientationDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { [weak self] n in self?.note(n.name.rawValue) }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.look() }
         #else
         return nil
         #endif
+    }
+    // what happened around a touch: changes of the app, and each gesture that the system saw in it
+    private var notes: [(Date, String)] = [], watched = NSHashTable<UIGestureRecognizer>.weakObjects()
+    private func note(_ s: String) { notes.append((Date(), s)); if notes.count > 60 { notes.removeFirst(20) } }
+    @objc private func gesture(_ g: UIGestureRecognizer) { note("\(type(of: g)) of \(g.view.map { "\(type(of: $0))" } ?? "-") state \(g.state.rawValue)") }
+    private func watch(_ v: UIView) {
+        for g in v.gestureRecognizers ?? [] where !watched.contains(g) { watched.add(g); g.addTarget(self, action: #selector(gesture(_:))) }
+        for x in v.subviews { watch(x) }
     }
     deinit { timer?.invalidate() }
 
@@ -71,14 +83,46 @@ final class Door {
             let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
             return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
         case "clipboard": return UIPasteboard.general.string
+        case "watch":
+            if let w = app.view.window {
+                watch(w)
+                if !(w.gestureRecognizers ?? []).contains(where: { $0 is Probe }) { let p = Probe(target: nil, action: nil); p.note = { [weak self] in self?.note($0) }; w.addGestureRecognizer(p) }
+            }
+            notes = []
+            return true
+        case "notes": return notes.map { "\(Int(-$0.0.timeIntervalSinceNow * 1000)) ms ago \($0.1)" }.joined(separator: ", ")
         case "turned":
             let s = app.view.window?.windowScene
             return "device \(UIDevice.current.orientation.rawValue) screen \(s?.interfaceOrientation.rawValue ?? -1) open ways \(app.supportedInterfaceOrientations.rawValue) over it \(app.presentedViewController.map { "\(type(of: $0))" } ?? "nothing")"
         case "covered": return covered
+        case "net": return Net.Load.said.joined(separator: ", ")
         case "approvals": return app.screen.approvalBox.subviews.count
         case "captured": return app.view.window?.windowScene?.screen.isCaptured
         default: return nil
         }
     }
+}
+
+/// Sees each touch that iOS gives to the window of the app, whatever lies under the finger, and takes part in nothing.
+private final class Probe: UIGestureRecognizer {
+    var note: (String) -> Void = { _ in }
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+    }
+    // otherwise a gesture of WebKit that succeeds ends this one, and the end of the touch is not seen
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    private weak var under: UIView? // what the finger came down on, and whether that is still there when the touch ends
+    private func say(_ what: String, _ t: Set<UITouch>) { if let x = t.first { let p = x.location(in: nil); note("window: \(what) \(Int(p.x)),\(Int(p.y)) on \(x.view.map { "\(type(of: $0))" } ?? "-")") } }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) {
+        under = t.first?.view
+        say("down", t)
+        var chain: [String] = [], v = under
+        while let x = v, chain.count < 7 { chain.append("\(type(of: x)) \(Int(x.bounds.width))x\(Int(x.bounds.height))"); v = x.superview }
+        note("it lies in " + chain.joined(separator: " < "))
+    }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { say("up", t); state = .failed }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { say("cancelled by iOS", t); note(under == nil ? "the view under it is gone" : under?.window == nil ? "the view under it was taken away" : "the view under it is still there"); state = .failed }
 }
 #endif
