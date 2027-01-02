@@ -152,6 +152,15 @@ final class WalletTests: XCTestCase {
         f.typeText(s)
         check("typing reaches the field \(id)", yes(15) { try text("main", "return document.getElementById('\(id)')?.value || ''") == s }, (try? text("main", "return String(document.getElementById('\(id)')?.value.length)")) ?? "")
     }
+    /// Types an address into the browser's own field, as a person does.
+    private func go(to address: String, _ field: XCUIElement) {
+        field.tap()
+        rest(0.8)
+        keyboardTip()
+        field.typeText(address)
+        check("the address bar takes \(address)", yes(15) { field.value as? String == address }, "\(field.value ?? "-")")
+        field.typeText("\n")
+    }
     private func launch(_ more: [String] = []) {
         app.launchEnvironment["OYS_DOOR"] = out.path
         app.launchArguments = more
@@ -252,10 +261,7 @@ final class WalletTests: XCTestCase {
         rest(1)
         shot("05-browser")
         let field = app.textFields["Address of a site"]
-        field.tap()
-        rest(0.8)
-        keyboardTip()
-        field.typeText("example.com\n")
+        go(to: "example.com", field)
         check("a site opens", yes(60) { try text("site", "return location.href + document.readyState") == "https://example.com/complete" }, (try? text("site", "return location.href")) ?? "")
         let seen = "return [typeof window.oysbio?.request, typeof window.oysPage, typeof window.oysNative, typeof window.oysTake, typeof window.webkit?.messageHandlers?.oysPage, typeof window.webkit?.messageHandlers?.oysNative, typeof window.chrome?.storage].join()"
         check("it sees the wallet, and nothing of the app", yes(15) { try text("site", seen) == "function,undefined,undefined,undefined,undefined,undefined,undefined" }, try text("site", seen))
@@ -325,9 +331,10 @@ final class WalletTests: XCTestCase {
         check("Back goes to the page before, and the wallet still answers it", yes(30) { try text("site", "return location.search + (await window.oysbio.request({ method: 'eth_accounts' })).length") == "1" }, (try? text("site", "return location.href + ' ' + JSON.stringify(await window.oysbio.request({ method: 'eth_accounts' }).catch((e) => e.message))")) ?? "")
         try native("Close this page")
         check("closing the page shows the start page", app.staticTexts["Use your wallet on a site."].waitForExistence(timeout: 10))
-        field.tap(); rest(0.5)
-        field.typeText("nothing.invalid\n")
-        check("a page that does not come says so", app.staticTexts["This page could not be opened."].waitForExistence(timeout: 30))
+        go(to: "nothing.invalid", field)
+        // WebKit itself waits up to 60 s for an answer about the name
+        let began = Date(), told = app.staticTexts["This page could not be opened."].waitForExistence(timeout: 75)
+        check("a page that does not come says so", told, "\(Int(Date().timeIntervalSince(began))) s, the address bar: \(field.value ?? "-"), the page: \((try? text("site", "return location.href + ' ' + document.readyState", 5)) ?? "no answer"), on the screen: \(app.staticTexts.allElementsBoundByIndex.prefix(6).map { $0.label }.joined(separator: " | "))")
         rest(0.5)
         shot("10-no-page")
         try native("Close this page")

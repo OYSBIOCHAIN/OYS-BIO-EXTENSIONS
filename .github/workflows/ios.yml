@@ -79,7 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '03-recovery-phrase 14-accounts' }
+          - { name: 'iPhone SE on iOS 18', device: 'iPhone SE (3rd generation)', ios: '18', runner: macos-15, pictures: '06-site 10-no-page' }
           - { name: 'iPhone SE on iOS 26', device: 'iPhone SE (3rd generation)', ios: '26', runner: macos-latest, again: 'lock lock lock', pictures: '02-keyboard 08-site-after' }
           - { name: 'iPhone 17 Pro Max on iOS 26', device: 'iPhone 17 Pro Max', ios: '26', runner: macos-latest, pictures: '13-app-switcher 09-turned-wallet' }
           - { name: 'iPhone 14 on iOS 16', device: 'iPhone 14', ios: '16', runner: macos-latest, load: '16.4', pictures: '17-scanner 09-turned' }
