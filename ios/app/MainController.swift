@@ -41,6 +41,9 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
         screen.closeSite = { [unowned self] in self.closeSite() }
         screen.clearSites = { [unowned self] in self.clearSites() }
         screen.changed = { [unowned self] in self.turned() }
+        // the iPhone asks again which ways are open when it is turned: what it remembers can be from a moment when a request was shown
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(self, selector: #selector(tipped), name: UIDevice.orientationDidChangeNotification, object: nil)
         for holder in [screen.walletHolder, screen.approvalHolder] { // the iPhone's way back: a swipe from the left edge
             let g = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped(_:)))
             g.edges = .left
@@ -70,6 +73,7 @@ final class MainController: UIViewController, Host, UIDocumentPickerDelegate, UI
     // ---- turning: the wallet stands upright, the browser turns with the iPhone ----
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { siteOnly ? .allButUpsideDown : .portrait }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    @objc private func tipped() { setNeedsUpdateOfSupportedInterfaceOrientations() }
     private func turned() { shown(); setNeedsUpdateOfSupportedInterfaceOrientations() }
 
     // ---- the wallet's own pages ----

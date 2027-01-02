@@ -131,11 +131,11 @@ final class WalletTests: XCTestCase {
     /// The first time, iOS explains its keyboard over the keys.
     private func keyboardTip() { _ = app.keyboards.firstMatch.waitForExistence(timeout: 8); let b = app.buttons["Continue"]; if b.exists, app.keyboards.firstMatch.exists || b.isHittable { b.tap(); rest(0.5) } }
     private func type(_ s: String, into id: String, _ label: String) throws {
-        let f = app.webViews.secureTextFields.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
         let all = { self.app.webViews.secureTextFields.allElementsBoundByIndex.map { "\($0.label) \($0.frame)" }.joined(separator: "; ") }
-        guard f.waitForExistence(timeout: 20) else { throw Stop(words: "no field \(id): \(all())") }
+        // the system's field at that place (iOS 16 gives password fields no label)
         guard let p = settled("main", "document.getElementById('\(id)')") else { throw Stop(words: "no field \(id)") }
-        if abs(p.x - f.frame.midX) > 3 || abs(p.y - f.frame.midY) > 3 { say("the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system it is at \(f.frame)") }
+        guard let f = until(20, 0.4, { self.app.webViews.secureTextFields.allElementsBoundByIndex.first { abs(p.x - $0.frame.midX) <= 3 && abs(p.y - $0.frame.midY) <= 3 } }) else { throw Stop(words: "the field \(id) is at \(Int(p.x)),\(Int(p.y)); for the system: \(all())") }
+        if !f.label.hasPrefix(label) { say("the system calls the field \(id) \"\(f.label)\"") }
         touch("main", p, id)
         guard check("a touch reaches the field \(id)", yes(8) { try text("main", "return document.activeElement?.id || ''") == id }, (try? text("main", "const b = document.getElementById('\(id)')?.getBoundingClientRect(); return (document.activeElement?.id || document.activeElement?.tagName || '') + ' ' + [b?.top, b?.bottom, innerHeight].map(Math.round).join()")) ?? "")
         else { throw Stop(words: "the fields: \(all())") }
@@ -295,8 +295,12 @@ final class WalletTests: XCTestCase {
         check("and gets its answer", yes(10) { try text("site", "return window.__c") == "true" })
         rest(1)
         shot("08-site-after")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        check("the browser turns with the iPhone", yes(25) { try text("site", "return String(innerWidth > innerHeight)") == "true" }, try text("site", "return [innerWidth, innerHeight].join()"))
+        for (n, way) in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait, .landscapeLeft].enumerated() {
+            XCUIDevice.shared.orientation = way
+            let turned = yes(25) { try text("site", "return String(innerWidth > innerHeight)") == (way == .portrait ? "false" : "true") }
+            check("the browser turns with the iPhone, \(n + 1)", turned, "\((try? text("site", "return [innerWidth, innerHeight].join()")) ?? "-") \((try? text("app", "turned")) ?? "-")")
+            rest(0.5)
+        }
         rest(1)
         shot("09-turned")
         try native("Wallet")

@@ -71,6 +71,9 @@ final class Door {
             let v = try? f.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey, .fileSizeKey])
             return ["excluded": v?.isExcludedFromBackup ?? false, "protection": v?.fileProtection?.rawValue ?? "none", "bytes": v?.fileSize ?? 0, "text": (try? String(contentsOf: f, encoding: .utf8)) ?? ""] as [String: Any]
         case "clipboard": return UIPasteboard.general.string
+        case "turned":
+            let s = app.view.window?.windowScene
+            return "device \(UIDevice.current.orientation.rawValue) screen \(s?.interfaceOrientation.rawValue ?? -1) open ways \(app.supportedInterfaceOrientations.rawValue) over it \(app.presentedViewController.map { "\(type(of: $0))" } ?? "nothing")"
         case "covered": return covered
         case "approvals": return app.screen.approvalBox.subviews.count
         case "captured": return app.view.window?.windowScene?.screen.isCaptured
