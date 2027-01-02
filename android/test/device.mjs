@@ -99,6 +99,8 @@ const parts = {
       const [x, y] = await place(p, `#${f}`);
       sh(`input tap ${x} ${y}`);
       check(`a touch reaches the field ${f}`, await until(() => p.ev(`document.activeElement?.id === '${f}'`), 15000), `${x},${y}`);
+      // the first keyboard of a fresh Android takes its time, and keys sent before it is there are lost: type when it is open, as a person does
+      check(`the keyboard opens for ${f}`, await until(() => /mInputShown=true/.test(sh('dumpsys input_method | grep mInputShown || true')), 60000)); await sleep(1500);
       sh(`input text '${PW}'`);
       check(`typing reaches the field ${f}`, await until(() => p.ev(`document.querySelector('#${f}').value === '${PW}'`), 15000));
       await sleep(2000); shot(f === 'pw' ? '02-keyboard' : '02-keyboard-second');
