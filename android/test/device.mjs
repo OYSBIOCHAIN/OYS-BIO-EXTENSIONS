@@ -85,7 +85,7 @@ const parts = {
     await fits(p, 'welcome'); await sleep(1500);
     const box = (x, re) => x.match(new RegExp(`${re}[^>]*bounds="\\[(\\d+),\\d+\\]\\[(\\d+),`))?.slice(1).map(Number), x = dump();
     for (const t of ['Wallet', 'Browser']) {
-      const tab = box(x, `content-desc="${t}"`), word = box(x, `text="${t}"[^>]*class="android.widget.TextView"`);
+      const tab = box(x, `content-desc="${t}"`), word = box(x.slice(x.indexOf(`content-desc="${t}"`)), `text="${t}"[^>]*class="android.widget.TextView"`);
       check(`the word ${t} stands under its icon`, tab && word && Math.abs(tab[0] + tab[1] - word[0] - word[1]) <= 6 && word[1] - word[0] < (tab[1] - tab[0]) / 2, `word ${word}, tab ${tab}`);
     }
     shot('01-welcome'); crash('start');
